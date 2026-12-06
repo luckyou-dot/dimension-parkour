@@ -76,6 +76,24 @@ body {
   opacity: 0.7;
 }
 
+/* ---------- 暂停（P2 最小版；P7 换成完整菜单） ---------- */
+
+.pause-screen {
+  background: rgb(11 16 32 / 70%);
+}
+
+.pause-title {
+  margin: 0;
+  font-size: 32px;
+  letter-spacing: 0.18em;
+}
+
+.pause-hint {
+  margin: 8px 0 0;
+  letter-spacing: 0.12em;
+  color: rgb(244 247 255 / 65%);
+}
+
 /* ---------- F1 调试面板（仅开发构建） ---------- */
 
 .debug-panel {

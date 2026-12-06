@@ -53,7 +53,7 @@ dimension-parkour/
 │  ├─ main.ts                          # P1 入口：WebGL2 能力检测 → App，或降级提示页
 │  │
 │  ├─ app/                             # 应用层：组装、主循环、状态机、输入、存档、设置、调试
-│  │  ├─ App.ts                        # P1 组装 renderer / scene / loop / 状态机 / UI；持有各 Manager
+│  │  ├─ App.ts                        # P1 组装 renderer / scene / loop / UI；P2 接玩法 / 相机 / HUD；P7 接状态机
 │  │  ├─ config.ts                     # P1 全部运行参数的唯一来源（速度、跳跃、受击、密度、飞行物、计分、主题、相机）
 │  │  ├─ GameLoop.ts                   # P1 rAF + 1/60s 固定步长累加器 + 渲染插值 + delta 上限 0.1s
 │  │  ├─ StateMachine.ts               # P7 Boot → Menu → Appearance → Playing → Paused → Results
@@ -61,7 +61,7 @@ dimension-parkour/
 │  │  ├─ SaveStore.ts                  # P7 localStorage `dimension-parkour.save.v1` + 版本迁移/重置
 │  │  ├─ Settings.ts                   # P7 主音量 / 屏幕震动 / 减少动态效果
 │  │  ├─ EventBus.ts                   # P1 类型化事件总线（跨层通信）
-│  │  ├─ DebugPanel.ts                 # P1 F1 调试面板（发布构建剔除）
+│  │  ├─ DebugPanel.ts                 # P1 F1 调试面板（P2 加玩法 / FOV 字段；发布构建剔除）
 │  │  ├─ Autopilot.ts                  # P8 dev-only 自动驾驶（?autopilot=1，发布构建剔除）
 │  │  └─ debugTrack.ts                 # P3 临时调试轨道（**P6 完成后删除**）
 │  │
@@ -75,18 +75,18 @@ dimension-parkour/
 │  │     └─ shapes.ts                  # P3 AABB / 胶囊 / 球 / 扫掠检测
 │  │
 │  ├─ gameplay/                        # 玩法逻辑：**可在 Node 无渲染运行**（单测与 headless 模拟的前提）
-│  │  ├─ RunManager.ts                 # P2 自动前进 + 速度曲线 + Stumble 掉速与恢复
-│  │  ├─ PlayerController.ts           # P3 运动学胶囊：重力、地面检测、扫掠碰撞、跳/二段跳/滑铲/变道
+│  │  ├─ RunManager.ts                 # P2 自动前进 + 速度曲线；P3 加 Stumble 掉速与恢复
+│  │  ├─ PlayerController.ts           # P3 运动学胶囊：重力、地面检测、扫掠碰撞、跳/二段跳/滑铲；变道位置由 LaneSystem 提供
 │  │  ├─ PlayerState.ts                # P3 Run / Jump / DoubleJump / Fall / Slide / LaneChange / Stumble / Dead
-│  │  ├─ LaneSystem.ts                 # P2 车道中心 -2.5 / 0 / +2.5，宽 2.5m
+│  │  ├─ LaneSystem.ts                 # P2 车道中心（屏幕左→右）+2.5 / 0 / -2.5；P5 改为相对中心线的车道偏移
 │  │  ├─ DimensionDirector.ts          # P4 按距离（350–500m）安排切换，只在 chunk 边界执行
 │  │  ├─ DimensionManager.ts           # P4 当前模式、0.25s 过渡、0.5s 无敌、输入约束、x 收束
 │  │  ├─ DifficultyDirector.ts         # P6 按距离返回速度阶段与障碍密度上限
 │  │  ├─ ScoreManager.ts               # P6 纯计分类（距离 / 金币 / 星星 / 倍率），必须可单测
 │  │  ├─ HazardSystem.ts               # P6 碰撞分发：hazard → Stumble；坠落 → 死亡
 │  │  ├─ chunks/
-│  │  │  ├─ ChunkTypes.ts              # P5 chunk JSON 的类型定义
-│  │  │  ├─ ChunkValidator.ts          # P5 字段校验 + 可解性校验（安全路线 / 中道 2D 可通过 / 长度 / 拼接）
+│  │  │  ├─ ChunkTypes.ts              # P5 chunk JSON 的类型定义（含 curve 中心线字段）
+│  │  │  ├─ ChunkValidator.ts          # P5 字段校验 + 可解性 + 曲线连续性/斜率跳变校验
 │  │  │  ├─ ChunkSpawner.ts            # P5 前方保留 3–4 个 chunk，回收后方
 │  │  │  ├─ ChunkRuntime.ts            # P5 chunk 实例生命周期与障碍/拾取物更新
 │  │  │  ├─ SafeChunks.ts              # P5 内置安全 chunk（校验失败兜底）
@@ -118,19 +118,21 @@ dimension-parkour/
 │  │
 │  ├─ render/                          # 表现层：three / WebGL / 副作用，只读 gameplay 状态
 │  │  ├─ Renderer.ts                   # P1 WebGLRenderer、像素比 ≤2、无实时阴影、resize
-│  │  ├─ CameraRig.ts                  # P2/P4 3D 透视 + 2D 正交 + 0.25s ease-in-out 过渡
+│  │  ├─ CameraRig.ts                  # P2/P4/P5 3D 透视（FOV 60→64、沿中心线跟随）+ 2D 正交 + 过渡
 │  │  ├─ SceneBuilder.ts               # P1 场景装配、灯光、雾
-│  │  ├─ ThemeManager.ts               # P5 三主题 800m 循环 + 0.5s 色彩过渡
+│  │  ├─ TrackView.ts                  # P2 临时无限地面 + 车道虚线 + 速度带 + 边柱 + 边轨（P5 由 chunk 视图替换）
+│  │  ├─ ThemeManager.ts               # P5 三主题 800m 循环 + 0.5s 色彩过渡 + 路侧场景 / 远景层
 │  │  ├─ themes/
 │  │  │  ├─ NeonOrigami.ts             # P5 霓虹折纸（0–800m）
 │  │  │  ├─ PaperDaylight.ts           # P5 纸雕白昼（800–1600m）
 │  │  │  └─ InkWash.ts                 # P5 水墨宣纸（1600–2400m）
 │  │  ├─ materials/                    # P5 程序化材质与贴图（DataTexture / CanvasTexture）
-│  │  ├─ ChunkView.ts                  # P5 chunk → 网格（几何合并 / 实例化，控制 draw call）
+│  │  ├─ ChunkView.ts                  # P5 chunk → 网格（按中心线生成弯道；几何合并/实例化；含路侧装饰）
 │  │  ├─ ObstacleView.ts               # P6 障碍网格与危险提示（红色 + 形状 / 闪烁）
 │  │  ├─ ProjectileView.ts             # P6 导弹 / 陨石 / 预警轨迹与落点圈
 │  │  ├─ PickupView.ts                 # P6 金币 / 星星（实例化）
-│  │  ├─ PlayerView.ts                 # P2 角色装配、squash & stretch、残影、闪白
+│  │  ├─ PlayerView.ts                 # P2 角色装配与位置同步；P7 GLB 替换；P8 squash & stretch / 残影 / 闪白
+│  │  ├─ SpeedLines.ts                 # P2 近景风线（速度感最小版；P8 完整化）
 │  │  ├─ BlobShadow.ts                 # P1 代替实时阴影
 │  │  └─ Effects.ts                    # P8 镜头震动、色差脉冲、动态模糊（受「减少动态效果」控制）
 │  │
@@ -144,11 +146,11 @@ dimension-parkour/
 │  │
 │  └─ ui/                              # 原生 DOM / CSS 覆盖层
 │     ├─ styles/
-│     │  ├─ base.css                   # P1 变量、字体栈、层级
+│     │  ├─ base.css                   # P1 变量、字体栈、层级；P2 暂停样式
 │     │  ├─ hud.css                    # P2 HUD
 │     │  └─ screens.css                # P7 各界面
 │     ├─ texts.ts                      # P1 全部中文文案（唯一文案来源）；P7 补全各界面文案
-│     ├─ UIRoot.ts                     # P1 覆盖层根节点与界面切换
+│     ├─ UIRoot.ts                     # P1 覆盖层根节点；P2 加 HUD 与暂停提示
 │     ├─ Hud.ts                        # P2 HUD 实时字段
 │     └─ screens/
 │        ├─ Loading.ts                 # P1 加载页
@@ -156,13 +158,15 @@ dimension-parkour/
 │        ├─ Appearance.ts              # P7 外观选择
 │        ├─ HowTo.ts                   # P7 操作说明
 │        ├─ Settings.ts                # P7 设置
-│        ├─ Pause.ts                   # P7 暂停
+│        ├─ Pause.ts                   # P2 最小暂停（Esc 冻结 + 提示）→ P7 完整暂停菜单
 │        └─ Results.ts                 # P7 结算
 │
 └─ tests/
    ├─ unit/                            # 与 src 镜像的单元测试
    │  ├─ gameLoop.test.ts              # P1 固定步长与 delta 钳制
-   │  ├─ speedCurve.test.ts            # P2 速度曲线与 2500m 封顶
+   │  ├─ speedCurve.test.ts            # P2 速度曲线、2500m 封顶、速度比例
+   │  ├─ laneSystem.test.ts            # P2 变道方向、0.16s 插值、边界与反向重插值
+   │  ├─ cameraRig.test.ts             # P2 相机位置/朝向、FOV 随速度、变道不偏航
    │  ├─ jump.test.ts                  # P3 跳跃 / 二段跳 / 土狼 / 缓冲
    │  ├─ stumble.test.ts               # P3 受击掉速、保持、恢复、无敌
    │  ├─ death.test.ts                 # P3 坠落死亡与结算时延
@@ -192,15 +196,18 @@ ui  ──▶ app ──▶ gameplay ──▶ core
                 ▲
 render ─────────┘   （只读 gameplay 状态 + 订阅 EventBus 事件）
 assets / audio ──▶ app（被 app 装配，供 render / ui 使用）
+
+例外：app/config.ts 是只读数值常量，任何层都可直接 import（见硬规则 5）；
+除此之外 gameplay 不得 import app 的其他模块。
 ```
 
 硬规则：
 
 1. `core/**` 不 import 任何业务模块、three、DOM。
-2. `gameplay/**` **不 import three、不 import DOM、不 import render / ui**。坐标用标量与 `core/collision/shapes.ts` 的区间 / AABB 表达；这是单测与 headless 3000m 模拟能在 Node 里跑的前提。
+2. `gameplay/**` **不 import three、不 import DOM、不 import render / ui**。唯一允许的上行 import 是只读的 `app/config.ts`（视为底层数值常量，不得 import app 的其他模块）。坐标用标量与 `core/collision/shapes.ts` 的区间 / AABB 表达；这是单测与 headless 3000m 模拟能在 Node 里跑的前提。
 3. `render/**` 只读 `gameplay` 状态，不改写玩法数据；跨层通知统一走 `app/EventBus.ts` 的类型化事件（如 `stumble`、`coin`、`star`、`dimensionWarn`、`dimensionSwitch`、`themeChange`、`death`）。
 4. `ui/**` 只读状态 / 订阅事件，通过 `app` 层暴露的接口触发动作（开始、重开、暂停、设置变更）。
-5. `app/config.ts` 是**唯一**数值来源：速度、跳跃、受击、密度、飞行物、计分、主题距离、相机参数。逻辑代码与 chunk 逻辑里不得写死数值。
+5. `app/config.ts` 是**唯一**数值来源：速度、跳跃、受击、密度、飞行物、计分、主题距离、相机参数。逻辑代码与 chunk 逻辑里不得写死数值；`config.ts` 本身不 import 任何业务模块，因此任何层都可只读引用它。表现层的纯视觉常量（如 `TrackView` 的虚线周期、`SpeedLines` 的条数与透明度）可以写在对应 `render/**` 文件里，但不得参与玩法判定。
 6. chunk 内容只能来自 `src/gameplay/chunks/data/**/*.json`；禁止在代码里对某个坐标做特判。
 7. `GLB` 只负责视觉表现：角色碰撞体始终是代码里的胶囊，障碍判定始终按 chunk JSON，不从 Blender 导入碰撞网格。
 

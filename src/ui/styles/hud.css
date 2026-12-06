@@ -1,0 +1,100 @@
+/* ---------- HUD（P2 最小版：距离 / 速度 / 当前车道） ---------- */
+
+.hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 45%);
+}
+
+.hud-corner {
+  position: absolute;
+  top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hud-corner-left {
+  left: 22px;
+}
+
+.hud-corner-right {
+  right: 22px;
+  align-items: flex-end;
+}
+
+.hud-label {
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  color: rgb(244 247 255 / 55%);
+}
+
+.hud-value {
+  font-size: 26px;
+  font-weight: 650;
+  line-height: 1;
+  color: var(--color-text);
+}
+
+.hud-unit {
+  margin-left: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  color: rgb(244 247 255 / 60%);
+}
+
+.hud-lane {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 1px solid rgb(244 247 255 / 12%);
+  border-radius: 999px;
+  background: rgb(8 12 26 / 45%);
+  backdrop-filter: blur(4px);
+}
+
+.hud-lane-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.hud-lane-pill {
+  width: 26px;
+  height: 6px;
+  border-radius: 3px;
+  background: rgb(244 247 255 / 18%);
+  transition:
+    background-color 0.12s ease-out,
+    box-shadow 0.12s ease-out;
+}
+
+.hud-lane-pill.is-active {
+  background: var(--color-accent);
+  box-shadow: 0 0 10px rgb(55 245 212 / 70%);
+}
+
+.hud-lane-name {
+  min-width: 1.5em;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--color-accent);
+  text-align: center;
+}
+
+.hud-hint {
+  position: absolute;
+  right: 22px;
+  bottom: 20px;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: rgb(244 247 255 / 45%);
+}

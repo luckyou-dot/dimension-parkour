@@ -19,8 +19,11 @@ export const CONFIG = {
 
   world: {
     groundY: 0,
-    /** 车道中心 x：左 / 中 / 右 */
-    laneCenters: [-2.5, 0, 2.5],
+    /**
+     * 车道中心 x，按**屏幕从左到右**排列。
+     * 相机朝 +Z 时屏幕右 = 世界 -X，故屏幕左道在 +2.5、屏幕右道在 -2.5。
+     */
+    laneCenters: [2.5, 0, -2.5],
     laneWidth: 2.5,
     trackWidth: 8,
     /** 2D 模式保留的中央切片：x ∈ [-sliceHalfWidth, +sliceHalfWidth] */
@@ -96,7 +99,10 @@ export const CONFIG = {
   },
 
   camera: {
+    /** 基础 FOV（起步速度 8.5 m/s 时） */
     fov3d: 60,
+    /** 满速（14 m/s）时的 FOV：拉宽视野强化速度感（P2 最小版，P8 完整化） */
+    fov3dMax: 64,
     /** 3D：位置 = (player.x * xFollow, offsetY, player.z + offsetZ) */
     follow3d: {
       xFollow: 0.5,
@@ -104,6 +110,8 @@ export const CONFIG = {
       offsetZ: -6.5,
       lookAheadY: 1.2,
       lookAheadZ: 3,
+      /** 相机 x 的指数平滑系数（1/s）：越大越紧跟，变道时转向越干脆 */
+      xSmoothLambda: 12,
     },
     /** 2D：正交相机位于 (-distance, height, player.z)，看向 (0, lookAtY, player.z) */
     ortho2d: {

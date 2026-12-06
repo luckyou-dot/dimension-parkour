@@ -15,6 +15,8 @@ export interface DebugStats {
   dimension?: string;
   /** 当前倍率 */
   multiplier?: number;
+  /** 3D 相机当前 FOV（随速度变化，验证速度感用） */
+  fov?: number;
   /** 当前 chunk 标识 */
   chunk?: string;
   /** 场上飞行物数量 */
@@ -91,7 +93,7 @@ export class DebugPanel {
 
     return [
       `FPS ${this.fps.toFixed(1)} | 帧 ${this.frameMs.toFixed(1)}ms | 逻辑步 ${this.latestSteps} | alpha ${this.latestAlpha.toFixed(2)}`,
-      `绘制调用 ${number(stats.drawCalls)} | 三角面 ${number(stats.triangles)}`,
+      `绘制调用 ${number(stats.drawCalls)} | 三角面 ${number(stats.triangles)} | FOV ${number(stats.fov, 1)}`,
       `距离 ${number(stats.distance, 1)}m | 速度 ${number(stats.speed, 2)} m/s | 车道 ${number(stats.lane)}`,
       `维度 ${text(stats.dimension)} | 倍率 ${number(stats.multiplier, 1)}`,
       `chunk ${text(stats.chunk)} | 飞行物 ${number(stats.projectiles)} | 碰撞体 ${number(stats.colliders)}`,
