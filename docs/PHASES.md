@@ -162,7 +162,7 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 - [x] `pnpm install && pnpm dev` 打开即见空场景，控制台无 error / warning。（无异常；warning 均为无头软件渲染产生：Chrome `GPU stall due to ReadPixels`，以及生产预览下 SwiftShader 的 `glBlitFramebuffer` `GL_INVALID_OPERATION`，均非工程代码；真实 GPU 表现到 P8 复核）
 - [x] F1 面板显示 FPS、帧时间、draw call、三角面；发布构建中不出现。（实测 `绘制调用 3 | 三角面 570`；`pnpm preview` 下 `debugExists: false`）
-- [x] DevTools CPU 降速 6× 时逻辑不爆炸（delta 被钳制在 0.1s）。（`node scripts/smoke-throttle.ts --rate 6` 实测单帧逻辑步 ≤ 6：本次最大 4，钳制上限生效，无异常）
+- [x] DevTools CPU 降速 6× 时逻辑不爆炸（delta 被钳制在 0.1s）。（`node scripts/smoke-throttle.ts --rate 6` 实测单帧逻辑步 ≤ 6，最大值 6（钳制上限生效），无异常）
 - [x] `?forceNoWebGL2=1`（dev-only）能显示 WebGL2 不支持提示页。（发布构建中该参数被忽略）
 - [x] `pnpm typecheck / lint / test / build` 全部通过，`pnpm preview` 可打开。（test 8/8；build 产物 `dist/` 539.87 kB JS / gzip 134.71 kB）
 - [x] 依赖清单只含允许项（运行时仅 `three`）。
