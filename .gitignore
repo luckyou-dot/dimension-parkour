@@ -1,0 +1,24 @@
+# 依赖与产物
+node_modules
+dist
+dist-ssr
+coverage
+.vite
+
+# 环境与本地文件
+.env
+.env.*
+*.local
+*.log
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.trae-html-share-packages/
+
+# 开发期冒烟产物
+.screenshots/
+
+# Blender 备份
+*.blend1
+*.blend2

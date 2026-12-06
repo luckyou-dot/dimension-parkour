@@ -1,0 +1,99 @@
+:root {
+  --color-bg: #0b1020;
+  --color-text: #f4f7ff;
+  --color-accent: #37f5d4;
+  --color-danger: #ff3b30;
+  --font-sans:
+    system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC',
+    sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, 'Courier New', monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+}
+
+#app canvas {
+  display: block;
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+/* ---------- 通用界面容器 ---------- */
+
+.screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  pointer-events: auto;
+}
+
+.screen[hidden] {
+  display: none;
+}
+
+.loading-screen,
+.unsupported-screen {
+  background: var(--color-bg);
+}
+
+.loading-subtitle {
+  margin: 0;
+  letter-spacing: 0.3em;
+  color: var(--color-accent);
+  text-transform: uppercase;
+}
+
+.loading-hint {
+  margin: 24px 0 0;
+  opacity: 0.7;
+}
+
+/* ---------- F1 调试面板（仅开发构建） ---------- */
+
+.debug-panel {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 60%);
+  color: #d7f9f2;
+  font:
+    12px/1.5 var(--font-mono),
+    monospace;
+  white-space: pre;
+  pointer-events: none;
+}
+
+.debug-panel[hidden] {
+  display: none;
+}
