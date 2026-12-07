@@ -16,11 +16,22 @@ export const TEXTS = {
       meter: 'm',
       speed: 'm/s',
     },
-    hint: 'A / D 变道',
+    hint: 'W 跳跃 · S 滑铲 · A / D 变道',
   },
   pause: {
     title: '已暂停',
     hint: '按 Esc 继续',
+  },
+  results: {
+    title: '本轮失败',
+    reasons: {
+      fall: '坠入虚空',
+      leftBehind: '被甩出画面',
+      hitObstacle: '撞上障碍',
+      secondHit: '连续受击',
+    },
+    distanceLabel: '距离 ',
+    hint: '按 R 重新开始',
   },
   unsupported: {
     title: '无法启动',

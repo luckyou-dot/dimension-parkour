@@ -37,7 +37,10 @@ export const CONFIG = {
   },
 
   run: {
-    /** 速度曲线关键帧：距离(m) → 目标速度(m/s)，中间线性插值；末段之后保持 14 m/s */
+    /**
+     * 速度曲线关键帧：速度钟(m) → 速度(m/s)，中间线性插值；末段之后保持 14 m/s。
+     * 速度钟与玩家距离同步推进（玩家 z 由 PlayerController 推进），失败后一起冻结。
+     */
     speedKeyframes: [
       { distance: 0, speed: 8.5 },
       { distance: 500, speed: 10 },
@@ -57,8 +60,11 @@ export const CONFIG = {
   },
 
   slide: {
-    /** 滑铲最短持续时间 */
-    minDuration: 0.35,
+    /**
+     * 一次滑铲的持续时间（s）。到时间自动站起；头顶有障碍时保持低姿态直到通过。
+     * 按住 S 不会延长；松开再按才会触发下一次滑铲。
+     */
+    duration: 0.6,
   },
 
   lane: {
@@ -75,14 +81,18 @@ export const CONFIG = {
     holdDuration: 0.4,
     /** 线性恢复时长 */
     recoverDuration: 2.0,
-    /** 受击后无敌时长 */
-    invincibleDuration: 1.0,
   },
 
   death: {
-    /** 低于地面多少米判定为坠落死亡 */
+    /** 低于地面多少米判定为坠落失败 */
     fallDepth: 1.5,
-    /** 死亡后进入结算的延时（必须 < 1s） */
+    /**
+     * 相机额外前移量（cameraLead）的上限，也是失败慢镜头的终点。
+     * 撞上横梁 / 立柱后镜头按 Stumble 的减速曲线继续前移，lead 到该值时相机越过角色 1m，
+     * 角色与障碍都落在镜头下方；再停留 resultsDelay 才显示结算。
+     */
+    maxLead: 7.5,
+    /** 失败后进入结算的延时（必须 < 1s） */
     resultsDelay: 0.9,
   },
 
@@ -103,7 +113,7 @@ export const CONFIG = {
     fov3d: 60,
     /** 满速（14 m/s）时的 FOV：拉宽视野强化速度感（P2 最小版，P8 完整化） */
     fov3dMax: 64,
-    /** 3D：位置 = (player.x * xFollow, offsetY, player.z + offsetZ) */
+    /** 3D：位置 = (player.x * xFollow, offsetY, playerZ + lead + offsetZ)；lead 是失败慢镜头期间相机额外前移量 */
     follow3d: {
       xFollow: 0.5,
       offsetY: 3.6,

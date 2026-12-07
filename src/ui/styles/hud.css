@@ -38,6 +38,16 @@
   color: var(--color-text);
 }
 
+/* 受击掉速：速度数值变红，与 HUD 的恢复过程一起给出明确反馈 */
+.hud-number.is-stumbling {
+  color: #ff8a80;
+}
+
+/* 被实体挡住：前进速度归零，用琥珀色强调「停住、正在被甩下」 */
+.hud-number.is-blocked {
+  color: #ffb057;
+}
+
 .hud-unit {
   margin-left: 5px;
   font-size: 12px;

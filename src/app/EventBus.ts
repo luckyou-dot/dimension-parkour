@@ -2,8 +2,14 @@
  * 类型化事件总线：玩法层只发事件，表现层（render / ui / audio）订阅。
  * 事件名与载荷在 GameEventMap 中集中声明，后续阶段在此追加。
  */
+import type { PlayerDeathReason } from '../gameplay/PlayerController';
+
 export interface GameEventMap {
   'app:ready': { readonly timestampMs: number };
+  /** 受击：速度已降到 Stumble 的保持值 */
+  'player.stumble': { readonly speed: number };
+  /** 失败：距离已冻结，App 在 resultsDelay 后显示结算 */
+  'player.death': { readonly distance: number; readonly reason: PlayerDeathReason };
 }
 
 type Handler<TPayload> = (payload: TPayload) => void;

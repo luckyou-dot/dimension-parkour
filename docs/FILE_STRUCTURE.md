@@ -43,7 +43,7 @@ dimension-parkour/
 │  └─ blender/                         # P7 *.blend 源文件 + 建模/绑定/导出脚本
 │
 ├─ scripts/                            # 离线工具，node 直跑 .ts（见 §5 约束）
-│  ├─ smoke-browser.ts                 # P1 浏览器冒烟：无头 Chrome/Edge + CDP，页面状态 / F1 面板 / 控制台 / 截图
+│  ├─ smoke-browser.ts                 # P1 浏览器冒烟：无头 Chrome/Edge + CDP，页面状态 / F1 面板 / 控制台 / 截图；P3 加 --scenario p3（跳跃 / 一次性滑铲 / 低梁致命 / 撞上障碍结算 / R 重开）与 --scenario p3-pillar（立柱撞上即失败 / 失败慢镜头 / 被甩出画面）
 │  ├─ smoke-throttle.ts                # P1 CPU 降速验收：验证单帧逻辑步被 delta 上限钳制（≤6）
 │  ├─ validate-chunks.ts               # P5 批量校验 src/gameplay/chunks/data/**/*.json
 │  ├─ check-assets.ts                  # P7 校验 glb：1 unit = 1m、原点在脚底、面朝 +Z、无 root motion
@@ -63,7 +63,7 @@ dimension-parkour/
 │  │  ├─ EventBus.ts                   # P1 类型化事件总线（跨层通信）
 │  │  ├─ DebugPanel.ts                 # P1 F1 调试面板（P2 加玩法 / FOV 字段；发布构建剔除）
 │  │  ├─ Autopilot.ts                  # P8 dev-only 自动驾驶（?autopilot=1，发布构建剔除）
-│  │  └─ debugTrack.ts                 # P3 临时调试轨道（**P6 完成后删除**）
+│  │  └─ debugTrack.ts                 # P3 临时调试轨道（低梁致命 / 立柱致命 / 细铁架 / 护栏杆减速 / 断崖；**P6 完成后删除**）
 │  │
 │  ├─ core/                            # 纯工具：零 three、零 DOM、零业务依赖
 │  │  ├─ math.ts                       # P1 clamp / lerp / remap / 区间工具
@@ -75,15 +75,15 @@ dimension-parkour/
 │  │     └─ shapes.ts                  # P3 AABB / 胶囊 / 球 / 扫掠检测
 │  │
 │  ├─ gameplay/                        # 玩法逻辑：**可在 Node 无渲染运行**（单测与 headless 模拟的前提）
-│  │  ├─ RunManager.ts                 # P2 自动前进 + 速度曲线；P3 加 Stumble 掉速与恢复
-│  │  ├─ PlayerController.ts           # P3 运动学胶囊：重力、地面检测、扫掠碰撞、跳/二段跳/滑铲；变道位置由 LaneSystem 提供
+│  │  ├─ RunManager.ts                 # P2 自动前进 + 速度曲线；P3 维护速度钟（Stumble 掉速与恢复、失败后冻结）
+│  │  ├─ PlayerController.ts           # P3 运动学胶囊：重力、地面检测、扫掠碰撞、低梁/立柱致命、失败慢镜头、跳/二段跳/一次性滑铲
 │  │  ├─ PlayerState.ts                # P3 Run / Jump / DoubleJump / Fall / Slide / LaneChange / Stumble / Dead
 │  │  ├─ LaneSystem.ts                 # P2 车道中心（屏幕左→右）+2.5 / 0 / -2.5；P5 改为相对中心线的车道偏移
 │  │  ├─ DimensionDirector.ts          # P4 按距离（350–500m）安排切换，只在 chunk 边界执行
-│  │  ├─ DimensionManager.ts           # P4 当前模式、0.25s 过渡、0.5s 无敌、输入约束、x 收束
+│  │  ├─ DimensionManager.ts           # P4 当前模式、0.25s 过渡、0.5s 过渡保护（不判定障碍）、输入约束、x 收束
 │  │  ├─ DifficultyDirector.ts         # P6 按距离返回速度阶段与障碍密度上限
 │  │  ├─ ScoreManager.ts               # P6 纯计分类（距离 / 金币 / 星星 / 倍率），必须可单测
-│  │  ├─ HazardSystem.ts               # P6 碰撞分发：hazard → Stumble；坠落 → 死亡
+│  │  ├─ HazardSystem.ts               # P6 碰撞分发：hazard → Stumble；坠落 → 失败
 │  │  ├─ chunks/
 │  │  │  ├─ ChunkTypes.ts              # P5 chunk JSON 的类型定义（含 curve 中心线字段）
 │  │  │  ├─ ChunkValidator.ts          # P5 字段校验 + 可解性 + 曲线连续性/斜率跳变校验
@@ -97,7 +97,7 @@ dimension-parkour/
 │  │  │  │  └─ safe/*.json             # P5 安全 chunk（喘息段 / 切换过渡段 / 兜底）
 │  │  │  └─ obstacles/                 # P6 每类障碍一个文件：行为 + 判定体 + 视觉描述
 │  │  │     ├─ ObstacleRegistry.ts     # P6 type → 实现映射
-│  │  │     ├─ Gap.ts                  # P6 断崖（坠落死亡）
+│  │  │     ├─ Gap.ts                  # P6 断崖（坠落失败）
 │  │  │     ├─ LowBar.ts               # P6 低梁
 │  │  │     ├─ Pillar.ts               # P6 立柱（矮 1.2m / 高 4.5m）
 │  │  │     ├─ Spike.ts                # P6 地刺
@@ -118,7 +118,7 @@ dimension-parkour/
 │  │
 │  ├─ render/                          # 表现层：three / WebGL / 副作用，只读 gameplay 状态
 │  │  ├─ Renderer.ts                   # P1 WebGLRenderer、像素比 ≤2、无实时阴影、resize
-│  │  ├─ CameraRig.ts                  # P2/P4/P5 3D 透视（FOV 60→64、沿中心线跟随）+ 2D 正交 + 过渡
+│  │  ├─ CameraRig.ts                  # P2/P4/P5 3D 透视（FOV 60→64、跟随 playerZ + lead）+ 2D 正交 + 过渡
 │  │  ├─ SceneBuilder.ts               # P1 场景装配、灯光、雾
 │  │  ├─ TrackView.ts                  # P2 临时无限地面 + 车道虚线 + 速度带 + 边柱 + 边轨（P5 由 chunk 视图替换）
 │  │  ├─ ThemeManager.ts               # P5 三主题 800m 循环 + 0.5s 色彩过渡 + 路侧场景 / 远景层
@@ -131,7 +131,8 @@ dimension-parkour/
 │  │  ├─ ObstacleView.ts               # P6 障碍网格与危险提示（红色 + 形状 / 闪烁）
 │  │  ├─ ProjectileView.ts             # P6 导弹 / 陨石 / 预警轨迹与落点圈
 │  │  ├─ PickupView.ts                 # P6 金币 / 星星（实例化）
-│  │  ├─ PlayerView.ts                 # P2 角色装配与位置同步；P7 GLB 替换；P8 squash & stretch / 残影 / 闪白
+│  │  ├─ PlayerView.ts                 # P2 角色装配与位置同步；P3 脚底 y / 滑铲压缩 / 受击闪红；P7 GLB 替换；P8 squash & stretch / 残影
+│  │  ├─ DebugTrackView.ts             # P3 临时调试轨道视图（低梁致命 / 立柱致命 / 铁架与护栏减速 / 断崖；与 app/debugTrack.ts 一起在 P6 删除）
 │  │  ├─ SpeedLines.ts                 # P2 近景风线（速度感最小版；P8 完整化）
 │  │  ├─ BlobShadow.ts                 # P1 代替实时阴影
 │  │  └─ Effects.ts                    # P8 镜头震动、色差脉冲、动态模糊（受「减少动态效果」控制）
@@ -159,7 +160,7 @@ dimension-parkour/
 │        ├─ HowTo.ts                   # P7 操作说明
 │        ├─ Settings.ts                # P7 设置
 │        ├─ Pause.ts                   # P2 最小暂停（Esc 冻结 + 提示）→ P7 完整暂停菜单
-│        └─ Results.ts                 # P7 结算
+│        └─ Results.ts                 # P3 临时结算提示（失败原因 + 玩家距离 + R 重开）→ P7 完整结算
 │
 └─ tests/
    ├─ unit/                            # 与 src 镜像的单元测试
@@ -168,9 +169,9 @@ dimension-parkour/
    │  ├─ laneSystem.test.ts            # P2 变道方向、0.16s 插值、边界与反向重插值
    │  ├─ cameraRig.test.ts             # P2 相机位置/朝向、FOV 随速度、变道不偏航
    │  ├─ jump.test.ts                  # P3 跳跃 / 二段跳 / 土狼 / 缓冲
-   │  ├─ stumble.test.ts               # P3 受击掉速、保持、恢复、无敌
-   │  ├─ death.test.ts                 # P3 坠落死亡与结算时延
-   │  ├─ playerController.test.ts      # P3 滑铲、变道、地面检测
+   │  ├─ stumble.test.ts               # P3 受击掉速、保持、恢复、连续受击
+   │  ├─ death.test.ts                 # P3 坠落失败与结算时延
+   │  ├─ playerController.test.ts      # P3 滑铲、变道、地面检测、低梁/立柱致命、轻障碍、失败慢镜头
    │  ├─ dimensionDirector.test.ts     # P4 切换距离区间、边界吸附、1.5s 预警
    │  ├─ dimensionManager.test.ts      # P4 输入约束、x 收束、速度不变
    │  ├─ chunkValidator.test.ts        # P5 字段与可解性校验

@@ -6,6 +6,10 @@ export interface HudState {
   readonly speed: number;
   /** 当前车道序号：0 左 / 1 中 / 2 右 */
   readonly lane: number;
+  /** Stumble 期间速度数值变红，明确受击反馈 */
+  readonly stumbling: boolean;
+  /** 被 world 实体挡住时速度归零并变为琥珀色 */
+  readonly blocked: boolean;
 }
 
 /** DOM 文本刷新节流：10Hz 足够，避免每帧写 DOM */
@@ -71,6 +75,8 @@ export class Hud {
 
     this.distanceValue.textContent = Math.floor(state.distance).toString();
     this.speedValue.textContent = state.speed.toFixed(1);
+    this.speedValue.classList.toggle('is-blocked', state.blocked);
+    this.speedValue.classList.toggle('is-stumbling', state.stumbling && !state.blocked);
 
     for (let i = 0; i < this.lanePills.length; i += 1) {
       this.lanePills[i]?.classList.toggle('is-active', i === state.lane);
