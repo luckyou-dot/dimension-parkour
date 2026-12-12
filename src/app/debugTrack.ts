@@ -77,11 +77,15 @@ export const DEBUG_OBSTACLES: readonly DebugObstacle[] = [
  */
 export class DebugTrack implements CollisionWorld {
   public readonly visuals = DEBUG_OBSTACLES;
-  public readonly solids: readonly Aabb[];
-  public readonly hazards: readonly Aabb[];
-  /** 三车道低梁：撞上直接失败，不触发 Stumble */
-  public readonly lethalHazards: readonly Aabb[];
+  private readonly solids3d: readonly Aabb[];
+  private readonly hazards3d: readonly Aabb[];
+  private readonly lethal3d: readonly Aabb[];
+  /** 2D：A/B/C 三车道的横向障碍都投影到中央 2D 道，x 归中、宽度取车道宽 */
+  private readonly solids2d: readonly Aabb[];
+  private readonly hazards2d: readonly Aabb[];
+  private readonly lethal2d: readonly Aabb[];
   private readonly gaps: Array<{ readonly start: number; readonly end: number }> = [];
+  private projected2d = false;
 
   constructor() {
     const boxes: CollisionLayerBox[] = [];
@@ -108,9 +112,31 @@ export class DebugTrack implements CollisionWorld {
         boxes.push(withLayer(aabb, 'hazard'));
       }
     }
-    this.solids = boxes.filter((box) => COLLISION_MATRIX[box.layer].blocking);
-    this.hazards = boxes.filter((box) => COLLISION_MATRIX[box.layer].hazard);
-    this.lethalHazards = lethal;
+    this.solids3d = boxes.filter((box) => COLLISION_MATRIX[box.layer].blocking);
+    this.hazards3d = boxes.filter((box) => COLLISION_MATRIX[box.layer].hazard);
+    this.lethal3d = lethal;
+
+    const projected = boxes.map((box) => projectBox2d(box));
+    this.solids2d = projected.filter((box) => COLLISION_MATRIX[box.layer].blocking);
+    this.hazards2d = projected.filter((box) => COLLISION_MATRIX[box.layer].hazard);
+    this.lethal2d = lethal.map((box) => projectBox2d(withLayer(box, 'world')));
+  }
+
+  /** 2D 维度：把 A/B/C 三车道的横向障碍投影到中央道，碰撞与显示共用同一套投影 */
+  setProjected2d(value: boolean): void {
+    this.projected2d = value;
+  }
+
+  get solids(): readonly Aabb[] {
+    return this.projected2d ? this.solids2d : this.solids3d;
+  }
+
+  get hazards(): readonly Aabb[] {
+    return this.projected2d ? this.hazards2d : this.hazards3d;
+  }
+
+  get lethalHazards(): readonly Aabb[] {
+    return this.projected2d ? this.lethal2d : this.lethal3d;
   }
 
   groundHeightAt(_x: number, z: number): number | null {
@@ -119,6 +145,14 @@ export class DebugTrack implements CollisionWorld {
     }
     return CONFIG.world.groundY;
   }
+}
+
+/** 2D 投影：全宽障碍保持原样；车道障碍把 x 收到中央车道宽 */
+function projectBox2d(box: CollisionLayerBox): CollisionLayerBox {
+  const width = box.maxX - box.minX;
+  if (width >= CONFIG.world.trackWidth - 0.01) return box;
+  const half = CONFIG.world.laneWidth / 2;
+  return { ...box, minX: -half, maxX: half };
 }
 
 function withLayer(aabb: Aabb, layer: CollisionLayerName): CollisionLayerBox {

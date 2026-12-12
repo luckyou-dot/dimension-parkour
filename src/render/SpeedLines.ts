@@ -35,7 +35,7 @@ function hash(index: number, seed: number): number {
 
 /**
  * 速度风线：角色两侧的近景细长光条，向相机方向流动。
- * 亮度与长度随速度比例变化，配合 FOV 拉宽强化速度感；不参与玩法与碰撞。
+ * 亮度与长度随速度比例变化强化速度感；不参与玩法与碰撞。
  * 世界坐标固定、随玩家推进循环（和赛道虚线同一套思路），不做逐帧随机。
  */
 export class SpeedLines {
@@ -44,6 +44,7 @@ export class SpeedLines {
   private readonly streaks: Streak[] = [];
   private readonly dummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
+  private opacityFactor = 1;
 
   constructor(scene: THREE.Scene) {
     const geometry = new THREE.BoxGeometry(0.07, 0.07, 1);
@@ -73,9 +74,16 @@ export class SpeedLines {
     this.update(0, 0, 0, 0);
   }
 
+  /** 2D 过渡时按连续量淡出（0 = 完全隐藏），不要用 visible 硬开关 */
+  setOpacityFactor(factor: number): void {
+    this.opacityFactor = clamp01(factor);
+    this.mesh.visible = this.opacityFactor > 0.001;
+  }
+
   update(playerZ: number, speed: number, speedRatio: number, dt: number): void {
     const ratio = clamp01(speedRatio);
-    this.material.opacity = lerp(STREAKS.minOpacity, STREAKS.maxOpacity, ratio);
+    this.material.opacity =
+      lerp(STREAKS.minOpacity, STREAKS.maxOpacity, ratio) * this.opacityFactor;
     const length = lerp(STREAKS.minLength, STREAKS.maxLength, ratio);
     const dz = speed * Math.max(dt, 0);
 

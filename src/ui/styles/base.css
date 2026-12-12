@@ -1,5 +1,5 @@
 :root {
-  --color-bg: #0b1020;
+  --color-bg: #070b16;
   --color-text: #f4f7ff;
   --color-accent: #37f5d4;
   --color-danger: #ff3b30;
@@ -79,7 +79,7 @@ body {
 /* ---------- 暂停（P2 最小版；P7 换成完整菜单） ---------- */
 
 .pause-screen {
-  background: rgb(11 16 32 / 70%);
+  background: rgb(7 11 22 / 70%);
 }
 
 .pause-title {
@@ -97,7 +97,7 @@ body {
 /* ---------- 结算（P3 临时版；P7 换成完整结算界面） ---------- */
 
 .results-screen {
-  background: rgb(11 16 32 / 78%);
+  background: rgb(7 11 22 / 78%);
   /* 没有按钮，纯键盘操作；不拦截 F1 等窗口事件 */
   pointer-events: none;
 }

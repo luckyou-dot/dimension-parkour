@@ -23,6 +23,8 @@ export class Renderer {
       powerPreference: 'high-performance',
     });
     this.webgl.shadowMap.enabled = false;
+    // 2D 切片裁剪改用材质级 localClipping：只裁赛道装饰 / 障碍，背墙与走廊保持完整
+    this.webgl.localClippingEnabled = true;
 
     this.container.appendChild(this.webgl.domElement);
     window.addEventListener('resize', this.handleResize);

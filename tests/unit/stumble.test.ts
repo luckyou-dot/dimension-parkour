@@ -19,15 +19,15 @@ function tick(run: RunManager, player: PlayerController, world: CollisionWorld):
 }
 
 describe('Stumble 速度曲线', () => {
-  it('受击瞬间降到「当前阶段目标速度 × 0.35」，起点距离最低 3 m/s', () => {
+  it('受击瞬间降到「当前阶段目标速度 × 0.35」', () => {
     const run = new RunManager();
     const target = speedAtDistance(run.distance);
     run.applyStumble();
 
     expect(run.isStumbling).toBe(true);
     expect(run.stumblePhase).toBe('hold');
-    expect(target * CONFIG.stumble.speedFactor).toBeLessThan(CONFIG.stumble.minSpeed);
-    expect(run.speed).toBeCloseTo(CONFIG.stumble.minSpeed, 12);
+    // 恒定速度下 speed × 0.35 仍高于最低 3 m/s，下限不生效
+    expect(run.speed).toBeCloseTo(target * CONFIG.stumble.speedFactor, 9);
   });
 
   it('先保持 0.4s，再用 2.0s 线性恢复到当前距离的目标速度', () => {

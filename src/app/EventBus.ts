@@ -10,6 +10,10 @@ export interface GameEventMap {
   'player.stumble': { readonly speed: number };
   /** 失败：距离已冻结，App 在 resultsDelay 后显示结算 */
   'player.death': { readonly distance: number; readonly reason: PlayerDeathReason };
+  /** 维度切换预警（提前 1.5s）：mode 为即将切换到的模式 */
+  'dimension.warn': { readonly mode: '2d' | '3d' };
+  /** 维度过渡开始（0.35s 换维动画） */
+  'dimension.switch': { readonly mode: '2d' | '3d' };
 }
 
 type Handler<TPayload> = (payload: TPayload) => void;

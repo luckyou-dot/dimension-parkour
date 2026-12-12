@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** P1 占位背景色（取自首个主题「霓虹折纸」）；P5 起由 ThemeManager 接管。 */
-const BACKGROUND_COLOR = 0x0b1020;
+const BACKGROUND_COLOR = 0x070b16;
 const FOG_NEAR = 30;
 const FOG_FAR = 110;
 

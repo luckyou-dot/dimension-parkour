@@ -31,7 +31,7 @@ dimension-parkour/
 │  ├─ GDD.md                           # P8 游戏设计文档
 │  ├─ TECH_DESIGN.md                   # P4 起增量维护：架构、状态机、碰撞层、chunk 系统、计分、关键取舍
 │  ├─ CHUNK_FORMAT.md                  # P5 初稿 / P6 定稿：chunk JSON 字段说明与完整示例
-│  ├─ BALANCE.md                       # P2 起增量维护：速度曲线、受击、密度、飞行物、计分调参记录
+│  ├─ BALANCE.md                       # P2 起增量维护：速度、受击、密度、飞行物、计分调参记录
 │  ├─ ASSET_PIPELINE.md                # P7 起：Blender / 外部素材从源文件到入包流程 + 来源许可登记表
 │  └─ ACCEPTANCE.md                    # P8 需求第 13 节验收清单逐项自测结果
 │
@@ -43,7 +43,7 @@ dimension-parkour/
 │  └─ blender/                         # P7 *.blend 源文件 + 建模/绑定/导出脚本
 │
 ├─ scripts/                            # 离线工具，node 直跑 .ts（见 §5 约束）
-│  ├─ smoke-browser.ts                 # P1 浏览器冒烟：无头 Chrome/Edge + CDP，页面状态 / F1 面板 / 控制台 / 截图；P3 加 --scenario p3（跳跃 / 一次性滑铲 / 低梁致命 / 撞上障碍结算 / R 重开）与 --scenario p3-pillar（立柱撞上即失败 / 失败慢镜头 / 被甩出画面）
+│  ├─ smoke-browser.ts                 # P1 浏览器冒烟：无头 Chrome/Edge + CDP，页面状态 / F1 面板 / 控制台 / 截图；P3 加 --scenario p3（跳跃 / 一次性滑铲 / 低梁致命 / 撞上障碍结算 / R 重开）与 --scenario p3-pillar（立柱撞上即失败 / 失败慢镜头 / 被甩出画面）；P4 加 --scenario p4（240m 起跑触发的下一次 3D→2D→3D 自动切换 / 预警 / 过渡 / 锁中道）
 │  ├─ smoke-throttle.ts                # P1 CPU 降速验收：验证单帧逻辑步被 delta 上限钳制（≤6）
 │  ├─ validate-chunks.ts               # P5 批量校验 src/gameplay/chunks/data/**/*.json
 │  ├─ check-assets.ts                  # P7 校验 glb：1 unit = 1m、原点在脚底、面朝 +Z、无 root motion
@@ -53,7 +53,7 @@ dimension-parkour/
 │  ├─ main.ts                          # P1 入口：WebGL2 能力检测 → App，或降级提示页
 │  │
 │  ├─ app/                             # 应用层：组装、主循环、状态机、输入、存档、设置、调试
-│  │  ├─ App.ts                        # P1 组装 renderer / scene / loop / UI；P2 接玩法 / 相机 / HUD；P7 接状态机
+│  │  ├─ App.ts                        # P1 组装 renderer / scene / loop / UI；P2 接玩法 / 相机 / HUD；P4 接维度导演 / 管理器 / 切片裁剪 / 切换预警；P7 接状态机
 │  │  ├─ config.ts                     # P1 全部运行参数的唯一来源（速度、跳跃、受击、密度、飞行物、计分、主题、相机）
 │  │  ├─ GameLoop.ts                   # P1 rAF + 1/60s 固定步长累加器 + 渲染插值 + delta 上限 0.1s
 │  │  ├─ StateMachine.ts               # P7 Boot → Menu → Appearance → Playing → Paused → Results
@@ -61,7 +61,7 @@ dimension-parkour/
 │  │  ├─ SaveStore.ts                  # P7 localStorage `dimension-parkour.save.v1` + 版本迁移/重置
 │  │  ├─ Settings.ts                   # P7 主音量 / 屏幕震动 / 减少动态效果
 │  │  ├─ EventBus.ts                   # P1 类型化事件总线（跨层通信）
-│  │  ├─ DebugPanel.ts                 # P1 F1 调试面板（P2 加玩法 / FOV 字段；发布构建剔除）
+│  │  ├─ DebugPanel.ts                 # P1 F1 调试面板（P2 加玩法；P4 加 FOV / 正交 / 投影 / yaw·pitch / 维度 / 混合 / 切换点 / 预警 / 保护 / x；发布构建剔除）
 │  │  ├─ Autopilot.ts                  # P8 dev-only 自动驾驶（?autopilot=1，发布构建剔除）
 │  │  └─ debugTrack.ts                 # P3 临时调试轨道（低梁致命 / 立柱致命 / 细铁架 / 护栏杆减速 / 断崖；**P6 完成后删除**）
 │  │
@@ -75,12 +75,12 @@ dimension-parkour/
 │  │     └─ shapes.ts                  # P3 AABB / 胶囊 / 球 / 扫掠检测
 │  │
 │  ├─ gameplay/                        # 玩法逻辑：**可在 Node 无渲染运行**（单测与 headless 模拟的前提）
-│  │  ├─ RunManager.ts                 # P2 自动前进 + 速度曲线；P3 维护速度钟（Stumble 掉速与恢复、失败后冻结）
-│  │  ├─ PlayerController.ts           # P3 运动学胶囊：重力、地面检测、扫掠碰撞、低梁/立柱致命、失败慢镜头、跳/二段跳/一次性滑铲
+│  │  ├─ RunManager.ts                 # P2 自动前进；P4 起恒定 10 m/s；P3 维护速度钟（Stumble 掉速与恢复、失败后冻结）
+│  │  ├─ PlayerController.ts           # P3 运动学胶囊：重力、地面检测、扫掠碰撞、低梁/立柱致命、失败慢镜头、跳/二段跳/一次性滑铲；P4 过渡保护（跳过障碍判定）
 │  │  ├─ PlayerState.ts                # P3 Run / Jump / DoubleJump / Fall / Slide / LaneChange / Stumble / Dead
-│  │  ├─ LaneSystem.ts                 # P2 车道中心（屏幕左→右）+2.5 / 0 / -2.5；P5 改为相对中心线的车道偏移
-│  │  ├─ DimensionDirector.ts          # P4 按距离（350–500m）安排切换，只在 chunk 边界执行
-│  │  ├─ DimensionManager.ts           # P4 当前模式、0.25s 过渡、0.5s 过渡保护（不判定障碍）、输入约束、x 收束
+│  │  ├─ LaneSystem.ts                 # P2 车道中心（屏幕左→右）+2.5 / 0 / -2.5；P4 snapToCenter（2D 锁中道）；P5 改为相对中心线的车道偏移
+│  │  ├─ DimensionDirector.ts          # P4 按距离（每 60–90m，吸附 20m 边界）安排切换；候选不满足落地安全窗时沿边界向前扫描（步长 20m、上限 60m）
+│  │  ├─ DimensionManager.ts           # P4 两段式换维：转镜 0.85s/无 + 登场 1.30s/1.10s、`max(0.5s, 转镜+登场+0.15s)` 保护（3D→2D 2.30s / 2D→3D 1.25s，不判定障碍）、切点原子事件、输入约束、x 收束
 │  │  ├─ DifficultyDirector.ts         # P6 按距离返回速度阶段与障碍密度上限
 │  │  ├─ ScoreManager.ts               # P6 纯计分类（距离 / 金币 / 星星 / 倍率），必须可单测
 │  │  ├─ HazardSystem.ts               # P6 碰撞分发：hazard → Stumble；坠落 → 失败
@@ -118,9 +118,10 @@ dimension-parkour/
 │  │
 │  ├─ render/                          # 表现层：three / WebGL / 副作用，只读 gameplay 状态
 │  │  ├─ Renderer.ts                   # P1 WebGLRenderer、像素比 ≤2、无实时阴影、resize
-│  │  ├─ CameraRig.ts                  # P2/P4/P5 3D 透视（FOV 60→64、跟随 playerZ + lead）+ 2D 正交 + 过渡
+│  │  ├─ CameraRig.ts                  # P4 方案 A：3D 追尾 ↔ 2D 正交侧视，转镜（绕角色圆弧 + yaw / pitch / projectionMatrix 插值）→ 缓拍登场（3D→2D 左边缘 6%→32%；2D→3D 从角色身后 2.5m 退到追尾位、下缘→居中）；持有切片裁剪平面
 │  │  ├─ SceneBuilder.ts               # P1 场景装配、灯光、雾
-│  │  ├─ TrackView.ts                  # P2 临时无限地面 + 车道虚线 + 速度带 + 边柱 + 边轨（P5 由 chunk 视图替换）
+│  │  ├─ TrackView.ts                  # P2 临时无限地面 + 车道虚线 + 速度带 + 边柱 + 边轨；P4 地面改为 2.5m 厚 / 30m 宽 Box + 棋盘贴图、装饰挂 localClipping（P5 由 chunk 视图替换）
+│  │  ├─ CorridorView.ts               # P4 体素房间：2030m 体素墙（1.9m 方块 × 5 行 × 3 层）+ 顶部横梁 + 近侧低栏 + 远侧平台 + 霓虹线（纯表现层）
 │  │  ├─ ThemeManager.ts               # P5 三主题 800m 循环 + 0.5s 色彩过渡 + 路侧场景 / 远景层
 │  │  ├─ themes/
 │  │  │  ├─ NeonOrigami.ts             # P5 霓虹折纸（0–800m）
@@ -133,7 +134,7 @@ dimension-parkour/
 │  │  ├─ PickupView.ts                 # P6 金币 / 星星（实例化）
 │  │  ├─ PlayerView.ts                 # P2 角色装配与位置同步；P3 脚底 y / 滑铲压缩 / 受击闪红；P7 GLB 替换；P8 squash & stretch / 残影
 │  │  ├─ DebugTrackView.ts             # P3 临时调试轨道视图（低梁致命 / 立柱致命 / 铁架与护栏减速 / 断崖；与 app/debugTrack.ts 一起在 P6 删除）
-│  │  ├─ SpeedLines.ts                 # P2 近景风线（速度感最小版；P8 完整化）
+│  │  ├─ SpeedLines.ts                 # P2 近景风线（速度感最小版；P4 2D / 切片时隐藏；P8 完整化）
 │  │  ├─ BlobShadow.ts                 # P1 代替实时阴影
 │  │  └─ Effects.ts                    # P8 镜头震动、色差脉冲、动态模糊（受「减少动态效果」控制）
 │  │
@@ -152,7 +153,7 @@ dimension-parkour/
 │     │  └─ screens.css                # P7 各界面
 │     ├─ texts.ts                      # P1 全部中文文案（唯一文案来源）；P7 补全各界面文案
 │     ├─ UIRoot.ts                     # P1 覆盖层根节点；P2 加 HUD 与暂停提示
-│     ├─ Hud.ts                        # P2 HUD 实时字段
+│     ├─ Hud.ts                        # P2 HUD 实时字段；P4 底部维度徽章（3D/2D 交叉淡入）+ 1.5s 切换预警 + 换维闪光（降维/升维）
 │     └─ screens/
 │        ├─ Loading.ts                 # P1 加载页
 │        ├─ Menu.ts                    # P7 主菜单
@@ -165,9 +166,9 @@ dimension-parkour/
 └─ tests/
    ├─ unit/                            # 与 src 镜像的单元测试
    │  ├─ gameLoop.test.ts              # P1 固定步长与 delta 钳制
-   │  ├─ speedCurve.test.ts            # P2 速度曲线、2500m 封顶、速度比例
+   │  ├─ speedCurve.test.ts            # 恒定 10 m/s、速度感比例、越界钳制
    │  ├─ laneSystem.test.ts            # P2 变道方向、0.16s 插值、边界与反向重插值
-   │  ├─ cameraRig.test.ts             # P2 相机位置/朝向、FOV 随速度、变道不偏航
+   │  ├─ cameraRig.test.ts             # P4 全程透视、3D 环绕 / 2D 正侧视位姿、角色横向稳定、A13 前视距离、切片裁剪
    │  ├─ jump.test.ts                  # P3 跳跃 / 二段跳 / 土狼 / 缓冲
    │  ├─ stumble.test.ts               # P3 受击掉速、保持、恢复、连续受击
    │  ├─ death.test.ts                 # P3 坠落失败与结算时延
@@ -248,7 +249,7 @@ assets / audio ──▶ app（被 app 装配，供 render / ui 使用）
 - `scripts/*.ts` 由 Node 直接执行（Node 26 原生类型剥离），因此**禁止**使用 `enum`、装饰器、参数属性、`namespace`，并且 import 必须写完整扩展名（`./foo.ts`），JSON 需用 `import ... with { type: 'json' }`。
 - `scripts/` 只允许依赖 Node 内置模块与仓库内文件，**不得**新增 npm 依赖。
 - 浏览器验证脚本（`smoke-browser.ts` / `smoke-throttle.ts`）用无头 Chrome/Edge + DevTools 协议；浏览器路径可用环境变量 `CHROME_PATH` 指定，调试端口可用 `SMOKE_PORT` 指定。
-- 调试入口（`DebugPanel`、`Autopilot`、`?forceNoWebGL2=1`）只在开发构建生效，发布构建中剔除。
+- 调试入口（`DebugPanel`、`Autopilot`、`?forceNoWebGL2=1`、`?startDistance=`）只在开发构建生效，发布构建中剔除。`?startDistance=240` 仅用于让维度切换在数秒内发生（P4 冒烟验证），不改变正常从 0 起跑。
 
 ---
 

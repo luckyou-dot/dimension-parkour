@@ -1,8 +1,14 @@
+import { smoothStep, speedDipRatio } from '../core/easing';
 import { lerp } from '../core/math';
+import type { DimensionMode } from '../core/collision/layers';
+import { DimensionDirector, type SwitchAdjustment } from '../gameplay/DimensionDirector';
+import { DimensionManager, type DimensionPhase } from '../gameplay/DimensionManager';
 import { LaneSystem } from '../gameplay/LaneSystem';
 import { PlayerController } from '../gameplay/PlayerController';
 import { RunManager, speedRatioAt } from '../gameplay/RunManager';
+import { isSwitchLandingSafe, switchLandingClearance } from '../gameplay/switchSafety';
 import { CameraRig } from '../render/CameraRig';
+import { CorridorView } from '../render/CorridorView';
 import { DebugTrackView } from '../render/DebugTrackView';
 import { PlayerView } from '../render/PlayerView';
 import { Renderer } from '../render/Renderer';
@@ -17,9 +23,37 @@ import { EventBus, type GameEventBus } from './EventBus';
 import { GameLoop } from './GameLoop';
 import { Input, type InputAction, type InputPhase } from './Input';
 
+/** 渲染帧插值用的维度快照（阶段 / 转镜 / 登场线性时间 / 目标 / 切点闪光） */
+interface DimensionRenderState {
+  phase: DimensionPhase;
+  rotateProgress: number;
+  entranceTime: number;
+  target2d: boolean;
+  flash: number;
+}
+
+/** 稳定 3D：重开与初始状态 */
+function stable3dDimension(): DimensionRenderState {
+  return { phase: 'stable', rotateProgress: 1, entranceTime: 1, target2d: false, flash: 0 };
+}
+
 /**
- * 应用装配：渲染器、场景、相机、玩法系统（P2 前进 / 车道，P3 跳跃 / 滑铲 / 受击 / 失败）、
- * HUD、临时调试轨道与调试面板。
+ * 换维切点安全由 `switchSafety.isSwitchLandingSafe` + `switchLandingClearance` 提供：
+ * 以「保护行程 + 落地反应距离」为落地安全窗，按目标模式的相关车道判定，并给 director 做安全优先扫描。
+ */
+
+/** dev-only：?startDistance=240 直接从指定距离起跑，仅用于浏览器验证（发布构建恒为 0） */
+function parseStartDistance(): number {
+  if (!import.meta.env.DEV) return 0;
+  const raw = new URLSearchParams(window.location.search).get('startDistance');
+  if (raw === null) return 0;
+  const value = Number(raw);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/**
+ * 应用装配：渲染器、场景、相机、玩法系统（P2 前进 / 车道，P3 跳跃 / 滑铲 / 受击 / 失败，
+ * P4 自动维度切换 / 透视环绕 ↔ 正侧视）、HUD、临时调试轨道与调试面板。
  */
 export class App {
   private readonly events: GameEventBus = new EventBus();
@@ -28,11 +62,18 @@ export class App {
   private readonly scene: GameScene;
   private readonly cameraRig: CameraRig;
   private readonly trackView: TrackView;
+  private readonly debugTrackView: DebugTrackView;
   private readonly playerView: PlayerView;
   private readonly speedLines: SpeedLines;
   private readonly input: Input;
   private readonly run = new RunManager();
   private readonly lanes = new LaneSystem();
+  private readonly dimension = new DimensionManager();
+  private readonly director = new DimensionDirector(0x7e8, {
+    isSafeSwitchPoint: (distance, mode) => isSwitchLandingSafe(distance, mode, this.run.speed),
+    getSwitchClearance: (distance, mode) => switchLandingClearance(distance, mode),
+  });
+  private readonly startDistance = parseStartDistance();
   private readonly player = new PlayerController(this.run, {
     onStumble: () => this.events.emit('player.stumble', { speed: this.run.speed }),
     onDeath: (reason) => this.events.emit('player.death', { distance: this.player.z, reason }),
@@ -43,29 +84,53 @@ export class App {
   private firstFrameRendered = false;
   private paused = false;
   private resultsShown = false;
+  /** 提前 1.5s 的维度切换预警：即将切换到的模式；null = 无预警 */
+  private dimensionWarning: DimensionMode | null = null;
+  /** 本次换维预警的调整态：normal / deferred / bestEffort（供 HUD 三态文案） */
+  private dimensionWarningAdjustment: SwitchAdjustment = 'normal';
 
-  /** 渲染插值用：上一个逻辑步与当前逻辑步的位置（含相机额外前移 lead） */
+  /** 渲染插值用：上一个逻辑步与当前逻辑步的位置（含相机额外前移 lead）与维度快照 */
   private previousX = 0;
   private previousY = 0;
   private previousZ = 0;
   private previousLead = 0;
+  private previousDimension: DimensionRenderState = stable3dDimension();
   private currentX = 0;
   private currentY = 0;
   private currentZ = 0;
   private currentLead = 0;
+  private currentDimension: DimensionRenderState = stable3dDimension();
+  /** 当前渲染视图是否为 2D 切片视图：在切点原子翻转（不做连续插值） */
+  private view2d = false;
 
   constructor(appRoot: HTMLElement, uiRoot: HTMLElement) {
     this.ui = new UIRoot(uiRoot);
     this.renderer = new Renderer(appRoot);
     this.scene = new GameScene();
     this.cameraRig = new CameraRig(this.renderer.aspect);
-    this.trackView = new TrackView(this.scene.scene);
-    // 临时调试轨道只渲染一次；本阶段不需要逐帧更新
-    new DebugTrackView(this.scene.scene, this.debugTrack.visuals);
+    this.trackView = new TrackView(this.scene.scene, this.cameraRig.clippingPlanes);
+    // 体素房间是固定在世界 z 上的静态场景，不需要逐帧更新
+    new CorridorView(this.scene.scene);
+    // 临时调试轨道只渲染一次；本阶段不需要逐帧更新（2D/3D 只切换代理可见性）
+    this.debugTrackView = new DebugTrackView(
+      this.scene.scene,
+      this.debugTrack.visuals,
+      this.cameraRig.clippingPlanes,
+    );
     this.playerView = new PlayerView(this.scene.scene);
     this.speedLines = new SpeedLines(this.scene.scene);
     this.input = new Input();
     this.input.onAction(this.handleAction);
+
+    // dev-only 起跑距离（浏览器验证用）；发布构建恒为 0
+    if (this.startDistance > 0) {
+      this.run.warp(this.startDistance);
+      this.player.warp(this.startDistance);
+      this.previousZ = this.startDistance;
+      this.currentZ = this.startDistance;
+      // 从起跑距离重新排期：保持当前 3D，下一次切 2D 取起跑距离起的正常间隔（避免旧切点被当作追赶切换）
+      this.director.resetScheduleFrom(this.startDistance);
+    }
 
     this.renderer.onResize = (width, height) => {
       this.cameraRig.setAspect(width / height);
@@ -92,6 +157,27 @@ export class App {
     this.previousY = this.currentY;
     this.previousZ = this.currentZ;
     this.previousLead = this.currentLead;
+    this.previousDimension = this.currentDimension;
+
+    // 维度导演：到达虚拟 chunk 边界时开始维度过渡；切到 2D 立即锁中道
+    const switchTo = this.director.consume(this.player.z);
+    if (switchTo !== null && !this.player.isDead) {
+      this.dimension.beginSwitch(switchTo, this.lanes.x);
+      if (switchTo === '2d') this.lanes.snapToCenter();
+      this.events.emit('dimension.switch', { mode: switchTo });
+    }
+    this.dimension.update(dt);
+    // 切点原子切换渲染视图：每次切换只在切点翻转一次（4.5 → 2 不连续插值）
+    if (this.dimension.consumeCut()) this.view2d = this.dimension.mode === '2d';
+    this.currentDimension = {
+      phase: this.dimension.phase,
+      rotateProgress: this.dimension.rotateProgress,
+      entranceTime: this.dimension.entranceTime,
+      target2d: this.dimension.mode === '2d',
+      flash: this.dimension.flash,
+    };
+    // 2D：A/B/C 三车道的横向障碍全部投影到中央 2D 道，碰撞与视觉代理共用同一套投影
+    this.debugTrack.setProjected2d(this.dimension.mode === '2d');
 
     // 速度钟始终按速度曲线前进；玩家 z 由 PlayerController 推进。
     // 撞上横梁 / 立柱后由失败慢镜头增长 cameraLead，把角色与障碍甩出画面。
@@ -99,16 +185,41 @@ export class App {
       this.run.advance(dt);
     }
     this.lanes.update(dt);
+
+    // 2D 锁中道：x 按 0.15s 收束到 0；3D 原样使用 LaneSystem
+    const laneX = this.dimension.constrainLaneX(this.lanes.x);
+    // 缓拍登场：镜头 / 跑道按缓入缓出曲线（中段 30%、两端回到 100%）推进，角色按脚本速度跑；
+    // 角色比镜头多走的距离正好补足「切点构图 → 稳定构图」的相对位移。
+    let forwardSpeedOverride: number | undefined;
+    if (this.dimension.phase === 'entrance' && !this.player.isDead) {
+      const slowSpeed = this.entranceSlowFactorAt(this.dimension.entranceTime) * this.run.speed;
+      forwardSpeedOverride = this.entranceRelativeZ() / this.entranceDuration() + slowSpeed;
+    }
     this.player.update(dt, {
-      laneX: this.lanes.x,
+      laneX,
       laneChanging: this.lanes.isChanging,
       world: this.debugTrack,
+      // 过渡保护 0.5s：期间不判定障碍（不是受击无敌，坠落仍会结算）
+      obstacleChecksEnabled: this.dimension.obstacleChecksEnabled,
+      forwardSpeedOverride,
     });
 
-    this.currentX = this.lanes.x;
+    this.currentX = laneX;
     this.currentY = this.player.y;
     this.currentZ = this.player.z;
     this.currentLead = this.player.lead;
+
+    // HUD 预警：提前 1.5s，按当前速度把剩余距离换算成时间
+    const secondsToSwitch = this.director.secondsUntilSwitch(this.player.z, this.run.speed);
+    const warning: DimensionMode | null =
+      !this.player.isDead && secondsToSwitch <= CONFIG.dimension.warnLeadTime
+        ? this.director.upcomingMode
+        : null;
+    if (warning !== null && this.dimensionWarning === null) {
+      this.events.emit('dimension.warn', { mode: warning });
+    }
+    if (warning !== null) this.dimensionWarningAdjustment = this.director.upcomingAdjustment;
+    this.dimensionWarning = warning;
 
     // 结算时机由 PlayerController 决定：镜头类失败要等镜头把角色甩出画面并停留后
     if (!this.resultsShown && this.player.resultsReady) {
@@ -117,14 +228,73 @@ export class App {
     }
   }
 
+  /** 登场相对位移：切点构图与稳定构图之间，角色需要比镜头多走的距离（m） */
+  private entranceRelativeZ(): number {
+    return this.dimension.mode === '2d'
+      ? Math.max(0, this.cameraRig.entranceEdgeLookAhead - CONFIG.camera.side.lookAhead)
+      : Math.max(0, CONFIG.camera.chase.distanceBehind - CONFIG.camera.entranceBehind3d);
+  }
+
+  /** 当前方向的登场时长（s），与 DimensionManager 的配置一致 */
+  private entranceDuration(): number {
+    return this.dimension.mode === '2d'
+      ? CONFIG.dimension.entranceDurationTo2d
+      : CONFIG.dimension.entranceDurationTo3d;
+  }
+
+  /** 缓拍速度比例：前 rampIn 秒由 100% 平滑降到 entranceSlowFactor，末 rampOut 秒平滑回到 100% */
+  private entranceSlowFactorAt(entranceTime: number): number {
+    const duration = this.entranceDuration();
+    return speedDipRatio(
+      entranceTime,
+      CONFIG.camera.entranceSlowFactor,
+      CONFIG.camera.entranceSlowRampIn / duration,
+      CONFIG.camera.entranceSlowRampOut / duration,
+    );
+  }
+
   private render(alpha: number, frameDelta: number, logicSteps: number): void {
     const x = lerp(this.previousX, this.currentX, alpha);
     const y = lerp(this.previousY, this.currentY, alpha);
     const z = lerp(this.previousZ, this.currentZ, alpha);
     const lead = lerp(this.previousLead, this.currentLead, alpha);
-    // 相机在角色身后 6.5m，再加被甩开时的额外前移 lead
-    const cameraZ = z + lead;
-    const speedRatio = speedRatioAt(this.run.speed);
+    // 维度快照插值：阶段 / 目标相同才插值进度与闪光；阶段切换（切点）直接取当前值，
+    // 避免出现半转镜半登场的中间态。
+    const previousDimension = this.previousDimension;
+    const currentDimension = this.currentDimension;
+    const interpolatable =
+      previousDimension.phase === currentDimension.phase &&
+      previousDimension.target2d === currentDimension.target2d;
+    const rotateProgress = interpolatable
+      ? lerp(previousDimension.rotateProgress, currentDimension.rotateProgress, alpha)
+      : currentDimension.rotateProgress;
+    const entranceTime = interpolatable
+      ? lerp(previousDimension.entranceTime, currentDimension.entranceTime, alpha)
+      : currentDimension.entranceTime;
+    const dimensionFlash = interpolatable
+      ? lerp(previousDimension.flash, currentDimension.flash, alpha)
+      : currentDimension.flash;
+    const phase = currentDimension.phase;
+    const target2d = currentDimension.target2d;
+    // 连续混合只用于风线淡出：rotate 按进度，entrance / stable 直接取目标模式
+    const blend2d =
+      phase === 'rotate' ? (target2d ? rotateProgress : 1 - rotateProgress) : target2d ? 1 : 0;
+    const windFactor = 1 - smoothStep(blend2d);
+    // 切片裁剪在切点原子切换：4.5（3D，等价不裁剪）↔ 2（2D 中央切片）
+    const clipHalfWidth = this.view2d
+      ? CONFIG.world.sliceHalfWidth
+      : CONFIG.camera.blendStages.clipOpenHalfWidth;
+    // 缓拍登场：镜头按「角色 z 减去相对位移 × 线性时间」推进；速度用缓入缓出曲线，
+    // 切点与结束帧的镜头速度都等于正常速度，避免急刹 / 猛加速。
+    const cameraZ =
+      phase === 'entrance'
+        ? z - this.entranceRelativeZ() * entranceTime
+        : z + lead * CONFIG.camera.deathLeadScale;
+    const cameraSpeed =
+      phase === 'entrance'
+        ? this.entranceSlowFactorAt(entranceTime) * this.run.speed
+        : this.run.speed;
+    const speedRatio = speedRatioAt(cameraSpeed);
 
     this.playerView.update(
       {
@@ -139,8 +309,16 @@ export class App {
     );
     // 相机 / 赛道 / 风线跟随「角色 z + lead」；角色本体仍画在玩家 z
     this.trackView.update(cameraZ);
-    this.cameraRig.update(x, cameraZ, speedRatio, frameDelta);
-    this.speedLines.update(cameraZ, this.run.speed, speedRatio, frameDelta);
+    this.cameraRig.update(cameraZ, {
+      phase,
+      rotateProgress,
+      target2d,
+      clipHalfWidth,
+    });
+    // 2D 用扁平面代理呈现障碍侧视轮廓；3D 用真实几何（全宽横梁 / 侧车道障碍只在 3D 显示）
+    this.debugTrackView.setView2d(this.view2d);
+    this.speedLines.setOpacityFactor(windFactor);
+    this.speedLines.update(cameraZ, cameraSpeed, speedRatio, frameDelta);
     this.ui.hud.update(
       {
         distance: z,
@@ -148,6 +326,11 @@ export class App {
         lane: this.lanes.index,
         stumbling: this.run.isStumbling,
         blocked: this.player.blockedBySolid,
+        dimensionBlend: this.view2d ? 1 : 0,
+        dimensionFlash,
+        dimensionTarget: this.dimension.mode,
+        dimensionWarning: this.dimensionWarning,
+        dimensionWarningAdjustment: this.dimensionWarningAdjustment,
       },
       frameDelta,
     );
@@ -190,6 +373,10 @@ export class App {
     // 暂停期间冻结玩法输入
     if (this.paused) return;
     if (action === 'jump') this.player.requestJump();
+    // 2D 锁中道：A/D 无效；切回 3D 后等过渡结束才重新开放
+    if ((action === 'laneLeft' || action === 'laneRight') && !this.dimension.laneInputEnabled) {
+      return;
+    }
     if (action === 'laneLeft') this.lanes.moveLeft();
     if (action === 'laneRight') this.lanes.moveRight();
   };
@@ -211,23 +398,37 @@ export class App {
     this.ui.showPause();
   }
 
-  /** 临时结算 → 重开：重置玩法、车道、相机与插值状态（P7 换成完整流程） */
+  /** 临时结算 → 重开：重置玩法、车道、维度、相机与插值状态（P7 换成完整流程） */
   private restartRun(): void {
     this.run.reset();
     this.lanes.reset();
     this.player.reset();
     this.cameraRig.reset();
+    this.dimension.reset();
+    this.director.reset();
+    // dev-only 起跑距离在重开时仍然生效，方便反复验证维度切换
+    if (this.startDistance > 0) {
+      this.run.warp(this.startDistance);
+      this.player.warp(this.startDistance);
+      // 从起跑距离重新排期：保持当前 3D，下一次切 2D 取起跑距离起的正常间隔（避免旧切点被当作追赶切换）
+      this.director.resetScheduleFrom(this.startDistance);
+    }
     this.resultsShown = false;
+    this.dimensionWarning = null;
+    this.dimensionWarningAdjustment = 'normal';
     this.ui.hideResults();
 
     this.previousX = 0;
     this.previousY = 0;
-    this.previousZ = 0;
+    this.previousZ = this.startDistance;
     this.previousLead = 0;
+    this.previousDimension = stable3dDimension();
     this.currentX = 0;
     this.currentY = 0;
-    this.currentZ = 0;
+    this.currentZ = this.startDistance;
     this.currentLead = 0;
+    this.currentDimension = stable3dDimension();
+    this.view2d = false;
   }
 
   private collectDebugStats(): DebugStats {
@@ -242,7 +443,30 @@ export class App {
       lag: this.player.lead,
       blocked: this.player.blockedBySolid,
       lane: this.lanes.index,
+      x: this.currentX,
       fov: this.cameraRig.fov,
+      orthoSize: this.cameraRig.orthoSize,
+      projectionBlend: this.cameraRig.projectionBlend,
+      cameraYaw: this.cameraRig.yawDeg,
+      cameraPitch: this.cameraRig.pitchDeg,
+      dimension: this.dimension.mode === '2d' ? '2D' : '3D',
+      dimensionBlend: this.view2d ? 1 : 0,
+      transitionPhase:
+        this.dimension.phase === 'rotate'
+          ? '转镜'
+          : this.dimension.phase === 'entrance'
+            ? '登场'
+            : '无',
+      entranceProgress: this.dimension.entranceProgress,
+      screenX: this.cameraRig.screenXOf(
+        this.currentX,
+        this.player.y + this.player.height / 2,
+        this.player.z,
+      ),
+      nextDimensionDistance: this.director.nextSwitchDistance,
+      nextDimensionMode: this.director.upcomingMode === '2d' ? '2D' : '3D',
+      dimensionWarning: this.dimensionWarning !== null,
+      protection: this.dimension.isProtected,
       playerState: this.player.stateLabel,
       playerY: this.player.y,
       playerHeight: this.player.height,

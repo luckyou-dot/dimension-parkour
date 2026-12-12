@@ -1,4 +1,5 @@
 import { CONFIG } from '../app/config';
+import { clamp01 } from '../core/math';
 import { TEXTS } from './texts';
 
 export interface HudState {
@@ -10,6 +11,16 @@ export interface HudState {
   readonly stumbling: boolean;
   /** 被 world 实体挡住时速度归零并变为琥珀色 */
   readonly blocked: boolean;
+  /** 维度混合系数：0 = 3D 追尾，1 = 2D 正交侧视；维度徽章按它在切点原子切换（只有 0 / 1） */
+  readonly dimensionBlend: number;
+  /** 换维闪光强度：0 = 无，1 = 切点闪光峰值 */
+  readonly dimensionFlash: number;
+  /** 换维目标：2D = 降维，3D = 升维 */
+  readonly dimensionTarget: '3d' | '2d';
+  /** 提前 1.5s 的维度切换预警：即将切换到的模式；null = 无预警 */
+  readonly dimensionWarning: '3d' | '2d' | null;
+  /** 换维预警的调整态：normal 普通 / deferred 已自动避让 / bestEffort 前方复杂 */
+  readonly dimensionWarningAdjustment: 'normal' | 'deferred' | 'bestEffort';
 }
 
 /** DOM 文本刷新节流：10Hz 足够，避免每帧写 DOM */
@@ -25,6 +36,13 @@ export class Hud {
   private readonly speedValue: HTMLSpanElement;
   private readonly lanePills: HTMLSpanElement[] = [];
   private readonly laneName: HTMLSpanElement;
+  private readonly dimensionBadge: HTMLDivElement;
+  private readonly dimensionPill: HTMLDivElement;
+  private readonly dimensionText3d: HTMLSpanElement;
+  private readonly dimensionText2d: HTMLSpanElement;
+  private readonly dimensionWarning: HTMLSpanElement;
+  private readonly dimensionFlash: HTMLDivElement;
+  private readonly dimensionFlashText: HTMLSpanElement;
   private elapsed = REFRESH_INTERVAL;
 
   constructor(parent: HTMLElement) {
@@ -64,11 +82,53 @@ export class Hud {
     hint.className = 'hud-hint';
     hint.textContent = TEXTS.hud.hint;
 
-    this.element.append(distanceBlock.root, speedBlock.root, laneBlock, hint);
-    parent.appendChild(this.element);
+    // 底部中央：维度徽章 + 提前 1.5s 的切换预警（预警在徽章上方，出现时不挤动徽章）
+    this.dimensionBadge = document.createElement('div');
+    this.dimensionBadge.className = 'hud-dimension';
+    this.dimensionWarning = document.createElement('span');
+    this.dimensionWarning.className = 'hud-dimension-warn';
+    this.dimensionWarning.hidden = true;
+
+    // 3D / 2D 两个标签叠在同一格：按切点原子切换（切换前显示源模式，切点后显示目标模式）
+    this.dimensionPill = document.createElement('div');
+    this.dimensionPill.className = 'hud-dimension-badge';
+    this.dimensionText3d = document.createElement('span');
+    this.dimensionText3d.className = 'hud-dimension-text';
+    this.dimensionText3d.textContent = TEXTS.hud.dimension.mode3d;
+    this.dimensionText2d = document.createElement('span');
+    this.dimensionText2d.className = 'hud-dimension-text';
+    this.dimensionText2d.textContent = TEXTS.hud.dimension.mode2d;
+    this.dimensionText2d.style.opacity = '0';
+    this.dimensionPill.append(this.dimensionText3d, this.dimensionText2d);
+
+    this.dimensionBadge.append(this.dimensionWarning, this.dimensionPill);
+
+    // 换维闪光：全屏青白渐变 + 居中的「降维 / 升维」，只覆盖 0.35s 过渡，不做整体变色
+    this.dimensionFlash = document.createElement('div');
+    this.dimensionFlash.className = 'hud-dimension-flash';
+    this.dimensionFlashText = document.createElement('span');
+    this.dimensionFlashText.className = 'hud-dimension-flash-text';
+    this.dimensionFlash.append(this.dimensionFlashText);
+
+    this.element.append(distanceBlock.root, speedBlock.root, laneBlock, hint, this.dimensionBadge);
+    parent.append(this.element, this.dimensionFlash);
   }
 
   update(state: HudState, frameDelta: number): void {
+    // 维度徽章在切点原子切换：dimensionBlend 只有 0 / 1 两态，直接显示目标标签
+    const is2d = state.dimensionBlend >= 0.5;
+    this.dimensionText3d.style.opacity = is2d ? '0' : '1';
+    this.dimensionText2d.style.opacity = is2d ? '1' : '0';
+    this.dimensionPill.classList.toggle('is-2d', is2d);
+
+    // 换维闪光同样每帧更新：短促的切点闪光用 10Hz 节流会明显卡顿
+    const flash = clamp01(state.dimensionFlash);
+    this.dimensionFlash.style.opacity = (flash * 0.55).toFixed(3);
+    this.dimensionFlashText.style.opacity = flash.toFixed(3);
+    this.dimensionFlashText.style.transform = `translate(-50%, -50%) scale(${(0.9 + flash * 0.12).toFixed(3)})`;
+    this.dimensionFlashText.textContent =
+      state.dimensionTarget === '2d' ? TEXTS.hud.dimension.downgrade : TEXTS.hud.dimension.upgrade;
+
     this.elapsed += frameDelta;
     if (this.elapsed < REFRESH_INTERVAL) return;
     this.elapsed = 0;
@@ -82,6 +142,27 @@ export class Hud {
       this.lanePills[i]?.classList.toggle('is-active', i === state.lane);
     }
     this.laneName.textContent = TEXTS.hud.lanes[state.lane] ?? '';
+
+    if (state.dimensionWarning === null) {
+      this.dimensionWarning.hidden = true;
+    } else {
+      this.dimensionWarning.hidden = false;
+      const is2d = state.dimensionWarning === '2d';
+      const adjustment = state.dimensionWarningAdjustment;
+      if (adjustment === 'bestEffort') {
+        this.dimensionWarning.textContent = TEXTS.hud.dimension.warnComplex;
+      } else if (adjustment === 'deferred') {
+        this.dimensionWarning.textContent = is2d
+          ? TEXTS.hud.dimension.warnDeferred2d
+          : TEXTS.hud.dimension.warnDeferred3d;
+      } else {
+        this.dimensionWarning.textContent = is2d
+          ? TEXTS.hud.dimension.warn2d
+          : TEXTS.hud.dimension.warn3d;
+      }
+      this.dimensionWarning.classList.toggle('is-deferred', adjustment === 'deferred');
+      this.dimensionWarning.classList.toggle('is-complex', adjustment === 'bestEffort');
+    }
   }
 
   private createBlock(

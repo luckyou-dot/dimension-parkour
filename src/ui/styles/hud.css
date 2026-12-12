@@ -58,9 +58,8 @@
 
 .hud-lane {
   position: absolute;
-  left: 50%;
+  left: 22px;
   bottom: 20px;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -107,4 +106,118 @@
   font-size: 12px;
   letter-spacing: 0.08em;
   color: rgb(244 247 255 / 45%);
+}
+
+/* ---------- 维度徽章与切换预警（P4） ---------- */
+
+.hud-dimension {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-dimension-badge {
+  display: grid;
+  place-items: center;
+  padding: 7px 18px;
+  border: 1px solid rgb(55 245 212 / 45%);
+  border-radius: 999px;
+  background: rgb(8 12 26 / 50%);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.18em;
+  transition: border-color 0.2s ease-out;
+}
+
+/* 3D / 2D 两个标签叠在同一格，由 HUD 在维度切点原子切换 opacity（无交叉淡入） */
+.hud-dimension-text {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+  transition: color 0.2s ease-out;
+}
+
+.hud-dimension-text:nth-child(1) {
+  color: var(--color-accent);
+}
+
+.hud-dimension-text:nth-child(2) {
+  color: var(--color-text);
+}
+
+.hud-dimension-badge.is-2d {
+  border-color: rgb(244 247 255 / 35%);
+}
+
+/* 0.35s 换维动画的全屏闪光：青白中心带 + 背景光晕，只做亮度/透明度，不做整体变色 */
+.hud-dimension-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(255 255 255 / 20%) 0%, transparent 46%),
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(46 230 200 / 18%) 42%,
+      rgb(244 247 255 / 42%) 50%,
+      rgb(46 230 200 / 18%) 58%,
+      transparent 100%
+    );
+}
+
+.hud-dimension-flash-text {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--color-text);
+  font-size: clamp(22px, 3.6vw, 44px);
+  font-weight: 800;
+  letter-spacing: 0.42em;
+  text-indent: 0.42em;
+  white-space: nowrap;
+  text-shadow:
+    0 0 18px rgb(46 230 200 / 85%),
+    0 0 42px rgb(55 245 212 / 45%);
+  opacity: 0;
+}
+
+.hud-dimension-warn {
+  padding: 2px 10px;
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  color: #ffb057;
+  animation: hud-warn-pulse 0.6s ease-in-out infinite alternate;
+}
+
+/* 已自动避让：切点被安全推迟，用青色区分 */
+.hud-dimension-warn.is-deferred {
+  color: #57d9ff;
+}
+
+/* 前方复杂：best-effort 兜底，用红色提示注意躲避 */
+.hud-dimension-warn.is-complex {
+  color: #ff6b6b;
+}
+
+.hud-dimension-warn[hidden] {
+  display: none;
+}
+
+@keyframes hud-warn-pulse {
+  from {
+    opacity: 0.45;
+  }
+
+  to {
+    opacity: 1;
+  }
 }

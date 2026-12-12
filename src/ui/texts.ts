@@ -17,6 +17,17 @@ export const TEXTS = {
       speed: 'm/s',
     },
     hint: 'W 跳跃 · S 滑铲 · A / D 变道',
+    dimension: {
+      mode3d: '3D 视角',
+      mode2d: '2D 视角',
+      warn2d: '即将切换 2D',
+      warn3d: '即将切换 3D',
+      warnDeferred2d: '换维区已自动避让 · 即将切换 2D',
+      warnDeferred3d: '换维区已自动避让 · 即将切换 3D',
+      warnComplex: '前方换维区复杂 · 注意躲避',
+      downgrade: '降 维',
+      upgrade: '升 维',
+    },
   },
   pause: {
     title: '已暂停',

@@ -4,17 +4,80 @@ dist
 dist-ssr
 coverage
 .vite
+.pnpm-store
+*.tsbuildinfo
+
+# 构建 / 检查缓存
+.eslintcache
+.prettiercache
+.cache/
 
 # 环境与本地文件
 .env
 .env.*
+!.env.example
+!.env.sample
 *.local
 *.log
+
+# 密钥与凭据（默认不入库；确需入库时用 git add -f）
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+*.cer
+*.kdbx
+*.ovpn
+id_rsa
+id_dsa
+id_ecdsa
+id_ed25519
+.ssh/
+.npmrc
+.yarnrc
+.pnpmrc
+.netrc
+_netrc
+.authinfo
+.git-credentials
+.vault-token
+
+# 云 / 容器 / 基础设施凭据
+.aws/
+.azure/
+.config/gcloud/
+.kube/
+.docker/config.json
+.terraform/
+*.tfstate
+*.tfstate.*
+
+# 本地数据库
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+
+# 代理 / MCP / 编辑器本地配置
+.mcp.json
+.vscode/mcp.json
+.trae/mcp.json
+.cursor/mcp.json
+.windsurf/mcp.json
+.claude/settings.local.json
+.history/
 
 # 系统与编辑器
 .DS_Store
 Thumbs.db
+desktop.ini
 .trae-html-share-packages/
+.idea/
+*.swp
+*~
 
 # 开发期冒烟产物
 .screenshots/
@@ -22,3 +85,5 @@ Thumbs.db
 # Blender 备份
 *.blend1
 *.blend2
+
+# 注意：public/assets/models/*.glb 是运行时资产，art-source/ 是美术源文件，二者需要入库，不要忽略。

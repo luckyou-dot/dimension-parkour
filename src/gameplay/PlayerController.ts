@@ -55,6 +55,16 @@ export interface PlayerUpdateContext {
   /** 是否正在变道（只用于 PlayerState 标签，不限制跳跃 / 滑铲） */
   readonly laneChanging: boolean;
   readonly world: CollisionWorld;
+  /**
+   * 维度过渡保护：false 时跳过 hazard / lethal 判定（不是受击无敌，坠落仍会结算）。
+   * 缺省视为 true，保持 P3 的调用方与单测不变。
+   */
+  readonly obstacleChecksEnabled?: boolean;
+  /**
+   * 缓拍登场的脚本前进速度（m/s）：缺省用速度钟。
+   * 登场期间世界 / 镜头降到 30%，角色按此脚本速度跑，结束时精确回到稳定构图。
+   */
+  readonly forwardSpeedOverride?: number;
 }
 
 /** 状态变化回调；App 用它向 EventBus 广播，后续阶段接音效 / 表现 */
@@ -115,6 +125,8 @@ export class PlayerController {
   private deathCameraTargetSpeed = 0;
   /** 当前是否被 world 实体挡住前进 */
   private blocked = false;
+  /** 最近一次实际使用的前进速度（m/s）：常规为速度钟，缓拍登场为脚本速度 */
+  private advanceSpeed: number;
   /** 上一逻辑步的位置 / 高度：hazard 扫掠与「同一障碍只触发一次」判定 */
   private lastX = 0;
   private lastZ = 0;
@@ -126,7 +138,9 @@ export class PlayerController {
   constructor(
     private readonly run: RunManager,
     private readonly callbacks: PlayerControllerCallbacks = {},
-  ) {}
+  ) {
+    this.advanceSpeed = run.speed;
+  }
 
   /** 玩家实际前进距离（m）；结算与 HUD 用它 */
   get z(): number {
@@ -138,10 +152,10 @@ export class PlayerController {
     return this.cameraLead;
   }
 
-  /** 当前前进速度（m/s）：撞上实体或失败时为 0 */
+  /** 当前前进速度（m/s）：撞上实体或失败时为 0；缓拍登场返回脚本速度 */
   get forwardSpeed(): number {
     if (this.dead || this.blocked) return 0;
-    return this.run.speed;
+    return this.advanceSpeed;
   }
 
   get blockedBySolid(): boolean {
@@ -266,7 +280,9 @@ export class PlayerController {
 
     this.heightValue = this.sliding ? CONFIG.player.slideHeight : CONFIG.player.standHeight;
     this.advanceForward(step, context);
-    this.checkHazards(context);
+    if (context.obstacleChecksEnabled !== false) {
+      this.checkHazards(context);
+    }
     this.checkDeath();
     this.updateMovementState();
 
@@ -298,12 +314,22 @@ export class PlayerController {
     this.deathCameraHoldElapsed = 0;
     this.deathCameraTargetSpeed = 0;
     this.blocked = false;
+    this.advanceSpeed = this.run.speed;
     this.lastX = 0;
     this.lastZ = 0;
     this.lastBottomY = 0;
     this.lastHeight = CONFIG.player.standHeight;
     this.lastHazard = null;
     this.state.reset();
+  }
+
+  /**
+   * 调试 / 验证用：把玩家放到指定距离（与 RunManager.warp 同步）。
+   * 只在 dev 的 ?startDistance 入口调用；发布构建不会走到。
+   */
+  warp(z: number): void {
+    this.playerZ = Math.max(0, z);
+    this.lastZ = this.playerZ;
   }
 
   private tickTimers(step: number): void {
@@ -424,7 +450,9 @@ export class PlayerController {
       return;
     }
 
-    const desiredZ = this.playerZ + this.run.speed * step;
+    const speed = context.forwardSpeedOverride ?? this.run.speed;
+    this.advanceSpeed = speed;
+    const desiredZ = this.playerZ + speed * step;
     const contactZ = this.findForwardContact(context.laneX, this.playerZ, desiredZ, context.world);
     if (contactZ !== null) {
       this.playerZ = Math.max(this.playerZ, contactZ);
@@ -512,8 +540,15 @@ export class PlayerController {
     }
 
     for (const box of context.world.hazards) {
-      // 上一帧已经在这个障碍里：这是离开过程，不再触发
-      if (capsuleIntersectsAabb(previousCapsule, box)) continue;
+      // 上一帧已经在这个障碍里：这是离开过程，不再触发。
+      // 对「上一个命中的同一个障碍」额外加一个小容差：离开时胶囊会精确贴在障碍背面，
+      // 上一帧恰好在切线处会因浮点误差（如 5.44−5.09>0.35）判不到重叠，
+      // 进而在高速下于背面重复触发 same-obstacle 的 secondHit。新障碍仍用严格判定，避免漏掉首次进入。
+      const wasInside =
+        box === this.lastHazard
+          ? capsuleIntersectsAabb(previousCapsule, expandAabb(box, HAZARD_ENTRY_TOLERANCE))
+          : capsuleIntersectsAabb(previousCapsule, box);
+      if (wasInside) continue;
 
       // 被实体挡住时胶囊会精确贴在障碍前表面；上一帧胶囊在切线处可能判不到重叠，
       // 这里只对「上一个命中的同一个障碍」加一个小容差，避免逐帧重复触发。

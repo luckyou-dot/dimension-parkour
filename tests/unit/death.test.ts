@@ -110,7 +110,7 @@ describe('坠落失败', () => {
     expect(player.y).toBeCloseTo(0, 9);
     expect(player.state.has('Run')).toBe(true);
     expect(run.isDead).toBe(false);
-    expect(run.speed).toBeCloseTo(8.5, 9);
+    expect(run.speed).toBeCloseTo(CONFIG.run.speed, 9);
   });
 });
 
@@ -159,9 +159,9 @@ describe('撞上致命横梁后的镜头', () => {
     expect(player.lead).toBeCloseTo(CONFIG.death.maxLead, 6);
     expect(player.lead).toBeGreaterThan(leadAtDeath);
 
-    // 相机位置 = playerZ + lead − 6.5：已在角色前方 1m，且越过横梁前表面
-    const cameraZ = player.z + player.lead + CONFIG.camera.follow3d.offsetZ;
-    expect(cameraZ - player.z).toBeGreaterThan(0);
+    // 相机 pivot = playerZ + 失败 lead × 相机倍率：已越过角色与横梁（新正交视野下需放大才甩出画面）
+    const cameraZ = player.z + player.lead * CONFIG.camera.deathLeadScale;
+    expect(cameraZ - player.z).toBeGreaterThan(CONFIG.death.maxLead);
     expect(cameraZ).toBeGreaterThan(BEAM.minZ);
   });
 });

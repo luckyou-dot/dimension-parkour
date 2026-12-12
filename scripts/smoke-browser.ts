@@ -4,19 +4,23 @@
  *
  * 用法：
  *   node scripts/smoke-browser.ts [--url http://127.0.0.1:5173/] [--out <目录>] [--wait 3000]
- *                                 [--scenario basic|p3|p3-pillar]
+ *                                 [--scenario basic|p3|p3-pillar|p4]
  *
  * - basic（默认）：打开页面 → 收集控制台消息与异常 → 读取页面状态 → F1 调试面板 → 截图。
  * - p3：按 W / S 采样跳跃与一次性滑铲，然后站立撞上 25m 三车道低梁，验证「撞上障碍」失败、
  *   失败后镜头继续前移（落后 7.50m）与 R 重开。
  * - p3-pillar：滑铲过 25m 低梁 → 跳过 35m 护栏杆 → 直撞 45m 中道立柱，验证撞上立柱即失败 /
- *   失败慢镜头（cameraLead 增长）/ 「被甩出画面」结算。验收命令：
+ *   失败慢镜头（cameraLead 增长）/ 「被甩出画面」结算。
+ * - p4：从 240m 起跑（dev-only ?startDistance），等真实距离触发下一次 3D→2D→3D 切换（60–90m 随机间隔、吸附 20m 虚拟边界，实际 60/80/100m），验证
+ *   1.5s 预警、两段式换维（转镜 + 登场）与过渡保护、3D→2D 登场起点 / 稳定屏位、
+ *   2D→3D 切点（屏位 --）/ 稳定屏位、2D 锁中道 / A/D 无效、之后切回 3D 后 A/D 恢复与速度连续。验收命令：
  *
  *     pnpm dev
  *     node scripts/smoke-browser.ts --scenario p3 --wait 500 --out .screenshots/p3
  *     node scripts/smoke-browser.ts --scenario p3-pillar --wait 500 --out .screenshots/p3-pillar
+ *     node scripts/smoke-browser.ts --scenario p4 --wait 500 --out .screenshots/p4
  *
- * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p3 / p3Pillar）。
+ * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p3 / p3Pillar / p4）。
  * 说明：无头环境是软件渲染，FPS 不具参考性；本脚本只验证行为与状态。
  * 环境变量：CHROME_PATH 可指定浏览器路径；SMOKE_PORT 可指定调试端口（默认 9333）。
  */
@@ -58,7 +62,7 @@ interface PageState {
   debugHidden: boolean | null;
 }
 
-type Scenario = 'basic' | 'p3' | 'p3-pillar';
+type Scenario = 'basic' | 'p3' | 'p3-pillar' | 'p4' | 'p4-2d';
 
 interface P3Result {
   initial: string | null;
@@ -78,6 +82,41 @@ interface P3PillarResult {
   blocked: string | null;
   blockSample: string | null;
   resultsText: string | null;
+  checks: Record<string, boolean>;
+  screenshots: string[];
+}
+
+interface P4Result {
+  start: string | null;
+  warning: string | null;
+  transition: string | null;
+  mode2d: string | null;
+  afterLaneKeyA: string | null;
+  afterLaneKeyD: string | null;
+  mode3d: string | null;
+  afterBackKeyA: string | null;
+  /** 是否观察到两段式换维（转镜 / 登场） */
+  transitionSeen: boolean;
+  /** 过渡期间是否观察到「保护 是」 */
+  protectionSeen: boolean;
+  /** 3D→2D 登场阶段观察到的最小屏位（0..1） */
+  entranceStartScreenX: number | null;
+  /** 稳定 2D 的屏位（0..1） */
+  stable2dScreenX: number | null;
+  /** 2D→3D 是否观察到「换维 登场」切点 */
+  cutSeen: boolean;
+  /** 2D→3D 切点的屏位：角色在相机后方应为 null（「屏位 --」） */
+  cutScreenX: number | null;
+  /** 稳定 3D 的屏位（0..1） */
+  stable3dScreenX: number | null;
+  /** 屏位百分比摘要，便于人工核对 */
+  screenPercents: Record<string, string>;
+  checks: Record<string, boolean>;
+  screenshots: string[];
+}
+
+interface P4PreviewResult {
+  debug: string | null;
   checks: Record<string, boolean>;
   screenshots: string[];
 }
@@ -135,7 +174,10 @@ function readArgs(argv: string[]): {
     if (key === '--out') outDir = value;
     if (key === '--wait') waitMs = Number(value);
     if (key === '--scenario') {
-      scenario = value === 'p3' || value === 'p3-pillar' ? value : 'basic';
+      scenario =
+        value === 'p3' || value === 'p3-pillar' || value === 'p4' || value === 'p4-2d'
+          ? value
+          : 'basic';
     }
   }
   return { url, outDir, waitMs, scenario };
@@ -185,8 +227,56 @@ function groundedOf(text: string): boolean {
   return /地面 是/.test(text);
 }
 
+/** 从 F1 调试面板中提取换维阶段（'无' | '转镜' | '登场'） */
+function transitionPhaseOf(text: string): string {
+  return /换维 (\S+)/.exec(text)?.[1] ?? '';
+}
+
+/** 从 F1 调试面板中提取角色屏幕横向比例（0..1）；角色在相机后方（「屏位 --」）返回 null */
+function screenXOf(text: string): number | null {
+  const match = /屏位 (--|\d+)%?/.exec(text);
+  if (match === null) return Number.NaN;
+  if (match[1] === '--') return null;
+  return Number(match[1]) / 100;
+}
+
+/** 屏位比例转百分比文本，便于打印核对 */
+function screenPercent(value: number | null): string {
+  return value === null || !Number.isFinite(value) ? '--' : `${(value * 100).toFixed(0)}%`;
+}
+
+/** 从 F1 调试面板中提取当前车道序号 */
+function laneOf(text: string): number {
+  const match = /车道 (\d+)/.exec(text);
+  return match ? Number(match[1]) : Number.NaN;
+}
+
+/** 从 F1 调试面板中提取玩家 x */
+function xOf(text: string): number {
+  const match = /x (-?\d+\.\d+)/.exec(text);
+  return match ? Number(match[1]) : Number.NaN;
+}
+
+/** 从 F1 调试面板中提取前进速度 */
+function forwardSpeedOf(text: string): number {
+  const match = /距离 [\d.]+m \| 速度 ([\d.]+) m\/s/.exec(text);
+  return match ? Number(match[1]) : Number.NaN;
+}
+
 async function main(): Promise<void> {
-  const { url, outDir, waitMs, scenario } = readArgs(process.argv.slice(2));
+  const args = readArgs(process.argv.slice(2));
+  const { outDir, waitMs, scenario } = args;
+  let { url } = args;
+
+  // P4 验证从 240m 起跑（dev-only，已越过临时调试轨道与 225m 断崖），等下一次 60/80/100m 排期切换
+  if (scenario === 'p4' && !url.includes('startDistance')) {
+    url = `${url}${url.includes('?') ? '&' : '?'}startDistance=240`;
+  }
+  // 2D 视口方案预览：255m 起跑，等下一次 60/80/100m 排期切换，只截 2D 稳定帧
+  if (scenario === 'p4-2d' && !url.includes('startDistance')) {
+    url = `${url}${url.includes('?') ? '&' : '?'}startDistance=255`;
+  }
+
   mkdirSync(outDir, { recursive: true });
   const browserPath = resolveBrowserPath();
   const userDataDir = mkdtempSync(join(tmpdir(), 'smoke-profile-'));
@@ -320,12 +410,13 @@ async function main(): Promise<void> {
   async function waitForDebug(
     predicate: (text: string) => boolean,
     timeoutMs: number,
+    pollMs = 120,
   ): Promise<string | null> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const text = await readDebug();
       if (predicate(text)) return text;
-      await sleep(120);
+      await sleep(pollMs);
     }
     return null;
   }
@@ -344,13 +435,26 @@ async function main(): Promise<void> {
     return false;
   }
 
+  async function waitForResults(
+    timeoutMs: number,
+  ): Promise<{ seen: boolean; text: string | null; debug: string | null }> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await resultsVisible()) {
+        return { seen: true, text: await readResultsText(), debug: await readDebug() };
+      }
+      await sleep(150);
+    }
+    return { seen: false, text: null, debug: null };
+  }
+
   async function runP3Scenario(): Promise<P3Result> {
     const screenshots: string[] = [];
     const shots: Record<string, string> = {};
 
     const initial = await readDebug();
 
-    // 跳跃：按下 W，轮询到离地 / Jump 状态
+    // 1) 跳跃采样：开局远离 25m 低梁，先做（避免截图耗时把角色推过横梁）
     await pressKey('KeyW', 'w');
     await releaseKey('KeyW', 'w');
     const jump = await waitForDebug(
@@ -358,14 +462,24 @@ async function main(): Promise<void> {
       2000,
     );
     shots.jump = await screenshot('p3-01-jump.png');
-
-    // 落地：脚底回到 0 且重新站在地面
     const landing = await waitForDebug(
       (text) => groundedOf(text) && Math.abs(footYOf(text)) < 0.05,
-      3000,
+      4000,
     );
 
-    // 滑铲：按下 S，轮询到碰撞高度 0.9m 的 Slide
+    // 2) 站立撞上 25m 三车道低梁：跳跃落地后不再输入，必定「撞上障碍」；失败镜头把角色甩出画面
+    const results = await waitForResults(20000);
+    if (results.seen) shots.results = await screenshot('p3-03-results.png');
+
+    // 3) 结算界面按 R 重开
+    await pressKey('KeyR', 'r');
+    await releaseKey('KeyR', 'r');
+    await sleep(700);
+    const restart = await readDebug();
+    const resultsAfterRestart = await resultsVisible();
+    shots.restart = await screenshot('p3-04-restart.png');
+
+    // 4) 滑铲采样：重开后立即按 S（约 5m 处，远离 25m 低梁；只验证姿态，之后是否撞梁不影响结果）
     await pressKey('KeyS', 's');
     const slide = await waitForDebug(
       (text) => stateOf(text).includes('Slide') && Math.abs(bodyHeightOf(text) - 0.9) < 0.05,
@@ -374,43 +488,17 @@ async function main(): Promise<void> {
     shots.slide = await screenshot('p3-02-slide.png');
     await releaseKey('KeyS', 's');
 
-    // 一站式滑铲的自动站起由 playerController 单测锁定；这里只验证滑铲姿态与后续低梁致命。
-
-    // 三车道低梁是致命障碍：站立撞上直接失败；失败后镜头继续前移
-    let resultsText: string | null = null;
-    let resultsDebug: string | null = null;
-    let resultsSeen = false;
-    const deadline = Date.now() + 15000;
-    while (Date.now() < deadline) {
-      if (await resultsVisible()) {
-        resultsSeen = true;
-        resultsText = await readResultsText();
-        resultsDebug = await readDebug();
-        shots.results = await screenshot('p3-03-results.png');
-        break;
-      }
-      await sleep(150);
-    }
-
-    // 结算界面按 R 重开
-    await pressKey('KeyR', 'r');
-    await releaseKey('KeyR', 'r');
-    await sleep(700);
-    const restart = await readDebug();
-    const resultsAfterRestart = await resultsVisible();
-    shots.restart = await screenshot('p3-04-restart.png');
-
     screenshots.push(...Object.values(shots));
 
     const checks: Record<string, boolean> = {
       jumpSeen: jump !== null,
       landingSeen: landing !== null,
       slideSeen: slide !== null,
-      resultsSeen,
-      resultsReasonHitObstacle: resultsText !== null && resultsText.includes('撞上障碍'),
-      resultsTextShowsDistance: resultsText !== null && /距离\s*\d+/.test(resultsText),
+      resultsSeen: results.seen,
+      resultsReasonHitObstacle: results.text !== null && results.text.includes('撞上障碍'),
+      resultsTextShowsDistance: results.text !== null && /距离\s*\d+/.test(results.text),
       // 撞上致命横梁后镜头继续前移：结算出现时 lead 已走满 maxLead
-      hitObstacleCameraPassed: resultsDebug !== null && /落后 7\.50m/.test(resultsDebug),
+      hitObstacleCameraPassed: results.debug !== null && /落后 7\.50m/.test(results.debug),
       restartWorks: distanceOf(restart) >= 0 && distanceOf(restart) < 10 && !resultsAfterRestart,
     };
 
@@ -419,8 +507,8 @@ async function main(): Promise<void> {
       jump,
       landing,
       slide,
-      resultsText,
-      resultsDebug,
+      resultsText: results.text,
+      resultsDebug: results.debug,
       restart,
       checks,
       screenshots,
@@ -430,8 +518,8 @@ async function main(): Promise<void> {
   async function runP3PillarScenario(): Promise<P3PillarResult> {
     const shots: Record<string, string> = {};
 
-    // 1) 25m 三车道低梁：滑铲通过
-    await waitForDebug((text) => distanceOf(text) > 19.5, 8000);
+    // 1) 25m 三车道低梁：滑铲通过（0.6s 滑铲约 5.1m；从 21m 起滑可完整覆盖 24.6–25.4m 的横梁）
+    await waitForDebug((text) => distanceOf(text) > 21, 8000);
     await pressKey('KeyS', 's');
     await releaseKey('KeyS', 's');
     const slide = await waitForDebug((text) => stateOf(text).includes('Slide'), 2000);
@@ -444,6 +532,11 @@ async function main(): Promise<void> {
 
     // 3) 45m 中道立柱：不闪避，验证撞上即失败 + 失败慢镜头（cameraLead）+ 被甩出画面
     const blocked = await waitForDebug((text) => /拦截 是/.test(text), 8000);
+    // F1 面板 10Hz；撞上瞬间的「落后」可能还是 0，等慢镜头开始前移再采样
+    await waitForDebug((text) => {
+      const match = /落后 (\d+(?:\.\d+)?)m/.exec(text);
+      return match !== null && Number(match[1]) > 0.1;
+    }, 5000);
     const blockSample = await readDebug();
     shots.block = await screenshot('p3-pillar-block.png');
 
@@ -483,6 +576,182 @@ async function main(): Promise<void> {
     };
   }
 
+  async function runP4Scenario(): Promise<P4Result> {
+    const shots: Record<string, string> = {};
+    const start = await readDebug();
+    shots.mode3d = await screenshot('p4-01-3d.png');
+
+    // 1) 提前 1.5s 预警：只读文本，不截图（截图在软件渲染下会阻塞 ~1s）
+    const warning = await waitForDebug((text) => /预警 是/.test(text), 40000);
+
+    // 2) 3D→2D 两段式换维：35ms 轮询 F1（面板 10Hz），累积转镜 / 登场 / 保护 / 屏位观测。
+    //    不在轮询窗口内截图，避免软件渲染阻塞 ~1s 漏掉 0.40s 的登场段。
+    let transition: string | null = null;
+    let transitionSeen = false;
+    let protectionSeen = false;
+    let entranceStartScreenX: number | null = null;
+    let mode2d: string | null = null;
+    const to2dDeadline = Date.now() + 40000;
+    while (Date.now() < to2dDeadline) {
+      const text = await readDebug();
+      const phase = transitionPhaseOf(text);
+      if (phase === '转镜' || phase === '登场') {
+        transitionSeen = true;
+        if (transition === null) transition = text;
+        if (/保护 是/.test(text)) protectionSeen = true;
+        if (phase === '登场') {
+          // 3D→2D 登场：角色从左边缘滑到左侧 1/3，取观察到的最小屏位作为登场起点
+          const screenX = screenXOf(text);
+          if (screenX !== null && Number.isFinite(screenX)) {
+            entranceStartScreenX =
+              entranceStartScreenX === null ? screenX : Math.min(entranceStartScreenX, screenX);
+          }
+        }
+      }
+      if (transitionSeen && /维度 2D/.test(text) && phase === '无') {
+        mode2d = text;
+        break;
+      }
+      await sleep(35);
+    }
+    if (mode2d !== null) shots.mode2d = await screenshot('p4-04-2d.png');
+    const stable2dScreenX = mode2d === null ? null : screenXOf(mode2d);
+
+    // 3) 2D 下 A / D 无效：x 与车道都不应变化
+    await pressKey('KeyA', 'a');
+    await releaseKey('KeyA', 'a');
+    await sleep(700);
+    const afterLaneKeyA = await readDebug();
+    await pressKey('KeyD', 'd');
+    await releaseKey('KeyD', 'd');
+    await sleep(700);
+    const afterLaneKeyD = await readDebug();
+    shots.mode2dInput = await screenshot('p4-05-2d-input.png');
+
+    // 4) 2D 阶段的 1.5s 预警（切换回 3D）与截图
+    const warning3d = await waitForDebug((text) => /预警 是/.test(text), 90000);
+    if (warning3d !== null) shots.warning = await screenshot('p4-02-warning.png');
+
+    // 5) 2D→3D：累积转镜 / 登场观测，切点（约 40ms）角色在相机前方，屏位应为「--」
+    let transitionSeen3d = false;
+    let protectionSeen3d = false;
+    let cutSeen = false;
+    let cutScreenX: number | null = null;
+    let mode3d: string | null = null;
+    const to3dDeadline = Date.now() + 180000;
+    while (Date.now() < to3dDeadline) {
+      const text = await readDebug();
+      const phase = transitionPhaseOf(text);
+      if (phase === '转镜' || phase === '登场') {
+        transitionSeen3d = true;
+        if (/保护 是/.test(text)) protectionSeen3d = true;
+        if (phase === '登场' && !cutSeen) {
+          cutSeen = true;
+          cutScreenX = screenXOf(text);
+        }
+      }
+      if (transitionSeen3d && /维度 3D/.test(text) && phase === '无') {
+        mode3d = text;
+        break;
+      }
+      await sleep(35);
+    }
+    if (mode3d !== null) shots.mode3dBack = await screenshot('p4-06-3d-back.png');
+    const stable3dScreenX = mode3d === null ? null : screenXOf(mode3d);
+
+    // 6) 3D 下 A/D 恢复：按 A 应切到屏幕左道（车道 0、x ≈ +2.5）
+    await pressKey('KeyA', 'a');
+    await releaseKey('KeyA', 'a');
+    await sleep(700);
+    const afterBackKeyA = await readDebug();
+    shots.mode3dInput = await screenshot('p4-07-3d-input.png');
+
+    const speedIn2d = mode2d === null ? Number.NaN : forwardSpeedOf(mode2d);
+    const speedAfterBack3d =
+      afterBackKeyA === null ? Number.NaN : forwardSpeedOf(afterBackKeyA);
+    const screenPercents: Record<string, string> = {
+      登场起点: screenPercent(entranceStartScreenX),
+      '稳定 2D': screenPercent(stable2dScreenX),
+      '3D 切点': cutSeen ? screenPercent(cutScreenX) : '未观察',
+      '稳定 3D': screenPercent(stable3dScreenX),
+    };
+
+    const checks: Record<string, boolean> = {
+      warningSeen: warning !== null,
+      transitionSeen,
+      protectionSeen,
+      transitionSeenBack: transitionSeen3d,
+      protectionSeenBack: protectionSeen3d,
+      // 3D→2D 登场起点：目标 6%（0.06），10Hz 采样允许 0.5% 容差，上限取 10.5%
+      entranceStartNearLeftEdge: entranceStartScreenX !== null && entranceStartScreenX <= 0.105,
+      // 稳定 2D 角色在左侧 1/3：32% ± 3%
+      stable2dScreenThird:
+        stable2dScreenX !== null && stable2dScreenX >= 0.29 && stable2dScreenX <= 0.33,
+      // 2D→3D 切点：登场阶段角色尚未落到中央（纵向出画「屏位 --」，或软件渲染丢帧时仍在边缘 <30%）
+      cutSeen,
+      cutScreenXHidden: cutSeen && (cutScreenX === null || cutScreenX <= 0.3),
+      // 稳定 3D 角色居中：50% ± 3%
+      stable3dScreenCenter:
+        stable3dScreenX !== null && stable3dScreenX >= 0.47 && stable3dScreenX <= 0.53,
+      switchedTo2d: mode2d !== null,
+      xLockedIn2d: mode2d !== null && Math.abs(xOf(mode2d)) < 0.01,
+      laneInputDisabledIn2d:
+        Math.abs(xOf(afterLaneKeyA)) < 0.01 &&
+        laneOf(afterLaneKeyA) === 1 &&
+        Math.abs(xOf(afterLaneKeyD)) < 0.01 &&
+        laneOf(afterLaneKeyD) === 1,
+      warningBeforeSwitchBack: warning3d !== null,
+      switchedBackTo3d: mode3d !== null,
+      laneInputWorksIn3d: laneOf(afterBackKeyA) === 0 && xOf(afterBackKeyA) > 1,
+      // 恒定速度：稳定 2D 与稳定 3D 的前进速度应一致（±0.05 m/s），跨维度不掉速
+      speedContinuous:
+        Number.isFinite(speedIn2d) &&
+        Number.isFinite(speedAfterBack3d) &&
+        Math.abs(speedIn2d - speedAfterBack3d) <= 0.05,
+    };
+
+    return {
+      start,
+      warning,
+      transition,
+      mode2d,
+      afterLaneKeyA,
+      afterLaneKeyD,
+      mode3d,
+      afterBackKeyA,
+      transitionSeen,
+      protectionSeen,
+      entranceStartScreenX,
+      stable2dScreenX,
+      cutSeen,
+      cutScreenX,
+      stable3dScreenX,
+      screenPercents,
+      checks,
+      screenshots: Object.values(shots),
+    };
+  }
+
+  async function runP4PreviewScenario(): Promise<P4PreviewResult> {
+    // 2D 稳定态：换维结束（换维 无）+ 目标 2D + 屏位落在左侧 1/3
+    const mode2d = await waitForDebug((text) => {
+      const screenX = screenXOf(text);
+      return (
+        /维度 2D/.test(text) &&
+        transitionPhaseOf(text) === '无' &&
+        screenX !== null &&
+        screenX >= 0.29 &&
+        screenX <= 0.33
+      );
+    }, 20000);
+    const shot = await screenshot('view2d.png');
+    return {
+      debug: mode2d,
+      checks: { reached2d: mode2d !== null },
+      screenshots: [shot],
+    };
+  }
+
   await new Promise<void>((resolve) => {
     ws.addEventListener('open', () => {
       resolve();
@@ -491,11 +760,18 @@ async function main(): Promise<void> {
   await send('Page.enable');
   await send('Runtime.enable');
   await send('Log.enable');
+  // 固定 16:9 视口：无头窗口内容高度会随系统差异变化，屏位断言依赖 16:9
+  await send('Emulation.setDeviceMetricsOverride', {
+    width: 1280,
+    height: 720,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
 
   await send('Page.navigate', { url });
   await sleep(waitMs);
 
-  if (scenario === 'p3' || scenario === 'p3-pillar') {
+  if (scenario !== 'basic') {
     await waitForGameReady(10000);
   }
 
@@ -503,15 +779,20 @@ async function main(): Promise<void> {
   await evaluate(
     `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1', bubbles: true }))`,
   );
-  await sleep(500);
+
+  // 场景脚本先执行：p3 / p3-pillar 对 25m 低梁的时机敏感，不能被开局截图耗时推过障碍
+  const p3 = scenario === 'p3' ? await runP3Scenario() : null;
+  const p3Pillar = scenario === 'p3-pillar' ? await runP3PillarScenario() : null;
+  const p4 = scenario === 'p4' ? await runP4Scenario() : null;
+  const p4Preview = scenario === 'p4-2d' ? await runP4PreviewScenario() : null;
+  const scenarioShots =
+    p3?.screenshots ?? p3Pillar?.screenshots ?? p4?.screenshots ?? p4Preview?.screenshots ?? [];
+
+  if (scenario === 'basic') await sleep(500);
   const debugText = (await evaluate(
     `document.querySelector('.debug-panel')?.textContent ?? null`,
   )) as string | null;
   const sceneShot = await screenshot('smoke-scene.png');
-
-  const p3 = scenario === 'p3' ? await runP3Scenario() : null;
-  const p3Pillar = scenario === 'p3-pillar' ? await runP3PillarScenario() : null;
-  const scenarioShots = p3?.screenshots ?? p3Pillar?.screenshots ?? [];
 
   console.log(
     JSON.stringify(
@@ -525,6 +806,8 @@ async function main(): Promise<void> {
         screenshots: [sceneShot, ...scenarioShots],
         p3,
         p3Pillar,
+        p4,
+        p4Preview,
       },
       null,
       2,

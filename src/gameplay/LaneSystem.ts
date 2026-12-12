@@ -63,6 +63,15 @@ export class LaneSystem {
   }
 
   reset(): void {
+    this.snapToCenter();
+  }
+
+  /**
+   * 立即回到中道（P4：切到 2D 时锁中道）。
+   * 玩家看到的横向收束由 DimensionManager 按 0.15s 插值负责，本方法只把车道状态归位，
+   * 保证切回 3D 后从 x = 0、中道序号继续。
+   */
+  snapToCenter(): void {
     this.lane = CENTER_LANE;
     this.currentX = laneCenterAt(CENTER_LANE);
     this.fromX = this.currentX;

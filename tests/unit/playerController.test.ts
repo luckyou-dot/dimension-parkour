@@ -275,7 +275,8 @@ describe('实体阻挡', () => {
     };
 
     const { run, player } = createRig();
-    for (let i = 0; i < 40 && player.z < 2.5; i += 1) step(player, run, world);
+    // 恒定速度下角色较快到达立柱，需更早起跳才能在接触面前升过 1.4m 的立柱
+    for (let i = 0; i < 40 && player.z < 1.8; i += 1) step(player, run, world);
     player.requestJump();
     for (let i = 0; i < 40; i += 1) step(player, run, world);
     expect(player.isDead).toBe(false);
@@ -392,5 +393,44 @@ describe('扫掠碰撞', () => {
     for (let i = 0; i < 60; i += 1) step(player, run, world, 0);
     expect(player.blockedBySolid).toBe(false);
     expect(player.state.has('Stumble')).toBe(false);
+  });
+});
+
+describe('过渡保护期物理语义（坠落仍结算）', () => {
+  it('保护期（obstacleChecksEnabled=false）跨断崖仍坠落并判 fall', () => {
+    // 地面在 z>3 之后为空（断崖）：保护期内断崖坠落仍应结算
+    const world: CollisionWorld = {
+      groundHeightAt: (_x, z) => (z > 3 ? null : 0),
+      solids: [],
+      hazards: [],
+      lethalHazards: [],
+    };
+    const run = new RunManager();
+    const player = new PlayerController(run);
+    for (let i = 0; i < 180 && !player.isDead; i += 1) {
+      run.advance(DT);
+      player.update(DT, { laneX: 0, laneChanging: false, world, obstacleChecksEnabled: false });
+    }
+    expect(player.isDead).toBe(true);
+    expect(player.deadReason).toBe('fall');
+  });
+
+  it('保护期（obstacleChecksEnabled=false）遇 world 实体仍被阻挡', () => {
+    const pillar = createAabb(0, 5, 1.2, 1.4, 1, 0);
+    const world: CollisionWorld = {
+      groundHeightAt: () => 0,
+      solids: [pillar],
+      hazards: [],
+      lethalHazards: [],
+    };
+    const run = new RunManager();
+    const player = new PlayerController(run);
+    for (let i = 0; i < 60 && !player.blockedBySolid; i += 1) {
+      run.advance(DT);
+      player.update(DT, { laneX: 0, laneChanging: false, world, obstacleChecksEnabled: false });
+    }
+    expect(player.blockedBySolid).toBe(true);
+    // 保护期跳过 hazard/lethal，但实体阻挡仍然生效（不会被穿透）
+    expect(player.forwardSpeed).toBe(0);
   });
 });
