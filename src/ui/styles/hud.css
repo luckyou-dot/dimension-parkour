@@ -203,11 +203,6 @@
   color: #57d9ff;
 }
 
-/* 前方复杂：best-effort 兜底，用红色提示注意躲避 */
-.hud-dimension-warn.is-complex {
-  color: #ff6b6b;
-}
-
 .hud-dimension-warn[hidden] {
   display: none;
 }

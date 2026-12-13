@@ -16,6 +16,7 @@ export class DebugTrackView {
         kind: obstacle.kind,
         lane: obstacle.lane,
         depth: obstacle.depth,
+        dimension: '3d',
       });
       // 调试轨道中心线恒为 x = 0
       visual.root.position.z = obstacle.z;

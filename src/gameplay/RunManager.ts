@@ -10,13 +10,14 @@ export function speedAtDistance(_distance: number): number {
 }
 
 /**
- * 速度感（速度风线）强度：把速度按固定参考区间 [speedFeelMin, speedFeelMax] 归一化到 [0, 1]。
- * 恒定速度下强度稳定、不消失；只用于表现，不参与任何玩法判定。
+ * 速度感（速度风线）强度：把速度按参考区间 [stumble.minSpeed, run.speed] 归一化到 [0, 1]。
+ * 巡航（run.speed）时恒为 1，受击减速时平滑回落；只用于表现，不参与任何玩法判定。
  */
 export function speedRatioAt(speed: number): number {
-  const span = CONFIG.run.speedFeelMax - CONFIG.run.speedFeelMin;
+  const min = CONFIG.stumble.minSpeed;
+  const span = CONFIG.run.speed - min;
   if (span <= 0) return 0;
-  return clamp01((speed - CONFIG.run.speedFeelMin) / span);
+  return clamp01((speed - min) / span);
 }
 
 export type StumblePhase = 'none' | 'hold' | 'recover';

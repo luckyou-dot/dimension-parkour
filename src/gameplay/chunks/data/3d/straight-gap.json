@@ -1,10 +1,13 @@
 {
   "id": "3d-straight-gap",
   "dimension": "3d",
-  "length": 30,
+  "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "gap", "lane": null, "z": 12 },
-    { "type": "iron_frame", "lane": 1, "z": 22 }
+    { "type": "gap", "lane": null, "z": 6 },
+    { "type": "pillar", "lane": 0, "z": 16.5 },
+    { "type": "pillar", "lane": 2, "z": 16.5 },
+    { "type": "gap", "lane": null, "z": 28 },
+    { "type": "iron_frame", "lane": 1, "z": 38 }
   ]
 }

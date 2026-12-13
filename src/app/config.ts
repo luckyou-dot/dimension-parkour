@@ -41,13 +41,7 @@ export const CONFIG = {
 
   run: {
     /** 全程恒定前进速度（m/s）：起跑与任意距离都同速，不再随距离提速 */
-    speed: 10,
-    /**
-     * 速度感（速度风线）的固定参考区间：恒定速度下按该区间把速度换算成 0..1 的强度比例，
-     * 使风线强度稳定、不因「曲线首末速度相同」而退化为 0。仅用于表现，不参与判定。
-     */
-    speedFeelMin: 8.5,
-    speedFeelMax: 14,
+    speed: 11,
   },
 
   jump: {
@@ -103,11 +97,14 @@ export const CONFIG = {
     maxInterval: 90,
     /**
      * 落地反应余量（s）：换维保护结束后，玩家还需要一小段时间对正前方障碍做出反应（跳 / 滑 / 变道）。
-     * 落地安全窗长度 = 速度 × 保护时长 + 速度 × 该值；默认 0.6s（约 6.6m），实机手感可微调。
+     * 落地安全窗长度 = 速度 × 保护时长 + 速度 × 该值；0.4s（约 4.4m）。
      */
-    switchReactionLead: 0.6,
-    /** 安全扫描最大前进距离（m）：候选边界不安全时沿真实 chunk 边界向前推进，超过则强制在当前边界切换 */
-    maxSafetyScanDistance: 60,
+    switchReactionLead: 0.4,
+    /**
+     * 切点前净空时长（s）：切点前「速度 × 该值」范围内不放障碍，切换前一刻不必边躲障碍边换维。
+     * 候选边界前该范围内有障碍时，在该边界补一段等长的无障碍直线进场段，切点落在它的末端。
+     */
+    switchApproachLead: 0.6,
     /** 3D→2D 的转镜时长（s，0.85s）：相机绕角色从追尾转到侧视，放慢使旋转更柔和 */
     rotateDurationTo2d: 0.85,
     /** 3D→2D 的登场时长（s，1.30s）：投影已固定为 2D，角色从左边缘滑到左侧 1/3 */
@@ -137,16 +134,16 @@ export const CONFIG = {
     /** 中心线采样间隔（m）：斜率校验与路面分段共用 */
     sampleStep: 2,
     /** 入口 / 出口净空（m）：chunk 衔接处不放障碍，保证地面连续、换 chunk 后有反应时间 */
-    entryClearance: 5,
-    exitClearance: 2,
+    entryClearance: 3,
+    exitClearance: 1.5,
     /** 同一路线上连续障碍的最小净距（m）：按前一个障碍的通过动作取值（跳完落地 / 滑完起身 + 反应时间） */
     clearanceAfterJump: 8,
     clearanceAfterSlide: 6.5,
     /** 障碍厚度上限（m） */
     maxObstacleDepth: 12,
     /**
-     * 生成前瞻距离（m）= dimension.maxInterval + dimension.maxSafetyScanDistance + maxLength：
-     * 换维排期必须看到这么远的内容才能选切点，因此前方保留的 chunk 数由内容长度决定（通常 5–9 个）。
+     * 生成前瞻距离（m）：换维排期必须看到这么远的内容才能定切点，
+     * 因此前方保留的 chunk 数由内容长度决定（通常 5–9 个）。
      */
     lookAheadDistance: 190,
     /** 身后保留距离（m）：驶过后回收（相机在角色身后 10m） */
@@ -187,7 +184,7 @@ export const CONFIG = {
      */
     chase: {
       /** 3D 竖直 FOV（度） */
-      fov: 52,
+      fov: 58,
       /** 相机在角色后方的距离（m） */
       distanceBehind: 10,
       /** 相机高度（m） */
@@ -198,14 +195,14 @@ export const CONFIG = {
       lookHeight: 1.2,
     },
     side: {
-      /** 2D 正交半高：竖向 10.6m，角色约 17% 屏高 */
-      orthoSize: 5.3,
+      /** 2D 正交半高：竖向 12.4m，角色约 14.5% 屏高 */
+      orthoSize: 6.2,
       /** 相机到赛道中线的距离（m）：站在加宽后的地板边缘外，只影响遮挡 */
       distance: 16,
-      /** 相机 / pivot 高度：地面落在画面底部约 22% */
+      /** 相机 / pivot 高度：地面落在画面底部约 26% */
       height: 3.0,
-      /** pivot 在角色前方的距离：角色稳定在画面约 32% */
-      lookAhead: 3.6,
+      /** pivot 在角色前方的距离：角色稳定在画面约 31% */
+      lookAhead: 4.2,
     },
     /**
      * 换维分段常量：切片裁剪在切点原子切换；HUD 维度徽章同样在切点原子翻转，不做交叉淡入。

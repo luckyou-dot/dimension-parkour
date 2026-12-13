@@ -39,7 +39,7 @@ const CAMERA_3D: DimensionCameraState = {
  *   画面左侧约 6%）；2D→3D 的终点是角色身后 entranceBehind3d 处（角色在镜头前方、纵向出画）。
  * - **entrance（登场）**：投影已固定为目标模式，构图保持切点姿态不变；`cameraZ` 由 App
  *   传入「缓拍锚点」（镜头 / 跑道中段 30%、两端平滑回速），角色按脚本速度跑，从而从切点构图
- *   滑入稳定构图：3D→2D 角色 6% → 约 32%；2D→3D 角色从画面下缘追上并居中。
+ *   滑入稳定构图：3D→2D 角色 6% → 约 31%；2D→3D 角色从画面下缘追上并居中。
  * - **stable（稳定）**：3D 用追尾构图、2D 用侧视构图，投影精确。
  *
  * 转镜的视线方向仍用 `yaw = 90° × blend`、`pitch = chasePitch × (1 − blend)²` 连续插值，
@@ -91,13 +91,14 @@ export class CameraRig {
       (CONFIG.player.standHeight / 2 - chase.height) * -Math.sin(this.chasePitch) +
       chase.distanceBehind * Math.cos(this.chasePitch);
 
-    // 裁剪语义（three.js）：保留 dot(p, normal) <= constant 的一侧
+    // 裁剪语义（three.js）：保留 normal·p + constant >= 0 的一侧（distanceToPoint >= 0）
+    // clipKeepMaxX 保留 x <= centerX + limit，clipKeepMinX 保留 x >= centerX - limit
     this.clipKeepMaxX = new THREE.Plane(
-      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(-1, 0, 0),
       CONFIG.camera.blendStages.clipOpenHalfWidth,
     );
     this.clipKeepMinX = new THREE.Plane(
-      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(1, 0, 0),
       CONFIG.camera.blendStages.clipOpenHalfWidth,
     );
     this.clippingPlanes = [this.clipKeepMaxX, this.clipKeepMinX];
@@ -360,7 +361,8 @@ export class CameraRig {
 
   /**
    * 切片裁剪半宽：limit ≥ clipOpenHalfWidth 时关闭裁剪（3D）；
-   * 否则只保留中心线两侧 limit 以内（2D），中心线取 2D 段的 x。
+   * 否则只保留中心线两侧 limit 以内（2D），即 x ∈ [centerX - limit, centerX + limit]，
+   * 中心线取 2D 段的 x。关闭时两个常数都取 CLIP_DISABLED（等价于不裁剪）。
    */
   private setClipLimit(limit: number, centerX: number): void {
     if (limit >= CONFIG.camera.blendStages.clipOpenHalfWidth) {

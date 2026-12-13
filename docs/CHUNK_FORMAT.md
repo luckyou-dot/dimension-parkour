@@ -97,8 +97,8 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 3. **类型组合**：`low_bar` / `gap` 的 `lane` 必须为 `null`；`safe` 不能带障碍。
 4. **中心线**：三个字段必须是有限数值；`|dx| ≤ 6`；入口 / 出口斜率与段内采样斜率 `≤ 0.2`；
    非 `3d` chunk 必须直线。
-5. **出入口净空**：障碍近端 `z − depth/2 ≥ 5`（`entryClearance`），
-   远端 `z + depth/2 ≤ length − 2`（`exitClearance`）。衔接处不放障碍，保证地面连续与换 chunk 后的反应时间。
+5. **出入口净空**：障碍近端 `z − depth/2 ≥ 3`（`entryClearance`），
+   远端 `z + depth/2 ≤ length − 1.5`（`exitClearance`）。衔接处不放障碍，保证地面连续与换 chunk 后的反应时间。
 6. **路线可通行**（相邻障碍之间的净距 = 后一个近端 − 前一个远端）：
    - 通过动作为「跳」的障碍（`pillar / iron_frame / guardrail / gap`）之后需要 `clearanceAfterJump = 8m`；
    - 通过动作为「滑」的障碍（`low_bar`）之后需要 `clearanceAfterSlide = 6.5m`；
@@ -125,5 +125,8 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 （直线、S 弯、出口带斜率的弧、斜率进出；弯道按文档上限做温和缓弯）
 
 **2d（5）**：`hop` / `slide` / `mix` / `pillar` / `long-jump`（全部直线，障碍投影到中道）
+
+障碍数（2026-12-13 密度提高后）：3d 每 chunk **5** 个（车道错位，chunk 内相邻障碍间距约 7m），
+2d 每 chunk **4–5** 个（所有障碍投影到中道、无法错位，按 §3.6 的净距规则排到间距约 8–9m）；chunk 长度 36–40m。
 
 这批数据只用于验证管线、C1 衔接与换维安全窗；正式内容（主题化障碍组合、拾取物、路侧元素）在 P6 扩充。

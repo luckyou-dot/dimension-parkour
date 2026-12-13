@@ -45,7 +45,7 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 
 ```text
 插值 x / y / z / lead / blend → 角色视图 → chunk 视图(ChunkView.sync) + 切片截面
-→ 相机（3D/2D 混合）→ 速度风线 → HUD → 渲染 → 调试面板
+→ 相机（3D/2D 混合）→ 速度风线（3D 近景 `SpeedLines` + 2D 侧视 `SideSpeedLines`）→ HUD → 渲染 → 调试面板
 ```
 
 **为什么相机过渡在渲染帧读 `blend` 的插值值**：逻辑是 60Hz，显示器可能是 120/144Hz；
@@ -122,18 +122,31 @@ P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与
 - **切点必须落在出口斜率为 0 的直线边界**：2D / safe 段必须直线，弯道中途切换会留下折角。
   前沿到达候选边界时出口斜率不为 0，就先补一段衔接 chunk（`connectorDefinition`：入口斜率 = 上一段出口斜率、
   出口斜率 0、无障碍）回到直线，并记为 `deferred`。
-- 切换点安全性（落地安全窗 `switchSafety.ts`）：到达候选边界后，用**目标模式**暂存覆盖安全窗的 chunk
-  （不进激活列表、不参与碰撞与渲染），把暂存内容里的障碍列表交给 `isSwitchLandingSafe(boundary, mode, obstacles)`。
-  安全窗长度 = `速度 × 保护时长 + 速度 × switchReactionLead(0.6s)`（3D→2D ≈ 29m、2D→3D ≈ 18.5m）；
-  相关车道按目标模式取（2D 全车道 / 3D 仅全景与中道），覆盖 `gap / low_bar / pillar / iron_frame / guardrail`。
-  判定直接用与模式无关的障碍列表，不用随模式变化的运行时投影。
-  - 安全：提交暂存内容、记录切点（`normal`；经过补衔接或后移则为 `deferred`）；
-  - 不安全且扫描距离 `< maxSafetyScanDistance`（60m）：丢弃暂存，按当前模式再补一个 chunk，推进到下一个真实边界重试；
-  - 不安全且扫描超限：在当前边界**强制切换**（`bestEffort`）。
+- 切换点安全性（**构造保证**，2026-12-13 由「沿边界扫描选点」改为「切点前补进场段 + 切点后剔除落地窗内障碍」）：
+  `switchSafety.ts` 是纯函数模块，导出 `switchProtectionDuration` / `computeSwitchSafetyWindowLength` /
+  `computeSwitchApproachLength` / `hasObstacleInRange` / `cullObstaclesInWindow` 与 `StagedChunk` 类型
+  （`isSwitchLandingSafe` / `switchLandingClearance` 已删除，`SwitchObstacle` 不再有 `lane` 字段）。
+  - 落地安全窗长度仍 = `run.speed × (switchProtectionDuration(mode) + switchReactionLead 0.4s)`：
+    11 m/s 下 3D→2D = 11 × (2.3 + 0.4) ≈ **29.7m**、2D→3D = 11 × (1.25 + 0.4) ≈ **18.2m**。
+  - 定案流程（`ChunkSpawner.resolveCandidate`）三步：
+    ① 候选边界出口斜率 ≠ 0 → 补衔接 chunk（规则不变，记 `deferred`）；
+    ② **切点前净空**：候选边界前 `run.speed × dimension.switchApproachLead`（`switchApproachLead = 0.6s` → **6.6m**）内有障碍
+       → 在该边界追加一段**等长无障碍直线进场段**（chunk id `switch-approach`，dimension `safe`，`curve: null`，无障碍，
+       入口 / 出口斜率 0；长度 6.6m 短于 `chunk.minLength` 20m，只在运行时构造、不经 `ChunkValidator`），
+       切点推进到该段末端并记 `deferred`；进场段本身无障碍，因此**最多推迟一次**；
+    ③ **切点后净空由构造保证**：暂存（staged）内容里凡与落地窗 `[切点, 切点 + 窗长]` 相交的障碍**一律剔除**
+       （不区分车道；含 `gap / low_bar / pillar / iron_frame / guardrail`；相交判定 `half = depth/2 + CONFIG.player.radius`，
+       区间 `(start, end)` 贴边不算），窗外障碍原样保留；随后提交为激活 chunk。
+  - 相交判定是**唯一**的距离判断（生成器与测试共用），不再按「目标模式的相关车道」判定。
+  - `SwitchAdjustment` 由 `'normal' | 'deferred' | 'bestEffort'` 简化为 **`'normal' | 'deferred'`**；
+    `dimension.maxSafetyScanDistance` 与扫描状态（`firstCandidate` 等）已删除，**不再有兜底硬切**。
 - 保护期物理语义保持不变：过渡保护期间仅跳过 hazard / lethal，**坠落（断崖）与被 world 实体阻挡仍结算**；
-  掉坑 / 卡墙由落地安全窗选点规避，best-effort 兜底时仍可能坠死 / 被挡（可接受）。
+  掉坑 / 卡墙由「切点前无障碍进场段 + 落地窗内障碍剔除」在构造阶段消除。
+- 取舍：每次换维前后都有一段无障碍区——3D→2D 约 6.6 + 29.7 ≈ 36m、2D→3D 约 6.6 + 18.2 ≈ 25m，
+  换维间隔仍为 60–90m（`dimension.minInterval / maxInterval` 未改）；同日「障碍密度提高」一轮已加密 chunk 内容
+  （3D 每 chunk 5 个、2D 每 chunk 4–5 个）并压缩了这三项余量，详见 `docs/BALANCE.md` §7 / §8。
 - 起始 3D，第一次切 2D，之后交替；固定种子（`20261213`）保证同一次启动 / 重开可复现——
-  生成事件序列（补 chunk / 暂存 / 丢弃 / 提交）与玩家推进节奏无关。
+  同一种子 `reset(startDistance)` 后 chunk 序列与切点完全可复现，无 `Math.random()`。
 - `upcomingSwitch` 返回下一个已定案切点 `{ distance, mode, adjustment }`（候选边界还没生成到时为 `null`）；
   `consumeSwitch(distance)` 到达切点返回目标模式且只返回一次。预警由 `App` 按
   `(plan.distance − z) / run.speed ≤ warnLeadTime(1.5s)` 判定，不额外维护计时器。
@@ -150,7 +163,7 @@ P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与
 | 2D x 收束 | 0.15s，从切换瞬间的 x 收束到 0，之后锁 0                                                                     |
 | 2D 变道   | A/D 无效；`LaneSystem.snapToCenter()` 立即归中                                                               |
 | 切回 3D   | x 保持 0，登场（1.10s）结束后开放 A/D                                                                 |
-| 速度      | 不重置；`RunManager` 不感知维度，全程恒定 10 m/s，切换前后速度连续                                             |
+| 速度      | 不重置；`RunManager` 不感知维度，全程恒定 11 m/s，切换前后速度连续                                             |
 
 实现细节：
 
@@ -163,8 +176,8 @@ P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与
 ### 5.3 相机：追尾 3D ↔ 正交侧视 2D（方案 A）
 
 **一台 `PerspectiveCamera`，其 `projectionMatrix` 在透视与正交之间插值**：
-3D 是角色后方 10m、高 4.2m 的追尾相机（FOV 52°，注视前方 18m），2D 是 -X 方向、
-正交半高 5.3、距离 16 的侧视。换维拆成两段：`rotate`（转镜）→ `entrance`（目标模式内登场），
+3D 是角色后方 10m、高 4.2m 的追尾相机（FOV 58°，注视前方 18m），2D 是 -X 方向、
+正交半高 6.2、距离 16 的侧视。换维拆成两段：`rotate`（转镜）→ `entrance`（目标模式内登场），
 切点 = 转镜结束帧。转镜阶段相机沿**绕角色的圆弧**从源姿态转到目标姿态，视线 yaw / pitch 与投影矩阵
 同步插值，转镜结束时投影精确到达 0 / 1；登场阶段投影已固定，只调整目标模式的构图。
 相机路径在房间近侧上方，不穿墙。
@@ -174,21 +187,21 @@ P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与
 角色按脚本速度跑（`relative / entranceDuration + 缓拍比例 × run.speed`），结束帧精确落在稳定构图，
 随后角色、跑道、镜头同速：
 - **3D→2D**：转镜终点把角色放在画面左边缘约 6%（前视距离由宽高比反推
-  `edgeLookAhead = orthoSize × aspect × (1 − 2 × entranceScreenX2d)`，16:9 约 8.29m）；
+  `entranceEdgeLookAhead = orthoSize × aspect × (1 − 2 × entranceScreenX2d)`，16:9 约 9.7m）；
   登场锚点 `z − (edgeLookAhead − side.lookAhead) × entranceTime` 推进，角色跑到前视
-  `side.lookAhead = 3.6m` 的相对位置，稳定在屏幕左侧约 32%（16:9）。
+  `side.lookAhead = 4.2m` 的相对位置，稳定在屏幕左侧约 31%（16:9，实测 30.95%）。
 - **2D→3D**：无转镜，切换瞬间相机即在角色身后 `entranceBehind3d = 2.5m`、朝 +Z（瞬时投影 / 机位切换由切点闪光遮盖），角色在镜头前方但纵向出画（屏位 `--`）；
   登场锚点 `z − (chase.distanceBehind − entranceBehind3d) × entranceTime` 推进，相机相对角色退到
   `z = 角色 z − 10m` 的追尾位，角色从画面下缘进入并稳定在屏幕中央 50%±3%。
 
 | 项          | 值                                                                                                        |
 | ----------- | --------------------------------------------------------------------------------------------------------- |
-| 3D 投影     | Perspective，FOV 52°（16:9 水平约 80°）                                                                   |
+| 3D 投影     | Perspective，FOV 58°（固定；16:9 水平约 89°）                                                             |
 | 3D 相机     | `(0, 4.2, cameraZ − 10)`，注视 `(0, 1.2, cameraZ + 18)`                                                   |
-| 2D 投影     | Orthographic，半高 5.3                                                                                    |
-| 2D 相机     | `(-16, 3, cameraZ + 3.6)`，注视 `(0, 3, cameraZ + 3.6)`                                                   |
-| 2D 视口     | lookAhead 3.6m：角色稳定在画面左约 32%                                                                    |
-| 3D→2D 登场  | 切点角色 6%（edgeLookAhead 约 8.29m）；缓拍锚点推进，前视 8.29 → 3.6m，角色 6% → 32%                     |
+| 2D 投影     | Orthographic，半高 6.2（竖向 12.4m）                                                                      |
+| 2D 相机     | `(-16, 3, cameraZ + 4.2)`，注视 `(0, 3, cameraZ + 4.2)`                                                   |
+| 2D 视口     | lookAhead 4.2m：角色稳定在画面左约 31%；16:9 下前方可视约 15.2m                                           |
+| 3D→2D 登场  | 切点角色 6%（entranceEdgeLookAhead 约 9.7m）；缓拍锚点推进，前视 9.7 → 4.2m，角色 6% → 31%               |
 | 2D→3D 登场  | 切点相机 `(0, 4.2, 角色 z − 2.5)` 朝 +Z，角色纵向出画（屏位 `--`）；缓拍推进到追尾位，下缘 → 50%±3%      |
 | 缓拍比例    | 登场速度曲线：前 `entranceSlowRampIn = 0.22s` 缓入、中段 `entranceSlowFactor = 0.3`、末 `entranceSlowRampOut = 0.28s` 缓出；切点 / 结束帧速度均为 100% |
 | 过渡        | 3D→2D 转镜 0.85s + 登场 1.30s；2D→3D 无转镜 + 登场 1.10s，转镜 SmoothStep、登场锚点线性             |
@@ -202,7 +215,7 @@ P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与
 
 > 逐元素混合会让「角色所在深度」的缩放先变小、到端点再快速放大（角色看起来从画面下方冒出再弹回）。
 > 因此转镜中间值会按角色所在深度重新归一化 x / y 缩放：参考深度处的缩放随 rotateProgress 线性变化，
-> 角色屏高全程约 17%、脚底稳定在地面上方约 18%–22%。投影精确到 0 / 1 时不做归一化
+> 角色屏高全程约 14.5%、脚底稳定在地面上方约 26%。投影精确到 0 / 1 时不做归一化
 > （失败慢镜头下角色可能在相机身后）。
 
 **为什么 2D 是正侧视而不是沿 +Z 正对**：这是一款沿 +Z 前进的跑酷。若 2D 沿 +Z 看，
@@ -215,66 +228,112 @@ P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与
 | ----------------- | ------------------------------------------------------------------------ |
 | rotate 0→1（3D→2D 0.85s / 2D→3D 无转镜） | 相机沿圆弧转到目标姿态，yaw / pitch 与投影同步插值；风线在转镜内淡出 |
 | 切点（rotate=1）  | 投影精确到 0 / 1；裁剪（3D 关闭 ↔ 2m）、3D 网格 / 2D 代理可见性、HUD 徽章原子切换；闪光开始收尾 |
-| entrance 0→1（3D→2D 1.30s / 2D→3D 1.10s） | 投影固定，镜头 / 跑道按缓入缓出曲线推进（0.22s 降到 30% → 平台 → 0.28s 回到 100%，切点 / 结束无缝）：3D→2D 前视 edgeLookAhead → 3.6m（屏位 6%→32%）；2D→3D 相机从角色身后 2.5m 退到追尾位（屏位 `--`→50%）；结束帧精确对齐稳定构图 |
+| entrance 0→1（3D→2D 1.30s / 2D→3D 1.10s） | 投影固定，镜头 / 跑道按缓入缓出曲线推进（0.22s 降到 30% → 平台 → 0.28s 回到 100%，切点 / 结束无缝）：3D→2D 前视 entranceEdgeLookAhead → 4.2m（屏位 6%→31%）；2D→3D 相机从角色身后 2.5m 退到追尾位（屏位 `--`→50%）；结束帧精确对齐稳定构图 |
 | 闪光              | 切点前 0.10s 升到 1、切点后 0.15s 收到 0（三角包络）                     |
 
 **失败慢镜头**：玩法 `player.lead` 上限仍是 7.5m（`docs/BALANCE.md` §5.4），2D 身后约 6m、
 3D 追尾在角色后 10m；相机层按 `deathLeadScale = 1.2` 放大前移量（9m），即可在 lead 走满前
 把角色甩出画面。玩法数值与 F1 的「落后」不变，结算仍等 lead 走满并停留 `resultsDelay` 后才出现。
 
-### 5.4 场景：chunk 视图（P5 第一段，占位外观）
+### 5.4 场景：chunk 视图与主题外观（P5 第二段）
 
 P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完全由 chunk 驱动：`ChunkView` 按
 `chunk.index % 16` 复用槽位，每个槽位是一段沿中心线铺设的路面 ribbon 加实例化装饰，障碍由
-`ObstacleVisualFactory` 创建。主题化外观、路侧元素与远景在 P5 第二段补。
+`ObstacleVisualFactory` 创建；主题化外观（调色板 / 路侧 / 远景 / 路面细节）由 `ThemeManager` +
+`src/render/themes/` 提供。
 
 | 元素     | 做法                                                                                           |
 | -------- | ---------------------------------------------------------------------------------------------- |
 | 路面顶面 | 固定顶点数的 ribbon（每 `sampleStep = 2m` 一行），按 chunk 的中心线与切线重写顶点，法向偏移保证等宽；不重新分配几何体 |
 | 地板侧壁 | 近 / 远两侧各一条 ribbon（`floorWidth = 30m` 两侧，从地面到 `floorThickness`）；2D 侧视下近侧侧壁是地面厚度的主要表现 |
 | 边轨     | 赛道两侧各一条细 ribbon（`trackWidth` 边缘内缩 0.05m）                                          |
-| 车道虚线 | `InstancedMesh`，周期 4m，沿**绝对 z** 摆放；相邻 chunk 在边界处斜率相同 → 无缝衔接          |
-| 速度带   | `InstancedMesh`，周期 6m，横跨赛道                                                             |
-| 边柱     | `InstancedMesh`，周期 12m，赛道外沿；挂裁剪平面                                                |
+| 车道虚线 | `InstancedMesh`，周期 3m（虚线长 1.6m），沿**绝对 z** 摆放；相邻 chunk 在边界处斜率相同 → 无缝衔接 |
+| 速度带   | `InstancedMesh`，周期 4m，横跨赛道                                                             |
+| 边柱     | `InstancedMesh`，周期 12m，赛道外沿（`postOffset = 4.06m`）；挂裁剪平面 → 位于 2D 切片（±2m）之外，2D 下被裁掉、只在 3D 可见 |
+| 路面细节 | 贴地 overlay ribbon（`y = groundY + 0.006`，材质 `polygonOffset -1`，虚线 / 速度带为 `-2` 保持最高对比度）；纹理是纯代码生成的 `DataTexture`（512² RGBA、Repeat、mipmap、sRGB，不依赖 canvas / DOM），UV 的 `u` 跨地板宽 0→1、`v = z / 30` 取**绝对 z** → 相邻 chunk 无缝 |
+| 路侧元素 | 绝对 z 每 10m 一个槽位、左右各一个，`|offset| ∈ [10, 13]` 沿中心线法向摆放（10m 起保证 3D 下不贴脸），缩放 0.8–1.25；由 chunk 序号 + 槽位序号派生的确定性随机数决定是否摆放（25% 留空）与类型；每类元素一个 `InstancedMesh`，几何 / 材质随 chunk 所属主题切换 |
+| 远景层   | 每主题 2–3 层剪影（YZ 平面几何），每层 4 个 mesh（±X 两侧各两份副本）；`wrap = (parallax·cameraZ) mod L`、`z0 = cameraZ − L/2 − wrap`（`L = 240`），x = `centerline(cameraZ) ± offset`；不进雾（颜色已按主题背景预混），靠透明度做主题交叉淡入；2D 下纵向缩放 `BACKDROP_SCALE_2D = 0.3`（正交画面只有约 12.4m 高，不缩放会占满整屏、看不到天际线） |
 | 障碍     | `ObstacleVisualFactory`：共享单位盒 / 单位平面与材质，创建只分配 `Object3D`；根节点放在「中心线 x + 车道偏移」并绕 Y 旋转中心线切线角，碰撞中心与显示严格对齐 |
 
-**2D 投影与材质级 localClipping**：`renderer.localClippingEnabled = true`，
-`CameraRig` 持有两个法线 ±X 的 Plane，但只赋给**车道装饰与障碍**材质
-（虚线 / 速度带 / 边柱 / 边轨 / 障碍）。路面顶面与地板侧壁**不赋裁剪平面**，所以 2D 侧视仍能看到完整地面厚度。
+**主题循环与归属**（`src/render/themes/themeCycle.ts`，纯函数、有单测）：
 
+- `themeIndexAt(d) = floor(d / CONFIG.theme.segmentLength) % 3`（0 霓虹折纸 → 1 纸雕白昼 → 2 水墨宣纸，循环；
+  负值与非有限值夹 0），`themeBlendAt(elapsed) = clamp(elapsed / CONFIG.theme.transitionDuration)`（0.5s）。
+- 主题边界吸附 chunk 边界：玩家所在 chunk 的 `startZ` 跨过 800 / 1600 / 2400m 时进入新主题，
+  背景 / 雾（颜色 + near / far）/ 半球光 / 主光 / 6 个共享赛道材质在 0.5s 内线性过渡。
+- 路侧与路面细节按**绝对 z** 归属（`themeIndexAt(chunk.startZ)`），所以新主题会提前出现在前方；
+  远景不按 z 归属，在边界处做 0.5s 透明度交叉淡入淡出。
+- 主题定义在 `src/render/themes/`：`types.ts`（`ThemePalette` / `RoadsideElement` / `BackdropLayer`）、
+  `geometry.ts`（`mergeParts` / `tintByHeight` / 阶梯与山脊剪影）、`surfaceTextures.ts`（折痕 / 拼贴 / 墨晕三张可平铺纹理）、
+  三个主题文件与 `index.ts`（`THEMES` + `themeAt(index)`）。
+- **2D 天空色 `sky2d`**：`ThemePalette` 的必填字段（霓虹 `0x3350b0` / 纸雕 `0xf3ead8` / 水墨 `0xe6e1d6`）。
+  3D 背景色服务于透视 + 雾，拿到正交侧视里会整屏偏暗；`ThemeManager.applyPalette` 按 2D 程度
+  （转镜进度 `view2d`）把 `scene.background` 从 3D 背景色 lerp 到 `sky2d`，远景层纵向同步缩放到
+  `BACKDROP_SCALE_2D = 0.3`（否则剪影占满整屏、看不到天际线）。
+  由 `tests/unit/themeCycle.test.ts` 锁定「每个主题的 2D 天空色都不比 3D 背景暗」。
+- **路侧只属于表现层**：不进碰撞层、不挂裁剪平面、不占用 `|x| < 2` 的中央切片，2D 切片视图下整体隐藏
+  （`ChunkView.setView2d`）；2D 相机在 -X 侧，因此 2D 下只看得到 +X 侧远景。
+- **障碍双风格**（`obstaclePalette.ts` + `ObstacleVisual`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光；
+  2D 维度 = `MeshBasicMaterial` 扁平纸片 + 白色描边（`EdgesGeometry` 的 `LineSegments` 作为盒体子节点）+ 另一套调色板
+  （致命色仍最醒目）。由 `tests/unit/obstacleDimension.test.ts` 锁定。
+  轻障碍（`iron_frame` / `guardrail`）在 2D **不看车道**：真实几何只有 0.14–0.18m 厚，侧视会退化成细线，
+  而 2D 锁中道后三条车道都会撞上 → 真实几何只在 3D 显示，2D 一律用代理。
+  代理填充材质（`slowFill`）必须写深度：远景层是 `transparent: true`、最后绘制，不写深度会被远景覆盖，
+  只剩白色描边、看不见填充。
+
+**2D 投影与材质级 localClipping**：`renderer.localClippingEnabled = true`，
+`CameraRig` 持有两个法线 ±X 的 Plane，但只赋给**边柱与障碍**材质（`track.post`，以及障碍的 `clipped(...)` 材质：
+lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、虚线、速度带、边轨、路侧与远景**不赋裁剪平面**，
+所以 2D 侧视仍能看到完整地面厚度与地面线上的车道虚线。
+
+- **裁剪语义**（three.js localClipping）：保留 `normal·p + constant >= 0` 的一侧（`distanceToPoint >= 0`）；
+  多个平面默认取**交集**（`clipIntersection = false`），只有全部平面都保留才不被 discard。
+  因此 `clipKeepMaxX = Plane((-1, 0, 0), centerX + limit)` 保留 `x <= centerX + limit`，
+  `clipKeepMinX = Plane((1, 0, 0), limit - centerX)` 保留 `x >= centerX - limit`，
+  合起来只保留 `x ∈ [centerX − limit, centerX + limit]`。法线写反就会保留切片外、裁掉切片内
+  （表现为「2D 下没显示的障碍照样撞上」），保留侧由 `tests/unit/cameraRig.test.ts` 锁定。
 - 碰撞投影在数据侧完成：`projectBox2d` 把车道障碍的 x 收到中央车道宽（全宽障碍保持原样），
   `ChunkRuntime` 同时预计算 3D / 2D 两套盒，`ChunkWorld.setProjected2d(true)` 只切换取哪一套。
-- 显示由 `ObstacleVisual.setView2d` 切换：全宽横梁 / 侧车道障碍在 2D 隐藏真实网格、显示全亮扁平面代理
-  （轻障碍拼出「低栏 / 细高框」轮廓并加白色描边，最小可视 z 厚度 0.5m）；中央道障碍直接用真实几何。
-- 裁剪中心跟随中心线（`setClipLimit(halfWidth, centerline(cameraZ))`）：3D 下半宽取到
-  `clipOpenHalfWidth` 以上即关闭（常量 `1e6`），2D 下为 `sliceHalfWidth = 2m`；
-  平面数量始终为 2，切换不触发 shader 重编译。
+- 显示由 `ObstacleVisual.setView2d` 切换：全宽横梁 / 侧车道立柱 / 轻障碍在 2D 隐藏真实网格、显示全亮扁平面代理
+  （轻障碍拼出「低栏 / 细高框」轮廓并加白色描边，最小可视 z 厚度 0.5m）；中央道立柱直接用真实几何。
+- 裁剪中心跟随中心线（`setClipLimit(halfWidth, centerline(cameraZ))`）：`limit >= clipOpenHalfWidth`（4.5m）时
+  两个常数都取 `CLIP_DISABLED = 1e6`（等价不裁剪，3D），2D 下为 `sliceHalfWidth = 2m`；
+  平面数量始终为 2，切换不触发 shader 重编译。边柱在 `postOffset = 4.06m`，位于 2D 切片之外，2D 下被裁掉。
 
-**2D 可视范围（附录 A13 重定义）**：
+**2D 可视范围（附录 A13，2026-12-13 放宽）**：
 
 ```text
-3D 追尾：FOV 52° / 相机在角色后 10m、高 4.2m / 注视前方 18m
-2D 正交：ortho 半高 5.3 / 距离 16 / lookAhead 3.6
-角色 1.8m ≈ 17% 屏高；地面线在底部约 22%；角色横向约 32%
+3D 追尾：FOV 58° / 相机在角色后 10m、高 4.2m / 注视前方 18m
+2D 正交：ortho 半高 6.2（竖向 12.4m）/ 距离 16 / height 3.0 / lookAhead 4.2
+角色 1.8m ≈ 14.5% 屏高；地面线在底部约 26%；角色横向约 31%；16:9 下前方可视约 15.2m
 ```
 
-2D 是纯正交平面：地面顶面、车道虚线、速度带都收成一条边，障碍代理与边柱压成平面轮廓。
+2D 是纯正交平面：地面顶面、速度带都收成一条边，障碍代理压成平面轮廓；车道虚线在地面线上仍可辨（3m 周期）。
+边柱位于 2D 切片之外，被裁剪平面裁掉，只在 3D 可见。
 3D 追尾用透视提供近大远小和前方纵深。
 
 ### 5.5 2D 切片与速度风线（实现细节）
 
 - **裁剪**：两个裁剪平面（法线 ±X）由 `CameraRig` 持有，但通过 **材质级 localClipping** 使用：
-  `renderer.localClippingEnabled = true`，只有车道装饰与障碍材质挂 `clippingPlanes`。
-  路面顶面与地板侧壁不挂，所以 2D 侧视仍能看到完整地面厚度。
-  裁剪中心跟随中心线（`constant = halfWidth + centerline(cameraZ)`）；
-  3D 时半宽取 `1e6`（关闭裁剪），2D 时 2m；平面数量始终为 2，切换不触发 shader 重编译。
-  裁剪半宽随 blend 从「关闭」收到 2。
-- **速度风线**：位于两侧 `x ±4.3–6.2`，按 blend 连续淡出（不是 `visible` 硬开关）。
-- **2D 速度参照**：边柱（12m）+ 速度带（6m）+ 近侧地板侧壁；
-  正交下地面顶面与车道虚线不可见；P5 第二段补路侧与远景，P8 再补 2D 专用风线与视差。
+  `renderer.localClippingEnabled = true`，只有边柱与障碍材质挂 `clippingPlanes`。
+  路面顶面、地板侧壁、虚线、速度带、边轨不挂，所以 2D 侧视仍能看到完整地面厚度。
+  语义与常数见 §5.4「裁剪语义」：保留 `normal·p + constant >= 0` 的一侧、两平面取交集，
+  2D 下只保留 `x ∈ [centerX − 2, centerX + 2]`；`limit >= clipOpenHalfWidth`（4.5m）时两个常数都取 `1e6`（关闭裁剪）。
+  裁剪中心跟随中心线，平面数量始终为 2，切换不触发 shader 重编译。
+- **3D 近景风线（`SpeedLines`）**：64 条，位于两侧 `x ±4.3–6.2`，长度 2.4–6.0m，不透明度 0.15–0.6
+  （受击减速时减弱但仍可见），按 blend 连续淡出（不是 `visible` 硬开关）。
+- **2D 侧视速度线（`SideSpeedLines`，2026-12-13 新增）**：24 条沿 +Z 流动的细长光条，世界坐标固定
+  （按锚点增量反推流动，z 在 `[−12, +24)` 循环回收，两端 4m 渐隐）；高度带 **y ∈ [6, 8.6]**
+  （高于障碍最高 1.7m 与二段跳头顶约 5.6m，不遮挡角色与障碍）；不透明度
+  `lerp(0.14, 0.5, speedRatio) × smoothStep(view2d)`（2D 淡入、3D 淡出，`view2d = 0` 时 `visible = false`）；
+  `AdditiveBlending`、`depthWrite: false`、**不挂裁剪平面**、不参与任何判定；
+  由 `App` 每帧调用 `update(playerZ, speedRatio, blend2d, centerline)`。
+- **2D 速度参照**：车道虚线（3m）+ 速度带（4m）+ 近侧地板侧壁 + +X 侧远景剪影 + 2D 侧视速度线；
+  边柱在切片外被裁掉、路侧元素在 2D 整体隐藏；2D 视差仍留到 P8。
 - **2D 投影与可读性代理**：A/B/C 三车道的横向障碍在 2D 下都投影到中央道：
   `ChunkWorld.setProjected2d` 在 3D / 2D 两套预计算盒之间切换，碰撞数组与显示代理共用同一份投影。
-  全宽横梁 / 侧车道障碍在 2D 隐藏真实网格，显示全亮扁平面代理；中央道障碍直接用真实几何。
+  全宽横梁 / 侧车道立柱 / 轻障碍在 2D 隐藏真实网格，显示全亮扁平面代理；中央道立柱直接用真实几何。
+  **凡是 2D 下会参与碰撞的障碍都必须有可见代理**（轻障碍不看车道，一律代理），否则会出现「没显示却撞上」。
   断崖是地面顶面上的洞，2D 正交侧视下顶面收成一条边，洞与红色前后沿都不可见，因此在近侧
   地板侧壁加一块朝 -X 的单面黑色断面 + 红色上沿 / 竖边。P6 的 ObstacleView 沿用这套规则。
 - 侧车道装饰与障碍在 P5 / P6 继续走同一套投影约定。
@@ -284,7 +343,9 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
 - 底部中央 `3D 视角 / 2D 视角` 两个标签叠放，在切点原子翻转（`dimensionBlend` 直接 0 / 1）。
 - 换维期间全屏青白闪光 + 居中「降维 / 升维」，以切点为中心的三角包络（前 0.10s / 后 0.15s）；不做水彩 / 整体变色。
 - 切换前 1.5s 在徽章上方出现琥珀色脉冲文案「即将切换 2D / 3D」；
-  预警按当前速度把剩余距离换算成时间（`(plan.distance − z) / run.speed ≤ 1.5s`），不额外维护计时器。
+  预警按当前速度把剩余距离换算成时间（`(plan.distance − z) / run.speed ≤ warnLeadTime(1.5s)`），不额外维护计时器。
+- 换维预警为**两态**（2026-12-13 由三态简化）：普通 / 已自动避让（`adjustment === 'deferred'`，`is-deferred` 样式）；
+  「前方复杂」文案（`warnComplex`）与 `is-complex` 样式已删除。
 - 车道指示移到左下，给底部中央的维度徽章让位（P7 换成完整 HUD 布局）。
 
 ---
@@ -305,11 +366,11 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
   （2D 把车道障碍收到中央车道宽），玩家碰撞只读 `ChunkWorld` 的 `groundHeightAt / solids / hazards / lethalHazards`。
   断崖（`gap`）表现为 `groundHeightAt` 的空窗，不进碰撞列表。
 - **换维**：切点吸附到真实 chunk 边界，且必须落在出口斜率为 0 的直线边界（否则先补衔接 chunk）；
-  落地安全窗用目标模式暂存内容里的障碍列表判定。详见 §5.1。
-- **可复现**：固定种子；同种子下生成事件序列与玩家推进节奏无关，重开回到同一条轨道。
+  切点前净空靠追加 6.6m 无障碍进场段、切点后净空靠剔除落地窗内障碍，**由构造保证**而非选点扫描。详见 §5.1。
+- **可复现**：固定种子；同一种子 `reset(startDistance)` 后 chunk 序列与切点完全可复现（无 `Math.random()`），重开回到同一条轨道。
 - **空轨模式**：`new ChunkSpawner({ manifest, empty: true })` 只生成 20m 无障碍直线 chunk（`?track=debug` 用）。
-- 第二段（未做）：三种主题外观、路侧元素、远景与路面细节；对象复用（当前每个 chunk 新建运行时，
-  回收靠数组移出；`ChunkView` 槽位复用几何体）。
+- 第二段（已落码）：三种主题外观、路侧元素、远景与路面细节见 §5.4；对象复用上，当前每个 chunk 新建运行时，
+  回收靠数组移出，`ChunkView` 槽位复用几何体，路侧用每槽位实例化网格。
 
 JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 
@@ -321,14 +382,21 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 | -------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
 | 过渡实现             | 单台透视相机：转镜沿绕角色圆弧移动，yaw / pitch / projectionMatrix 同时插值；登场只调目标构图 | 参考视频的追尾/侧视机位与「汽车从左侧边缘出场」；3D→2D 0.85s + 1.30s、2D→3D 无转镜 + 1.10s，切点原子切换，避免投影中途登场与角色飞出画面 |
 | 视角关系             | 3D 追尾 ↔ 2D 正交侧视，相差约 90°                                                                      | 同一关卡两个正交视角；2D 是真正的平面                                                                  |
-| 裁剪平面             | 材质级 localClipping，只裁车道装饰 / 障碍；平面对象始终复用；3D 关闭裁剪          | 地面厚度与路侧在 2D 必须保留；避免切换时 shader 重编译                                           |
+| 裁剪平面             | 材质级 localClipping，只裁边柱 / 障碍；保留 `normal·p + constant >= 0` 一侧、两平面取交集；平面对象始终复用；3D 关闭裁剪          | 地面厚度与路侧在 2D 必须保留；避免切换时 shader 重编译；保留侧写反会让 2D 障碍「没显示却撞上」                                           |
+| 2D 障碍可见性         | 2D 下会碰撞的障碍必须有可见代理（轻障碍不看车道、一律代理）；代理填充材质写深度          | 2D 锁中道后三条车道都会撞上；远景层 `transparent` 最后绘制，不写深度会只剩描边                                           |
 | 弯道                 | 中心线用三次 Hermite，斜率 ≤ 0.2、单段横移 ≤ 6m；2D / safe 段必须直线                      | 缓弯只做「温和横移」，不引入分叉 / 岔路；渲染、相机、裁剪、碰撞共用一条中心线                    |
 | 2D 锁中道的 x 所有权 | `DimensionManager` 管插值，`LaneSystem` 立即归中                                                       | 切回 3D 不弹回旧车道；收束可单测，不依赖渲染                                                           |
 | 过渡保护             | 只跳过障碍判定，不跳过坠落 / 实体                                                                      | 「过渡保护」不是无敌；3D→2D 2.30s / 2D→3D 1.25s 覆盖转镜 + 登场 + 0.15s 余量                                       |
 | 预警计算             | 距离 ÷ 当前速度，不维护独立计时器                                                                      | 速度连续变化时误差 < 1 帧；少一份状态，易单测                                                          |
-| 2D 前视距离          | 2D `ortho 5.3`、距离 16、lookAhead 3.6                                                                 | 角色约 17% 屏高、地面在底部 22%、横向约 32%                                                            |
+| 2D 前视距离          | 2D `ortho 6.2`、距离 16、lookAhead 4.2                                                                 | 角色约 14.5% 屏高、地面在底部 26%、横向约 31%；16:9 下前方可视约 15.2m                    |
+| 换维安全             | 构造保证：切点前追加 6.6m 无障碍进场段，切点后剔除落地窗内障碍（不区分车道）；不再扫描、不再兜底硬切 | 扫描选点会留下 best-effort 兜底风险；剔除相交障碍是唯一距离判断，生成器与测试共用           |
+| 2D 速度感            | 新增 `SideSpeedLines`（24 条、高度带 y ∈ [6, 8.6]、不挂裁剪平面、不参与判定）+ 虚线 3m / 速度带 4m 加密 | 2D 下原速度参照偏弱；光条高于障碍与二段跳头顶，不遮挡角色与障碍                           |
 | 失败前移             | 相机层 `deathLeadScale = 1.2`                                                                          | 2D 身后约 6m、3D 追尾在角色后 10m；玩法 lead 7.5m 仍不变                                               |
 | 调试起跑             | dev-only `?startDistance=240`                                                                          | 正式游玩从 0 开始；用于跳过前段直接看下一次切换（P5 起默认轨道是 chunk 内容，不再需要先躲 22 个调试障碍） |
+| 主题归属             | 共享调色板按玩家所在 chunk 过渡；路侧 / 路面细节按绝对 z；远景按透明度交叉淡入                  | 主题边界吸附 chunk 边界；新主题提前出现在前方，过渡时画面不闪                                               |
+| 远景视差             | `z0 = cameraZ − L/2 − ((parallax·cameraZ) mod L)`，每层两份副本首尾相接                         | 任意相机位置下前方始终有剪影覆盖；视差系数越大后退越慢                                 |
+| 2D 下的路侧与远景   | 路侧整体隐藏（不挂裁剪平面）；远景只看得到 +X 侧                                              | 2D 相机在 -X 侧，侧车道装饰不应占中央切片；远景仍提供速度参照                                          |
+| 路面细节贴图         | 纯代码 `DataTexture`，不用 canvas / DOM                                                          | 无头 / 无 DOM 环境也能构建与测试；`v` 取绝对 z 保证跨 chunk 无缝                         |
 
 ---
 
@@ -336,12 +404,12 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 
 | 入口                        | 说明                                                                                               |
 | --------------------------- | -------------------------------------------------------------------------------------------------- |
-| F1                          | 调试面板：FPS、绘制调用、FOV、yaw / pitch、距离 / 速度 / 车道、x、维度 / 混合、切换点、预警 / 保护、当前 `chunk <id>` / 碰撞体数 |
+| F1                          | 调试面板：FPS、绘制调用、FOV、yaw / pitch、距离 / 速度 / 车道、x、维度 / 混合、切换点、预警 / 保护、当前 `chunk <id>` / 碰撞体数、当前主题 / 主题过渡进度 |
 | `?startDistance=240`        | **仅 dev**：从指定距离起跑，用于验证下一次维度切换；发布构建忽略                                 |
 | `?track=debug`              | 仅 dev：改用 P3 的 22 个调试障碍固定轨道（`ChunkSpawner` 空轨模式）；默认是 chunk 内容            |
 | `?god=1`                    | 仅 dev：不判定障碍（空碰撞世界），用于在浏览器里跑完整条 chunk 轨道；P6 随调试轨道一起删除       |
 | `?forceNoWebGL2=1`          | 仅 dev：WebGL2 兜底页                                                                              |
-| `scripts/smoke-browser.ts`  | `--scenario p3 / p3-pillar / p4 / p4-2d`（自动加 `?track=debug`）；`--scenario p5`（自动加 `?god=1`）校验 chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常 |
+| `scripts/smoke-browser.ts`  | `--scenario p3 / p3-pillar / p4 / p4-2d`（自动加 `?track=debug`）；`--scenario p5`（自动加 `?god=1`）校验 chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`--scenario p5-theme`（自动加 `?god=1&startDistance=700`，可用 `--startDistance` 覆盖）校验主题切换 / 过渡中间值 / 三角面数 / 无异常 |
 | `scripts/smoke-throttle.ts` | CPU 降速 6×，验证固定步长钳制                                                                      |
 
 浏览器冒烟测试用无头 Chrome + DevTools 协议（零依赖）；无头环境是软件渲染，FPS 不具参考性。

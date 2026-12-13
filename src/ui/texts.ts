@@ -24,7 +24,6 @@ export const TEXTS = {
       warn3d: '即将切换 3D',
       warnDeferred2d: '换维区已自动避让 · 即将切换 2D',
       warnDeferred3d: '换维区已自动避让 · 即将切换 3D',
-      warnComplex: '前方换维区复杂 · 注意躲避',
       downgrade: '降 维',
       upgrade: '升 维',
     },

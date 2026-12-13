@@ -19,8 +19,8 @@ export interface HudState {
   readonly dimensionTarget: '3d' | '2d';
   /** 提前 1.5s 的维度切换预警：即将切换到的模式；null = 无预警 */
   readonly dimensionWarning: '3d' | '2d' | null;
-  /** 换维预警的调整态：normal 普通 / deferred 已自动避让 / bestEffort 前方复杂 */
-  readonly dimensionWarningAdjustment: 'normal' | 'deferred' | 'bestEffort';
+  /** 换维预警的调整态：normal 普通 / deferred 已自动避让 */
+  readonly dimensionWarningAdjustment: 'normal' | 'deferred';
 }
 
 /** DOM 文本刷新节流：10Hz 足够，避免每帧写 DOM */
@@ -149,9 +149,7 @@ export class Hud {
       this.dimensionWarning.hidden = false;
       const is2d = state.dimensionWarning === '2d';
       const adjustment = state.dimensionWarningAdjustment;
-      if (adjustment === 'bestEffort') {
-        this.dimensionWarning.textContent = TEXTS.hud.dimension.warnComplex;
-      } else if (adjustment === 'deferred') {
+      if (adjustment === 'deferred') {
         this.dimensionWarning.textContent = is2d
           ? TEXTS.hud.dimension.warnDeferred2d
           : TEXTS.hud.dimension.warnDeferred3d;
@@ -161,7 +159,6 @@ export class Hud {
           : TEXTS.hud.dimension.warn3d;
       }
       this.dimensionWarning.classList.toggle('is-deferred', adjustment === 'deferred');
-      this.dimensionWarning.classList.toggle('is-complex', adjustment === 'bestEffort');
     }
   }
 

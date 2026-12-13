@@ -1,10 +1,12 @@
 {
   "id": "2d-hop",
   "dimension": "2d",
-  "length": 28,
+  "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "guardrail", "lane": 1, "z": 10 },
-    { "type": "gap", "lane": null, "z": 20 }
+    { "type": "guardrail", "lane": 1, "z": 5 },
+    { "type": "gap", "lane": null, "z": 15 },
+    { "type": "guardrail", "lane": 2, "z": 25 },
+    { "type": "gap", "lane": null, "z": 35 }
   ]
 }

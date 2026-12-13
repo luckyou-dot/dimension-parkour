@@ -1,11 +1,13 @@
 {
   "id": "2d-mix",
   "dimension": "2d",
-  "length": 36,
+  "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "low_bar", "lane": null, "z": 10 },
-    { "type": "guardrail", "lane": 1, "z": 21 },
-    { "type": "pillar", "lane": 0, "z": 31 }
+    { "type": "low_bar", "lane": null, "z": 5 },
+    { "type": "guardrail", "lane": 1, "z": 13 },
+    { "type": "pillar", "lane": 0, "z": 22 },
+    { "type": "low_bar", "lane": null, "z": 31 },
+    { "type": "guardrail", "lane": 2, "z": 38.2 }
   ]
 }

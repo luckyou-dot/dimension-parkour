@@ -1,11 +1,13 @@
 {
   "id": "3d-straight-slide",
   "dimension": "3d",
-  "length": 28,
+  "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "low_bar", "lane": null, "z": 10 },
-    { "type": "guardrail", "lane": 1, "z": 20 },
-    { "type": "pillar", "lane": 2, "z": 20 }
+    { "type": "low_bar", "lane": null, "z": 5 },
+    { "type": "guardrail", "lane": 1, "z": 13 },
+    { "type": "low_bar", "lane": null, "z": 21.5 },
+    { "type": "pillar", "lane": 2, "z": 29 },
+    { "type": "low_bar", "lane": null, "z": 38 }
   ]
 }

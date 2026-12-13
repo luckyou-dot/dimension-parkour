@@ -13,7 +13,9 @@ import { DebugTrackView } from '../render/DebugTrackView';
 import { PlayerView } from '../render/PlayerView';
 import { Renderer } from '../render/Renderer';
 import { GameScene } from '../render/SceneBuilder';
+import { SideSpeedLines } from '../render/SideSpeedLines';
 import { SpeedLines } from '../render/SpeedLines';
+import { ThemeManager } from '../render/ThemeManager';
 import { UIRoot } from '../ui/UIRoot';
 import { CONFIG } from './config';
 import { DebugPanel, type DebugStats } from './DebugPanel';
@@ -38,7 +40,8 @@ function stable3dDimension(): DimensionRenderState {
 
 /**
  * 换维切点安全由 `switchSafety` 提供：ChunkSpawner 以「保护行程 + 落地反应距离」为落地安全窗，
- * 按目标模式的相关车道判定候选 chunk 边界，不安全时沿真实边界向后扫描。
+ * 定案时剔除暂存内容中落在窗内的障碍（构造保证，不再扫描 / 兜底）；
+ * 切点前 `速度 × switchApproachLead` 内有障碍时补一段等长的无障碍进场段，切点落在它的末端。
  */
 
 /** dev-only：?startDistance=240 直接从指定距离起跑，仅用于浏览器验证（发布构建恒为 0） */
@@ -80,9 +83,11 @@ export class App {
   private readonly scene: GameScene;
   private readonly cameraRig: CameraRig;
   private readonly chunkView: ChunkView;
+  private readonly theme: ThemeManager;
   private readonly debugTrackView: DebugTrackView | null;
   private readonly playerView: PlayerView;
   private readonly speedLines: SpeedLines;
+  private readonly sideSpeedLines: SideSpeedLines;
   private readonly input: Input;
   private readonly run = new RunManager();
   private readonly lanes = new LaneSystem();
@@ -106,7 +111,7 @@ export class App {
   private resultsShown = false;
   /** 提前 1.5s 的维度切换预警：即将切换到的模式；null = 无预警 */
   private dimensionWarning: DimensionMode | null = null;
-  /** 本次换维预警的调整态：normal / deferred / bestEffort（供 HUD 三态文案） */
+  /** 本次换维预警的调整态：normal / deferred（供 HUD 两态文案） */
   private dimensionWarningAdjustment: SwitchAdjustment = 'normal';
 
   /** 中心线在世界 x 上的位置：弯道上渲染坐标 = 中心线 + 车道偏移 */
@@ -137,8 +142,10 @@ export class App {
     this.renderer = new Renderer(appRoot);
     this.scene = new GameScene();
     this.cameraRig = new CameraRig(this.renderer.aspect);
+    // 主题：背景 / 雾 / 灯光 / 共享赛道材质的调色板 + 远景视差层（P5 第二段）
+    this.theme = new ThemeManager(this.scene, this.cameraRig.clippingPlanes);
     // chunk 场景（路面 / 装饰 / 障碍）随生成器变化逐帧同步
-    this.chunkView = new ChunkView(this.scene.scene, this.cameraRig.clippingPlanes);
+    this.chunkView = new ChunkView(this.scene.scene, this.cameraRig.clippingPlanes, this.theme.track);
     // 临时调试轨道只渲染一次；仅 `?track=debug` 下创建
     this.debugTrackView = this.useDebugTrack
       ? new DebugTrackView(
@@ -149,6 +156,7 @@ export class App {
       : null;
     this.playerView = new PlayerView(this.scene.scene);
     this.speedLines = new SpeedLines(this.scene.scene);
+    this.sideSpeedLines = new SideSpeedLines(this.scene.scene);
     this.input = new Input();
     this.input.onAction(this.handleAction);
 
@@ -347,6 +355,15 @@ export class App {
     // 相机 / chunk 场景 / 风线跟随「角色 z + lead」；角色本体仍画在玩家 z
     this.chunkView.sync(this.spawner.chunks, this.spawner.revision);
     this.chunkView.setView2d(this.view2d);
+    // 主题边界吸附到玩家所在 chunk 的起点；远景层跟随相机做视差平移；
+    // 2D 程度按转镜进度连续过渡（背景提亮 + 远景压低），不在切点硬跳
+    this.theme.update(
+      this.spawner.chunkAt(z)?.startZ ?? z,
+      cameraZ,
+      frameDelta,
+      this.centerline,
+      blend2d,
+    );
     this.cameraRig.update(
       cameraZ,
       {
@@ -361,6 +378,8 @@ export class App {
     this.debugTrackView?.setView2d(this.view2d);
     this.speedLines.setOpacityFactor(windFactor);
     this.speedLines.update(cameraZ, cameraSpeed, speedRatio, frameDelta, this.centerline);
+    // 2D 侧视速度线：只画在画面上部（高于角色与障碍），2D 淡入、3D 淡出
+    this.sideSpeedLines.update(z, speedRatio, blend2d, this.centerline);
     this.ui.hud.update(
       {
         distance: z,
@@ -448,6 +467,7 @@ export class App {
     this.cameraRig.reset();
     this.dimension.reset();
     this.spawner.reset(this.startDistance);
+    this.theme.reset(this.startDistance);
     // dev-only 起跑距离在重开时仍然生效，方便反复验证维度切换
     if (this.startDistance > 0) {
       this.run.warp(this.startDistance);
@@ -511,6 +531,8 @@ export class App {
       dimensionWarning: this.dimensionWarning !== null,
       protection: this.dimension.isProtected,
       chunk: chunk?.definition.id,
+      theme: this.theme.label,
+      themeBlend: this.theme.blend,
       colliders: colliders.solids.length + colliders.hazards.length,
       playerState: this.player.stateLabel,
       playerY: this.player.y,

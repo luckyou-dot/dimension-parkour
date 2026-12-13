@@ -1,7 +1,12 @@
 {
   "id": "2d-long-jump",
   "dimension": "2d",
-  "length": 26,
+  "length": 40,
   "curve": null,
-  "obstacles": [{ "type": "gap", "lane": null, "z": 13, "depth": 6 }]
+  "obstacles": [
+    { "type": "guardrail", "lane": 1, "z": 5 },
+    { "type": "gap", "lane": null, "z": 16.5, "depth": 6 },
+    { "type": "guardrail", "lane": 2, "z": 28 },
+    { "type": "pillar", "lane": 0, "z": 37 }
+  ]
 }

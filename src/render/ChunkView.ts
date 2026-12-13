@@ -1,28 +1,40 @@
 import * as THREE from 'three';
 import { CONFIG } from '../app/config';
+import { createRng, randomRange } from '../core/rng';
 import type { ChunkRuntime } from '../gameplay/chunks/ChunkRuntime';
+import type { TrackMaterials } from './ThemeManager';
 import { ObstacleVisualFactory, type ObstacleVisual } from './ObstacleVisual';
+import { themeAt } from './themes';
+import { themeIndexAt } from './themes/themeCycle';
+import type { ThemeDefinition } from './themes/types';
 
 /** 渲染槽位数：覆盖「身后 40m + 前方 190m」内最短 20m 的 chunk（最多 12 个），留余量 */
 const SLOT_COUNT = 16;
 const SEGMENTS = Math.ceil(CONFIG.chunk.maxLength / CONFIG.chunk.sampleStep);
 const ROWS = SEGMENTS + 1;
 
-const DASH_PERIOD = 4;
-const BAND_PERIOD = 6;
+const DASH_PERIOD = 3;
+const BAND_PERIOD = 4;
 const POST_PERIOD = 12;
 const MAX_DASHES = Math.ceil(CONFIG.chunk.maxLength / DASH_PERIOD) * 2 + 2;
 const MAX_BANDS = Math.ceil(CONFIG.chunk.maxLength / BAND_PERIOD) + 2;
 const MAX_POSTS = Math.ceil(CONFIG.chunk.maxLength / POST_PERIOD) * 2 + 2;
 
-const COLORS = {
-  floorTop: 0x1a2440,
-  floorSide: 0x0b1124,
-  dash: 0x58e6ff,
-  band: 0x2c3d6b,
-  rail: 0x3aa0d8,
-  post: 0x7af0ff,
-} as const;
+/**
+ * 路侧元素：沿绝对 z 每 10m 一个槽位、两侧各一个；|offset| 始终 ≥ 10m。
+ * 3D 相机水平半视角约 41°，元素进入画面边缘时距相机约 offset / 0.87：
+ * 5.2m 时只有约 6m（贴脸、占满画面边缘），10m 起约 11.5m，尖塔 / 树只占画面高度的一半左右。
+ * 仍不进入 |x| < 2 的中央切片；最远 13m + 元素半径仍在 30m 宽的地板内。
+ */
+const ROAD_PERIOD = 10;
+const ROAD_MIN_OFFSET = 10;
+const ROAD_MAX_OFFSET = 13;
+const ROAD_SKIP = 0.25;
+const ROAD_MIN_SCALE = 0.8;
+const ROAD_MAX_SCALE = 1.25;
+const MAX_ROADSIDE = Math.ceil(CONFIG.chunk.maxLength / ROAD_PERIOD) * 2;
+/** 路面细节贴图沿 z 的重复长度（m）：UV 的 v 取绝对 z / SURFACE_TILE，跨 chunk 无缝 */
+const SURFACE_TILE = 30;
 
 interface Slot {
   readonly group: THREE.Group;
@@ -31,9 +43,13 @@ interface Slot {
   readonly farWall: THREE.BufferGeometry;
   readonly railA: THREE.BufferGeometry;
   readonly railB: THREE.BufferGeometry;
+  readonly surface: THREE.BufferGeometry;
+  readonly surfaceMesh: THREE.Mesh;
   readonly dashes: THREE.InstancedMesh;
   readonly bands: THREE.InstancedMesh;
   readonly posts: THREE.InstancedMesh;
+  /** 每类路侧元素一个实例化网格（几何 / 材质随 chunk 所属主题切换） */
+  readonly roadside: readonly THREE.InstancedMesh[];
   readonly obstacleRoot: THREE.Group;
   visuals: ObstacleVisual[];
   /** 当前占用该槽位的 chunk 序号；-1 表示空闲 */
@@ -41,13 +57,18 @@ interface Slot {
 }
 
 /**
- * chunk 场景视图（P5 第一段，占位外观）：按 `chunk.index % SLOT_COUNT` 复用槽位，
- * 每个槽位是一段沿中心线铺设的路面 ribbon（顶面 + 两侧地板侧壁 + 两条边线）
- * 加实例化的车道虚线 / 速度带 / 边柱；障碍由 `ObstacleVisualFactory` 创建。
+ * chunk 场景视图：按 `chunk.index % SLOT_COUNT` 复用槽位，
+ * 每个槽位是一段沿中心线铺设的路面 ribbon（顶面 + 两侧地板侧壁 + 两条边线 + 路面细节 overlay）
+ * 加实例化的车道虚线 / 速度带 / 边柱 / 路侧元素；障碍由 `ObstacleVisualFactory` 创建。
  *
  * 路面用固定顶点数的缓冲区按 chunk 重写（不分配新几何体）；跨 chunk 的装饰按**绝对 z**
  * 的周期摆放，相邻 chunk 在边界处斜率相同，所以路面与装饰都无缝衔接。
- * 主题化外观、远景与路面细节在 P5 第二段补。
+ *
+ * 主题（P5 第二段）：
+ * - 共享调色板材质（`TrackMaterials`）由 ThemeManager 持有并随主题过渡；
+ * - 路侧元素与路面细节按 chunk 的**绝对 z** 归属主题（`themeIndexAt(chunk.startZ)`），
+ *   所以新主题的路侧 / 路面会提前出现在前方；
+ * - 路侧只属表现层：不进碰撞、不占用 |x| < 2，2D 切片视图下整体隐藏。
  */
 export class ChunkView {
   private readonly root = new THREE.Group();
@@ -57,28 +78,11 @@ export class ChunkView {
   private revision = -1;
   private view2d = false;
 
-  constructor(scene: THREE.Scene, clipPlanes: THREE.Plane[]) {
+  constructor(scene: THREE.Scene, clipPlanes: THREE.Plane[], track: TrackMaterials) {
     this.factory = new ObstacleVisualFactory(clipPlanes);
 
-    const floorTop = new THREE.MeshStandardMaterial({
-      color: COLORS.floorTop,
-      roughness: 0.9,
-      metalness: 0,
-    });
-    const floorSide = new THREE.MeshBasicMaterial({
-      color: COLORS.floorSide,
-      side: THREE.DoubleSide,
-    });
-    const overlay = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 };
-    const dash = new THREE.MeshBasicMaterial({ color: COLORS.dash, ...overlay });
-    const band = new THREE.MeshBasicMaterial({ color: COLORS.band, ...overlay });
-    const rail = new THREE.MeshBasicMaterial({
-      color: COLORS.rail,
-      side: THREE.DoubleSide,
-      ...overlay,
-    });
-    const post = new THREE.MeshBasicMaterial({ color: COLORS.post, clippingPlanes: clipPlanes });
     const box = new THREE.BoxGeometry(1, 1, 1);
+    const firstTheme = themeAt(0);
 
     for (let i = 0; i < SLOT_COUNT; i += 1) {
       const group = new THREE.Group();
@@ -89,18 +93,24 @@ export class ChunkView {
       const farWall = createStripGeometry(false);
       const railA = createStripGeometry(false);
       const railB = createStripGeometry(false);
+      const surface = createStripGeometry(false, true);
+      const surfaceMesh = meshOf(surface, firstTheme.surface);
       group.add(
-        meshOf(top, floorTop),
-        meshOf(nearWall, floorSide),
-        meshOf(farWall, floorSide),
-        meshOf(railA, rail),
-        meshOf(railB, rail),
+        meshOf(top, track.floorTop),
+        meshOf(nearWall, track.floorSide),
+        meshOf(farWall, track.floorSide),
+        meshOf(railA, track.rail),
+        meshOf(railB, track.rail),
+        surfaceMesh,
       );
 
-      const dashes = instanced(box, dash, MAX_DASHES);
-      const bands = instanced(box, band, MAX_BANDS);
-      const posts = instanced(box, post, MAX_POSTS);
-      group.add(dashes, bands, posts);
+      const dashes = instanced(box, track.dash, MAX_DASHES);
+      const bands = instanced(box, track.band, MAX_BANDS);
+      const posts = instanced(box, track.post, MAX_POSTS);
+      const roadside = firstTheme.roadside.map((element) =>
+        instanced(element.geometry, element.material, MAX_ROADSIDE),
+      );
+      group.add(dashes, bands, posts, ...roadside);
 
       const obstacleRoot = new THREE.Group();
       group.add(obstacleRoot);
@@ -113,9 +123,12 @@ export class ChunkView {
         farWall,
         railA,
         railB,
+        surface,
+        surfaceMesh,
         dashes,
         bands,
         posts,
+        roadside,
         obstacleRoot,
         visuals: [],
         chunkIndex: -1,
@@ -143,6 +156,7 @@ export class ChunkView {
     this.view2d = value;
     for (const slot of this.slots) {
       for (const visual of slot.visuals) visual.setView2d(value);
+      for (const mesh of slot.roadside) mesh.visible = !value;
     }
   }
 
@@ -150,6 +164,8 @@ export class ChunkView {
     slot.chunkIndex = chunk.index;
     slot.visuals = [];
     slot.obstacleRoot.clear();
+
+    const theme = themeAt(themeIndexAt(chunk.startZ));
 
     const half = CONFIG.world.floorWidth / 2;
     const groundY = CONFIG.world.groundY;
@@ -160,6 +176,9 @@ export class ChunkView {
     const railOffset = CONFIG.world.trackWidth / 2 - 0.05;
     updateStrip(slot.railA, chunk, railOffset + 0.05, 0.02, railOffset - 0.05, 0.02);
     updateStrip(slot.railB, chunk, -railOffset + 0.05, 0.02, -railOffset - 0.05, 0.02);
+    // 路面细节：贴在顶面之上、虚线 / 速度带之下（polygonOffset 层级更低，对比度让给玩法提示）
+    updateStrip(slot.surface, chunk, half, groundY + 0.006, -half, groundY + 0.006);
+    slot.surfaceMesh.material = theme.surface;
 
     const laneHalf = CONFIG.world.laneWidth / 2;
     this.fillAlong(slot.dashes, chunk, DASH_PERIOD, [laneHalf, -laneHalf], 0.02, 0.12, 0.02, 1.6);
@@ -167,11 +186,15 @@ export class ChunkView {
     const postOffset = CONFIG.world.trackWidth / 2 + 0.06;
     this.fillAlong(slot.posts, chunk, POST_PERIOD, [postOffset, -postOffset], 0.25, 0.12, 0.5, 0.12);
 
+    this.fillRoadside(slot, chunk, theme);
+
+    const dimension = chunk.definition.dimension === '2d' ? '2d' : '3d';
     for (const obstacle of chunk.obstacles) {
       const visual = this.factory.create({
         kind: obstacle.kind,
         lane: obstacle.lane,
         depth: obstacle.depth,
+        dimension,
       });
       // 障碍放在「中心线 + 车道偏移」处并绕 Y 旋转中心线切线角，碰撞中心与显示严格对齐
       visual.root.position.set(chunk.centerX(obstacle.z), 0, obstacle.z);
@@ -216,16 +239,65 @@ export class ChunkView {
     mesh.count = count;
     mesh.instanceMatrix.needsUpdate = true;
   }
+
+  /**
+   * 路侧元素：每个槽位（绝对 z 每 10m、左右各一）用 chunk 序号派生的确定性随机数
+   * 决定是否摆放、类型、横向距离与缩放；沿中心线法向偏移，|offset| ∈ [10, 13]。
+   * 每类元素一个实例化网格，几何 / 材质随 chunk 所属主题切换。
+   */
+  private fillRoadside(slot: Slot, chunk: ChunkRuntime, theme: ThemeDefinition): void {
+    const counts = slot.roadside.map(() => 0);
+    const dummy = this.dummy;
+    const groundY = CONFIG.world.groundY;
+    let slotIndex = 0;
+    for (
+      let z = Math.ceil(chunk.startZ / ROAD_PERIOD) * ROAD_PERIOD;
+      z < chunk.endZ;
+      z += ROAD_PERIOD
+    ) {
+      const yaw = Math.atan(chunk.slopeAt(z));
+      const centerX = chunk.centerX(z);
+      for (const side of [-1, 1]) {
+        const rng = createRng(chunk.index * 64 + slotIndex * 2 + (side > 0 ? 1 : 0));
+        slotIndex += 1;
+        if (rng() < ROAD_SKIP) continue;
+        const type = Math.floor(rng() * slot.roadside.length);
+        const mesh = slot.roadside[type];
+        const count = counts[type];
+        if (mesh === undefined || count === undefined) continue;
+        const offset = side * randomRange(rng, ROAD_MIN_OFFSET, ROAD_MAX_OFFSET);
+        dummy.position.set(centerX + offset * Math.cos(yaw), groundY, z - offset * Math.sin(yaw));
+        dummy.rotation.set(0, yaw + randomRange(rng, -0.4, 0.4), 0);
+        dummy.scale.setScalar(randomRange(rng, ROAD_MIN_SCALE, ROAD_MAX_SCALE));
+        dummy.updateMatrix();
+        mesh.setMatrixAt(count, dummy.matrix);
+        counts[type] = count + 1;
+      }
+    }
+    slot.roadside.forEach((mesh, type) => {
+      const element = theme.roadside[type];
+      const count = counts[type];
+      if (element === undefined || count === undefined) return;
+      mesh.geometry = element.geometry;
+      mesh.material = element.material;
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.visible = !this.view2d;
+    });
+  }
 }
 
 /** 固定顶点数的条带（ROWS × 2 个顶点）；几何体随 chunk 重写，不重新分配 */
-function createStripGeometry(withNormals: boolean): THREE.BufferGeometry {
+function createStripGeometry(withNormals: boolean, withUvs = false): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ROWS * 2 * 3), 3));
   if (withNormals) {
     const normals = new Float32Array(ROWS * 2 * 3);
     for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
     geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  }
+  if (withUvs) {
+    geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ROWS * 2 * 2), 2));
   }
   const indices: number[] = [];
   for (let i = 0; i < SEGMENTS; i += 1) {
@@ -242,6 +314,7 @@ function createStripGeometry(withNormals: boolean): THREE.BufferGeometry {
 /**
  * 按 chunk 的中心线重写条带：每一行在 z 处取中心点与切线，
  * 两个顶点分别落在「横向偏移 A / B」上（垂直于切线的法向偏移，保证等宽）。
+ * 带 uv 的条带：u 从 A 端 0 到 B 端 1，v 取绝对 z / SURFACE_TILE（跨 chunk 无缝平铺）。
  */
 function updateStrip(
   geometry: THREE.BufferGeometry,
@@ -253,6 +326,7 @@ function updateStrip(
 ): void {
   const attribute = geometry.getAttribute('position') as THREE.BufferAttribute;
   const positions = attribute.array as Float32Array;
+  const uv = geometry.getAttribute('uv') as THREE.BufferAttribute | undefined;
   for (let row = 0; row < ROWS; row += 1) {
     const z = chunk.startZ + ((chunk.endZ - chunk.startZ) * row) / SEGMENTS;
     const centerX = chunk.centerX(z);
@@ -267,8 +341,16 @@ function updateStrip(
     positions[base + 3] = centerX + offsetB * nx;
     positions[base + 4] = yB;
     positions[base + 5] = z + offsetB * nz;
+    if (uv !== undefined) {
+      const uvs = uv.array as Float32Array;
+      uvs[row * 4] = 0;
+      uvs[row * 4 + 1] = z / SURFACE_TILE;
+      uvs[row * 4 + 2] = 1;
+      uvs[row * 4 + 3] = z / SURFACE_TILE;
+    }
   }
   attribute.needsUpdate = true;
+  if (uv !== undefined) uv.needsUpdate = true;
 }
 
 function meshOf(geometry: THREE.BufferGeometry, material: THREE.Material): THREE.Mesh {

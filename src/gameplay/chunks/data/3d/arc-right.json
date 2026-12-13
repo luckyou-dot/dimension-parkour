@@ -4,7 +4,10 @@
   "length": 40,
   "curve": { "dx": 5, "entrySlope": 0, "exitSlope": 0.1 },
   "obstacles": [
-    { "type": "guardrail", "lane": 1, "z": 14 },
-    { "type": "pillar", "lane": 1, "z": 28 }
+    { "type": "guardrail", "lane": 1, "z": 5 },
+    { "type": "pillar", "lane": 0, "z": 12 },
+    { "type": "pillar", "lane": 2, "z": 19 },
+    { "type": "guardrail", "lane": 1, "z": 26 },
+    { "type": "iron_frame", "lane": 0, "z": 33 }
   ]
 }

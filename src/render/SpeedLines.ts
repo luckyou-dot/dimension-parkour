@@ -3,11 +3,11 @@ import { clamp01, lerp } from '../core/math';
 
 /** 近景风线参数（纯表现层；P2 最小版，P8 完整化） */
 const STREAKS = {
-  count: 44,
+  count: 64,
   minOpacity: 0.15,
-  maxOpacity: 0.45,
-  minLength: 1.8,
-  maxLength: 4.2,
+  maxOpacity: 0.6,
+  minLength: 2.4,
+  maxLength: 6,
   xMin: 4.3,
   xMax: 6.2,
   yMin: 0.6,

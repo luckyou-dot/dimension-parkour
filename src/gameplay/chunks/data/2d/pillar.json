@@ -1,10 +1,12 @@
 {
   "id": "2d-pillar",
   "dimension": "2d",
-  "length": 30,
+  "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "pillar", "lane": 1, "z": 12 },
-    { "type": "iron_frame", "lane": 2, "z": 22 }
+    { "type": "pillar", "lane": 1, "z": 5 },
+    { "type": "iron_frame", "lane": 2, "z": 14 },
+    { "type": "pillar", "lane": 0, "z": 23 },
+    { "type": "guardrail", "lane": 1, "z": 32 }
   ]
 }

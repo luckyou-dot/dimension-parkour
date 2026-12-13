@@ -1,11 +1,13 @@
 {
   "id": "3d-straight-weave",
   "dimension": "3d",
-  "length": 30,
+  "length": 36,
   "curve": null,
   "obstacles": [
-    { "type": "pillar", "lane": 1, "z": 10 },
-    { "type": "guardrail", "lane": 0, "z": 20 },
-    { "type": "iron_frame", "lane": 2, "z": 22 }
+    { "type": "pillar", "lane": 0, "z": 5 },
+    { "type": "guardrail", "lane": 1, "z": 12 },
+    { "type": "pillar", "lane": 2, "z": 19 },
+    { "type": "iron_frame", "lane": 1, "z": 26 },
+    { "type": "guardrail", "lane": 0, "z": 33 }
   ]
 }

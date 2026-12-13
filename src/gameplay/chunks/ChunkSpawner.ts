@@ -2,23 +2,26 @@ import { CONFIG } from '../../app/config';
 import type { DimensionMode } from '../../core/collision/layers';
 import { createRng, randomInt, randomPick, type Rng } from '../../core/rng';
 import {
+  computeSwitchApproachLength,
   computeSwitchSafetyWindowLength,
-  isSwitchLandingSafe,
-  type SwitchObstacle,
+  cullObstaclesInWindow,
+  hasObstacleInRange,
+  type StagedChunk,
 } from '../switchSafety';
 import { createChunkRuntime, type ChunkRuntime } from './ChunkRuntime';
 import type { ChunkDefinition, ChunkManifest, RawChunk } from './ChunkTypes';
 import { validateChunk } from './ChunkValidator';
 import { ChunkWorld } from './ChunkWorld';
-import { obstacleDepth } from './obstacleGeometry';
 import { connectorDefinition, safeChunkDefinition } from './SafeChunks';
 
 const DEFAULT_SEED = 20261213;
-/** 单次 update 的生成步数上限（正常情况下 190m / 20m ≈ 10 步 + 安全扫描） */
+/** 单次 update 的生成步数上限（正常情况下 190m / 20m ≈ 10 步 + 衔接 / 进场 / 暂存） */
 const MAX_STEPS = 64;
+/** 切点前净空不足时追加的无障碍直线进场段 */
+const SWITCH_APPROACH_ID = 'switch-approach';
 
-/** 切点是怎么选出来的：首个候选边界就安全 / 向后扫描后安全 / 扫描超限强制切换 */
-export type SwitchAdjustment = 'normal' | 'deferred' | 'bestEffort';
+/** 切点是怎么选出来的：候选边界直接定案 / 补衔接 chunk 或进场段后定案 */
+export type SwitchAdjustment = 'normal' | 'deferred';
 
 export interface SwitchPlan {
   /** 切点距离（m）：一定是真实 chunk 边界 */
@@ -35,27 +38,23 @@ export interface ChunkSpawnerOptions {
   readonly empty?: boolean;
 }
 
-interface StagedChunk {
-  readonly definition: ChunkDefinition;
-  readonly startZ: number;
-}
-
 /**
  * chunk 生成器：维护玩家周围的 chunk（前方 `chunk.lookAheadDistance`、身后 `recycleBehindDistance`），
- * 并负责**换维排期**——切点吸附到真实 chunk 边界，候选边界不安全时向后扫描。
+ * 并负责**换维排期**——切点吸附到真实 chunk 边界，前后净空由构造保证。
  *
  * 排期与前瞻是一体的：生成前沿永远不越过「下一次未定案切点的候选边界」，
  * 因此暂存（pending）的新模式内容一定还没进入玩家视野，丢弃它不会造成画面跳变。
  *
  * 单次 update 的流程：
  * 1. 前沿未到候选边界（`锚点 + pendingInterval` 之后的第一个真实边界）：按当前模式补 chunk；
- * 2. 前沿到达候选边界：用**目标模式**暂存覆盖落地安全窗的 chunk，用 `switchSafety` 评估净空；
- *    - 安全：提交暂存内容、记录切点；
- *    - 不安全且扫描距离未超限：丢弃暂存，按当前模式再补一个 chunk，推进到下一个真实边界重试；
- *    - 不安全且扫描超限：在当前边界强制切换（bestEffort）；
- * 3. 候选边界处出口斜率不为 0 时先补一段回到直线的衔接 chunk（2D / safe 段必须直线）。
+ * 2. 前沿到达候选边界：
+ *    - 出口斜率不为 0：先补一段回到直线的衔接 chunk（2D / safe 段必须直线）；
+ *    - 候选边界前 `速度 × switchApproachLead` 内有障碍：追加一段等长的无障碍直线进场段，
+ *      切点推进到该段末端（记为 deferred）；进场段本身无障碍，因此最多推迟一次；
+ *    - 否则直接定案：用**目标模式**暂存覆盖落地安全窗的 chunk，剔除窗内的障碍后提交，
+ *      记录切点。
  *
- * 同一随机种子下，生成事件序列（补 chunk / 暂存 / 丢弃 / 提交）与玩家推进节奏无关，可重放。
+ * 同一随机种子下，生成事件序列（补 chunk / 暂存 / 提交）与玩家推进节奏无关，可重放。
  */
 export class ChunkSpawner {
   /** 当前激活 chunk 的碰撞世界（路径相对坐标） */
@@ -78,8 +77,8 @@ export class ChunkSpawner {
   /** 上一次切点（或起点）；下一次切点的候选边界 = 锚点 + pendingInterval 之后的第一个真实边界 */
   private anchor = 0;
   private pendingInterval = 0;
-  /** 本次排期扫描的起点（首个候选边界） */
-  private firstCandidate = Infinity;
+  /** 本次排期是否已追加过切点前进场段：进场段本身无障碍，因此最多推迟一次 */
+  private approachAdded = false;
   private deferred = false;
 
   constructor(options: ChunkSpawnerOptions) {
@@ -119,7 +118,7 @@ export class ChunkSpawner {
     this.lastId = '';
     this.anchor = startDistance;
     this.pendingInterval = this.drawInterval();
-    this.firstCandidate = Infinity;
+    this.approachAdded = false;
     this.deferred = false;
     // 起点：一段无障碍直线，给玩家起跑反应时间
     this.append(safeChunkDefinition('start'));
@@ -253,7 +252,7 @@ export class ChunkSpawner {
     this.world.sync(this.active);
   }
 
-  /** 在候选边界定案：安全则切换，否则丢弃暂存内容并推进到下一个真实边界 */
+  /** 在候选边界定案：前后净空由构造保证（切点前补进场段 / 切点后剔除落地窗内的障碍） */
   private resolveCandidate(boundary: number): void {
     if (this.slope !== 0) {
       // 切点必须落在直线边界：2D / safe 段必须直线，弯道中途切换会留下折角
@@ -261,35 +260,52 @@ export class ChunkSpawner {
       this.deferred = true;
       return;
     }
-    if (this.firstCandidate === Infinity) this.firstCandidate = boundary;
 
-    const target: DimensionMode = this.mode === '2d' ? '3d' : '2d';
-    const staged = this.stagePending(boundary, target);
-    const safe = isSwitchLandingSafe(boundary, target, this.stagedObstacles(staged));
-    const scanned = boundary - this.firstCandidate;
-
-    if (!safe && scanned < CONFIG.dimension.maxSafetyScanDistance) {
-      this.append(this.pick(this.mode, this.slope, this.lastId));
+    // 切点前净空：候选边界前「速度 × switchApproachLead」内有障碍时，在该边界补一段等长的
+    // 无障碍直线进场段，切点推进到该段末端；进场段本身无障碍，因此最多推迟一次。
+    if (!this.approachAdded && this.hasObstacleBefore(boundary)) {
+      this.append(safeChunkDefinition(SWITCH_APPROACH_ID, computeSwitchApproachLength()));
+      this.approachAdded = true;
       this.deferred = true;
       return;
     }
 
+    const target: DimensionMode = this.mode === '2d' ? '3d' : '2d';
+    const windowLength = computeSwitchSafetyWindowLength(CONFIG.run.speed, target);
+    // 切点后净空：暂存内容里与落地安全窗相交的障碍一律剔除后再提交
+    const staged = cullObstaclesInWindow(
+      this.stagePending(boundary, target, windowLength),
+      boundary,
+      boundary + windowLength,
+    );
     for (const chunk of staged) this.append(chunk.definition);
+
     this.plans.push({
       distance: boundary,
       mode: target,
-      adjustment: safe ? (this.deferred ? 'deferred' : 'normal') : 'bestEffort',
+      adjustment: this.deferred ? 'deferred' : 'normal',
     });
     this.mode = target;
     this.anchor = boundary;
     this.pendingInterval = this.drawInterval();
-    this.firstCandidate = Infinity;
+    this.approachAdded = false;
     this.deferred = false;
   }
 
+  /** 候选边界前「速度 × switchApproachLead」范围内（激活 chunk）是否有障碍 */
+  private hasObstacleBefore(boundary: number): boolean {
+    const approach = computeSwitchApproachLength();
+    const obstacles = this.active.flatMap((chunk) => chunk.obstacles);
+    return hasObstacleInRange(boundary - approach, boundary, obstacles);
+  }
+
   /** 用目标模式暂存覆盖落地安全窗的 chunk（不进入激活列表，不参与碰撞与渲染） */
-  private stagePending(boundary: number, mode: DimensionMode): StagedChunk[] {
-    const needed = boundary + computeSwitchSafetyWindowLength(CONFIG.run.speed, mode);
+  private stagePending(
+    boundary: number,
+    mode: DimensionMode,
+    windowLength: number,
+  ): StagedChunk[] {
+    const needed = boundary + windowLength;
     const staged: StagedChunk[] = [];
     let startZ = boundary;
     let slope = this.slope;
@@ -302,15 +318,5 @@ export class ChunkSpawner {
       lastId = definition.id;
     }
     return staged;
-  }
-
-  private stagedObstacles(staged: readonly StagedChunk[]): SwitchObstacle[] {
-    return staged.flatMap((chunk) =>
-      chunk.definition.obstacles.map((obstacle) => ({
-        z: chunk.startZ + obstacle.z,
-        depth: obstacleDepth(obstacle),
-        lane: obstacle.lane,
-      })),
-    );
   }
 }

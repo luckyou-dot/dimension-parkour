@@ -15,6 +15,34 @@ function edgeLookAhead(aspect: number): number {
   return SIDE.orthoSize * aspect * (1 - 2 * ENTRANCE_SCREEN_X);
 }
 
+/** 稳定 2D 下角色的屏幕横向比例：相机在角色前方 lookAhead 处，画面半宽 = orthoSize × aspect */
+function expectedStableScreenX(aspect: number): number {
+  const halfWidth = SIDE.orthoSize * aspect;
+  return (halfWidth - SIDE.lookAhead) / (2 * halfWidth);
+}
+
+/** 正交侧视下地面（y = 0）的屏幕纵向比例：由 side.height / orthoSize 推出 */
+const EXPECTED_FEET_FROM_BOTTOM = (1 - SIDE.height / SIDE.orthoSize) / 2;
+
+/** 正交侧视下角色的屏幕高度比例：standHeight / (2 × orthoSize) */
+const EXPECTED_CHAR_SCREEN_HEIGHT = CONFIG.player.standHeight / (2 * SIDE.orthoSize);
+
+/**
+ * 稳定 2D 下角色前方仍落在画面内的最远距离（m）：
+ * 对「屏幕右缘对应的世界 z」二分，直接用相机投影测量（不依赖公式）。
+ */
+function measureForwardVisible(rig: CameraRig, charZ: number): number {
+  let lo = 0;
+  let hi = SIDE.orthoSize * rig.camera.aspect * 2;
+  for (let i = 0; i < 60; i += 1) {
+    const mid = (lo + hi) / 2;
+    const x = rig.screenXOf(0, CONFIG.world.groundY, charZ + mid);
+    if (x !== null && x <= 1) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** 追尾姿态的视线俯角（向下为正） */
 const CHASE_PITCH = Math.atan2(
   CHASE.height - CHASE.lookHeight,
@@ -54,7 +82,7 @@ function screenFromBottom(rig: CameraRig, worldY: number, charZ: number): number
 }
 
 describe('CameraRig（两段式换维：转镜 → 登场）', () => {
-  it('3D stable：相机在角色后方追尾，FOV 52，投影为透视', () => {
+  it(`3D stable：相机在角色后方追尾，FOV ${CHASE.fov}，投影为透视`, () => {
     const rig = new CameraRig(ASPECT);
     rig.update(100, stable3d());
     rig.camera.updateMatrixWorld();
@@ -80,40 +108,44 @@ describe('CameraRig（两段式换维：转镜 → 登场）', () => {
     expect(rig.camera.projectionMatrix.elements[15] ?? 0).toBeCloseTo(0, 9);
   });
 
-  it('2D stable：相机在 -X 正侧视，投影为正交，角色约 32%、地面约 22%', () => {
-    const rig = new CameraRig(ASPECT);
-    rig.update(100, stable2d());
-    rig.camera.updateMatrixWorld();
+  it(
+    `2D stable：相机在 -X 正侧视，投影为正交，角色约 ${(expectedStableScreenX(ASPECT) * 100).toFixed(1)}%、` +
+      `地面约 ${(EXPECTED_FEET_FROM_BOTTOM * 100).toFixed(1)}%`,
+    () => {
+      const rig = new CameraRig(ASPECT);
+      rig.update(100, stable2d());
+      rig.camera.updateMatrixWorld();
 
-    expect(rig.projectionBlend).toBe(1);
-    expect(rig.camera.position.x).toBeCloseTo(-SIDE.distance, 9);
-    expect(rig.camera.position.y).toBeCloseTo(SIDE.height, 9);
-    expect(rig.camera.position.z).toBeCloseTo(100 + SIDE.lookAhead, 9);
+      expect(rig.projectionBlend).toBe(1);
+      expect(rig.camera.position.x).toBeCloseTo(-SIDE.distance, 9);
+      expect(rig.camera.position.y).toBeCloseTo(SIDE.height, 9);
+      expect(rig.camera.position.z).toBeCloseTo(100 + SIDE.lookAhead, 9);
 
-    const forward = new THREE.Vector3();
-    rig.camera.getWorldDirection(forward);
-    expect(forward.x).toBeCloseTo(1, 9);
-    expect(forward.y).toBeCloseTo(0, 9);
-    expect(forward.z).toBeCloseTo(0, 9);
-    expect(rig.yawDeg).toBeCloseTo(90, 6);
-    expect(rig.pitchDeg).toBeCloseTo(0, 6);
+      const forward = new THREE.Vector3();
+      rig.camera.getWorldDirection(forward);
+      expect(forward.x).toBeCloseTo(1, 9);
+      expect(forward.y).toBeCloseTo(0, 9);
+      expect(forward.z).toBeCloseTo(0, 9);
+      expect(rig.yawDeg).toBeCloseTo(90, 6);
+      expect(rig.pitchDeg).toBeCloseTo(0, 6);
 
-    // 正交投影矩阵：elements[11] = 0、elements[15] = 1
-    expect(rig.camera.projectionMatrix.elements[11] ?? 0).toBeCloseTo(0, 9);
-    expect(rig.camera.projectionMatrix.elements[15] ?? 0).toBeCloseTo(1, 9);
+      // 正交投影矩阵：elements[11] = 0、elements[15] = 1
+      expect(rig.camera.projectionMatrix.elements[11] ?? 0).toBeCloseTo(0, 9);
+      expect(rig.camera.projectionMatrix.elements[15] ?? 0).toBeCloseTo(1, 9);
 
-    const midScreenX = screenX(rig, CONFIG.player.standHeight / 2, 100);
-    expect(midScreenX).not.toBeNull();
-    expect(midScreenX!).toBeGreaterThan(0.29);
-    expect(midScreenX!).toBeLessThan(0.33);
+      const midScreenX = screenX(rig, CONFIG.player.standHeight / 2, 100);
+      expect(midScreenX).not.toBeNull();
+      expect(midScreenX!).toBeCloseTo(expectedStableScreenX(ASPECT), 6);
+      // 规格：稳定 2D 角色屏位 31% ± 3%
+      expect(midScreenX!).toBeGreaterThanOrEqual(0.28);
+      expect(midScreenX!).toBeLessThanOrEqual(0.34);
 
-    const feet = screenFromBottom(rig, 0, 100);
-    const head = screenFromBottom(rig, CONFIG.player.standHeight, 100);
-    expect(feet).toBeGreaterThan(0.2);
-    expect(feet).toBeLessThan(0.24);
-    expect(head - feet).toBeGreaterThan(0.15);
-    expect(head - feet).toBeLessThan(0.2);
-  });
+      const feet = screenFromBottom(rig, 0, 100);
+      const head = screenFromBottom(rig, CONFIG.player.standHeight, 100);
+      expect(feet).toBeCloseTo(EXPECTED_FEET_FROM_BOTTOM, 6);
+      expect(head - feet).toBeCloseTo(EXPECTED_CHAR_SCREEN_HEIGHT, 6);
+    },
+  );
 
   it('rotate 中点：极坐标圆弧一半、yaw 45°、俯角 1/4、投影中间值', () => {
     const rig = new CameraRig(ASPECT);
@@ -203,13 +235,12 @@ describe('CameraRig（两段式换维：转镜 → 登场）', () => {
       // 正交投影固定，脚底与屏高不应该上下跳
       expect(Math.abs(cur.feet - prev.feet)).toBeLessThan(1e-6);
       expect(Math.abs(cur.height - prev.height)).toBeLessThan(1e-6);
-      expect(cur.feet).toBeGreaterThan(0.18);
-      expect(cur.feet).toBeLessThan(0.24);
-      expect(cur.height).toBeGreaterThan(0.14);
-      expect(cur.height).toBeLessThan(0.19);
+      expect(cur.feet).toBeCloseTo(EXPECTED_FEET_FROM_BOTTOM, 6);
+      expect(cur.height).toBeCloseTo(EXPECTED_CHAR_SCREEN_HEIGHT, 6);
     }
 
     const endScreenX = samples[samples.length - 1]!.x;
+    expect(endScreenX).toBeCloseTo(expectedStableScreenX(ASPECT), 6);
     expect(endScreenX).toBeGreaterThan(0.29);
     expect(endScreenX).toBeLessThan(0.33);
   });
@@ -237,8 +268,7 @@ describe('CameraRig（两段式换维：转镜 → 登场）', () => {
       prevX = x!;
 
       const feet = screenFromBottom(rig, 0, charZ);
-      expect(feet).toBeGreaterThan(0.18);
-      expect(feet).toBeLessThan(0.24);
+      expect(feet).toBeCloseTo(EXPECTED_FEET_FROM_BOTTOM, 6);
     }
   });
 
@@ -319,14 +349,29 @@ describe('CameraRig（两段式换维：转镜 → 登场）', () => {
   it('切片裁剪：3D 关闭裁剪，2D 只保留中心线两侧 2m', () => {
     const rig = new CameraRig(ASPECT);
     rig.update(100, stable3d());
-    expect(rig.clippingPlanes[0]?.normal.x).toBeCloseTo(1, 12);
-    expect(rig.clippingPlanes[1]?.normal.x).toBeCloseTo(-1, 12);
+    expect(rig.clippingPlanes[0]?.normal.x).toBeCloseTo(-1, 12);
+    expect(rig.clippingPlanes[1]?.normal.x).toBeCloseTo(1, 12);
     expect(rig.clippingPlanes[0]?.constant).toBeGreaterThan(1e5);
     expect(rig.clippingPlanes[1]?.constant).toBeGreaterThan(1e5);
 
     rig.update(100, stable2d());
     expect(rig.clippingPlanes[0]?.constant).toBeCloseTo(CONFIG.world.sliceHalfWidth, 12);
     expect(rig.clippingPlanes[1]?.constant).toBeCloseTo(CONFIG.world.sliceHalfWidth, 12);
+
+    // three.js 保留 normal·p + constant >= 0 的一侧，且两个平面取交集：
+    // 切片内全部保留，切片外被裁掉
+    const half = CONFIG.world.sliceHalfWidth;
+    for (const x of [-half + 0.01, 0, half - 0.01]) {
+      for (const plane of rig.clippingPlanes) {
+        expect(plane.distanceToPoint(new THREE.Vector3(x, 0, 100))).toBeGreaterThan(0);
+      }
+    }
+    for (const x of [-half - 0.01, half + 0.01]) {
+      const kept = rig.clippingPlanes.every(
+        (plane) => plane.distanceToPoint(new THREE.Vector3(x, 0, 100)) >= 0,
+      );
+      expect(kept).toBe(false);
+    }
   });
 
   it('中心线：3D 相机站在中心线上并沿切线看向前方', () => {
@@ -350,10 +395,20 @@ describe('CameraRig（两段式换维：转镜 → 登场）', () => {
     expect(rig.camera.position.x).toBeCloseTo(5 - SIDE.distance, 9);
     expect(rig.camera.position.z).toBeCloseTo(100 + SIDE.lookAhead, 9);
     expect(rig.clippingPlanes[0]?.constant).toBeCloseTo(5 + CONFIG.world.sliceHalfWidth, 9);
-    expect(rig.clippingPlanes[1]?.constant).toBeCloseTo(
-      CONFIG.world.sliceHalfWidth - 5,
-      9,
-    );
+    expect(rig.clippingPlanes[1]?.constant).toBeCloseTo(CONFIG.world.sliceHalfWidth - 5, 9);
+    // 保留的是中心线两侧 2m：x ∈ [3, 7]
+    const half = CONFIG.world.sliceHalfWidth;
+    for (const x of [5 - half + 0.01, 5, 5 + half - 0.01]) {
+      for (const plane of rig.clippingPlanes) {
+        expect(plane.distanceToPoint(new THREE.Vector3(x, 0, 100))).toBeGreaterThan(0);
+      }
+    }
+    for (const x of [5 - half - 0.01, 5 + half + 0.01]) {
+      const kept = rig.clippingPlanes.every(
+        (plane) => plane.distanceToPoint(new THREE.Vector3(x, 0, 100)) >= 0,
+      );
+      expect(kept).toBe(false);
+    }
   });
 
   it('setAspect 同时更新透视 / 正交矩阵，FOV 与正交半高不变', () => {
@@ -373,5 +428,71 @@ describe('CameraRig（两段式换维：转镜 → 登场）', () => {
     expect(rig.projectionBlend).toBe(0);
     expect(rig.camera.position.z).toBeCloseTo(-CHASE.distanceBehind, 9);
     expect(rig.clippingPlanes[0]?.constant).toBeGreaterThan(1e5);
+  });
+});
+
+describe('CameraRig（2D 视野拉远后的规格断言）', () => {
+  it('稳定 2D（16:9）：角色屏位 31% ± 3%', () => {
+    const rig = new CameraRig(ASPECT);
+    rig.update(100, stable2d());
+
+    const expected = expectedStableScreenX(ASPECT);
+    // 脚底 / 腰 / 头顶同处一个 z，正交侧视下屏位应完全一致
+    for (const y of [0, CONFIG.player.standHeight / 2, CONFIG.player.standHeight]) {
+      const x = screenX(rig, y, 100);
+      expect(x).not.toBeNull();
+      expect(x!).toBeCloseTo(expected, 6);
+      expect(x!).toBeGreaterThanOrEqual(0.28);
+      expect(x!).toBeLessThanOrEqual(0.34);
+    }
+  });
+
+  it('稳定 2D（16:9）：前方可视距离 ≥ 15m', () => {
+    const rig = new CameraRig(ASPECT);
+    rig.update(100, stable2d());
+
+    // 直接用相机投影量出屏幕右缘对应的世界 z，再与公式交叉校验
+    const forward = measureForwardVisible(rig, 100);
+    expect(forward).toBeGreaterThanOrEqual(15);
+    expect(forward).toBeCloseTo(SIDE.orthoSize * ASPECT + SIDE.lookAhead, 3);
+  });
+
+  it('3D→2D 登场：屏位 6% → 31%，终点与稳定 2D 构图一致', () => {
+    const rig = new CameraRig(ASPECT);
+    const charZ = 100;
+    const midY = CONFIG.player.standHeight / 2;
+    const relative = rig.entranceEdgeLookAhead - SIDE.lookAhead;
+
+    rig.update(charZ, entranceState(true));
+    const startScreenX = screenX(rig, midY, charZ);
+    expect(startScreenX).not.toBeNull();
+    expect(ENTRANCE_SCREEN_X).toBe(0.06);
+    expect(Math.abs(startScreenX! - 0.06)).toBeLessThan(0.01);
+
+    rig.update(charZ - relative, entranceState(true));
+    const endScreenX = screenX(rig, midY, charZ);
+    expect(endScreenX).not.toBeNull();
+    expect(endScreenX!).toBeGreaterThanOrEqual(0.28);
+    expect(endScreenX!).toBeLessThanOrEqual(0.34);
+
+    rig.update(charZ, stable2d());
+    expect(endScreenX!).toBeCloseTo(screenX(rig, midY, charZ)!, 6);
+  });
+
+  it('2D→3D 登场：切点角色纵向出画（--），终点屏位 50%', () => {
+    const rig = new CameraRig(ASPECT);
+    const charZ = 100;
+    const midY = CONFIG.player.standHeight / 2;
+    const relative = CHASE.distanceBehind - CONFIG.camera.entranceBehind3d;
+
+    rig.update(charZ, entranceState(false));
+    expect(screenX(rig, midY, charZ)).toBeNull();
+
+    rig.update(charZ - relative, entranceState(false));
+    const endScreenX = screenX(rig, midY, charZ);
+    expect(endScreenX).not.toBeNull();
+    expect(endScreenX!).toBeCloseTo(0.5, 6);
+    expect(endScreenX!).toBeGreaterThanOrEqual(0.47);
+    expect(endScreenX!).toBeLessThanOrEqual(0.53);
   });
 });

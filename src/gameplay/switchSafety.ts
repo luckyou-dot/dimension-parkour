@@ -1,27 +1,33 @@
 import { CONFIG } from '../app/config';
 import type { DimensionMode } from '../core/collision/layers';
+import type { ChunkDefinition } from './chunks/ChunkTypes';
+import { obstacleDepth } from './chunks/obstacleGeometry';
 
 /**
- * 换维「落地安全窗」：判定在切点之后、玩家能重新对障碍做出反应之前，相关车道上是否存在
- * 会导致「撞上 / 阻挡 / 掉坑」的障碍。用于换维排期选点，纯函数便于单测。
+ * 换维「落地安全窗」与「切点前净空」的判定：纯函数，便于单测。
  *
- * 为什么需要：换维有约 1.25–2.30s 过渡保护，期间玩家以约 10 m/s 前进约 12.5–23m 且不判定障碍；
- * 保护结束时正前方若正好有障碍，就会「切换后落地即撞 / 掉坑」。安全窗把这段行程 + 落地反应
- * 距离一起纳入判定，选点主动避开它。
+ * 为什么需要：换维有约 1.25–2.30s 过渡保护，期间玩家以巡航速度前进且不判定障碍；
+ * 保护结束时正前方若正好有障碍，就会「切换后落地即撞 / 掉坑」。因此净空由**构造**保证：
+ * - 切点后：定案时把暂存（pending）目标模式内容里与落地安全窗相交的障碍剔除；
+ * - 切点前：候选边界前「速度 × switchApproachLead」内有障碍时，在该边界补一段无障碍进场段。
  *
  * 与保护期语义一致：保护期内**只跳过 hazard / lethal，坠落（断崖）与被 world 实体阻挡仍结算**；
- * 因此安全窗必须把 gap（掉坑）与 world 实体（阻挡）都算作危险，且不能用运行时投影
- * （`world.solids` 随当前模式变化）——直接用与模式无关的障碍列表。
+ * 因此 gap 与 world 实体都算危险，一律按「障碍沿 z 的厚度 ± 玩家半径」判定相交，
+ * 不区分车道、不做模式筛选，也不用运行时投影（`world.solids` 随当前模式变化）。
  */
 
-/** 安全窗判定只需要位置 / 厚度 / 车道，与障碍来源（chunk / 调试轨道）无关 */
+/** 判定只需要位置与厚度，与障碍来源（chunk / 调试轨道）无关；不区分车道 */
 export interface SwitchObstacle {
   /** 障碍中心 z（m，世界前进轴） */
   readonly z: number;
   /** 沿 z 的厚度；gap 时表示断崖长度 */
   readonly depth: number;
-  /** 车道序号；null 表示横跨整条赛道 */
-  readonly lane: number | null;
+}
+
+/** 暂存（pending）的目标模式 chunk：定案时剔除落地窗内的障碍后提交为激活 chunk */
+export interface StagedChunk {
+  readonly definition: ChunkDefinition;
+  readonly startZ: number;
 }
 
 /**
@@ -49,11 +55,9 @@ export function computeSwitchSafetyWindowLength(speed: number, mode: DimensionMo
   return speed * (switchProtectionDuration(mode) + CONFIG.dimension.switchReactionLead);
 }
 
-/** 该障碍是否落在目标模式的相关车道上：2D 全车道（投影居中），3D 仅全景障碍与中道 */
-function isObstacleRelevant(obstacle: SwitchObstacle, mode: DimensionMode): boolean {
-  if (obstacle.lane === null) return true; // 横跨整条赛道（gap / 全宽低梁）
-  if (mode === '2d') return true; // 2D 投影到中央道，侧道也算
-  return obstacle.lane === 1; // 3D 只计中道；侧道轻障碍可后期变道躲，不计
+/** 切点前净空长度（m）= `speed × switchApproachLead`；候选边界前该范围内不放障碍 */
+export function computeSwitchApproachLength(speed: number = CONFIG.run.speed): number {
+  return speed * CONFIG.dimension.switchApproachLead;
 }
 
 /** 障碍沿 z 的半厚度（含玩家半径余量）：gap 时 depth 为断崖长度 */
@@ -61,40 +65,39 @@ function obstacleHalfDepth(obstacle: SwitchObstacle): number {
   return Math.max(obstacle.depth, 0) / 2 + CONFIG.player.radius;
 }
 
-/**
- * 从切点沿前进方向到最近一个「相关障碍近边」的净空距离（m）。
- * - 障碍完全在切点身后（远边 ≤ 切点）时忽略；
- * - 若有障碍压在切点上（近边早于切点、远边晚于切点）则返回 0。
- * 没有相关障碍时返回 Infinity。
- */
-export function switchLandingClearance(
-  distance: number,
-  mode: DimensionMode,
+/** 障碍占用区间 [z - half, z + half] 是否与 (start, end) 有交集；完全落在区间外的不算 */
+function overlapsRange(obstacle: SwitchObstacle, start: number, end: number): boolean {
+  const half = obstacleHalfDepth(obstacle);
+  return obstacle.z + half > start && obstacle.z - half < end;
+}
+
+/** 区间 (start, end) 内是否存在障碍（按厚度 ± 玩家半径判定，不区分车道） */
+export function hasObstacleInRange(
+  start: number,
+  end: number,
   obstacles: readonly SwitchObstacle[],
-): number {
-  let minClearance = Infinity;
-  for (const obstacle of obstacles) {
-    if (!isObstacleRelevant(obstacle, mode)) continue;
-    const half = obstacleHalfDepth(obstacle);
-    if (obstacle.z + half <= distance) continue; // 已在身后
-    const clearance = Math.max(0, obstacle.z - half - distance);
-    if (clearance < minClearance) minClearance = clearance;
-  }
-  return minClearance;
+): boolean {
+  return obstacles.some((obstacle) => overlapsRange(obstacle, start, end));
 }
 
 /**
- * 落地安全窗判定：从切点到「保护行程 + 反应距离」结束的窗口内，相关车道是否有障碍。
- * 有则不安全（换维排期应后移）；窗口内无相关障碍则安全。
+ * 剔除暂存内容中与落地安全窗 `[windowStart, windowEnd]` 相交的障碍
+ * （gap / low_bar / pillar / iron_frame / guardrail 一律剔除，不区分车道）。
+ * 窗外的障碍原样保留（类型 / 车道 / 位置不变）；返回新列表，不修改入参。
  */
-export function isSwitchLandingSafe(
-  distance: number,
-  mode: DimensionMode,
-  obstacles: readonly SwitchObstacle[],
-  speed: number = CONFIG.run.speed,
-): boolean {
-  return (
-    switchLandingClearance(distance, mode, obstacles) >=
-    computeSwitchSafetyWindowLength(speed, mode)
-  );
+export function cullObstaclesInWindow(
+  staged: readonly StagedChunk[],
+  windowStart: number,
+  windowEnd: number,
+): StagedChunk[] {
+  return staged.map((chunk) => {
+    const obstacles = chunk.definition.obstacles.filter((obstacle) => {
+      const absolute: SwitchObstacle = {
+        z: chunk.startZ + obstacle.z,
+        depth: obstacleDepth(obstacle),
+      };
+      return !overlapsRange(absolute, windowStart, windowEnd);
+    });
+    return { ...chunk, definition: { ...chunk.definition, obstacles } };
+  });
 }

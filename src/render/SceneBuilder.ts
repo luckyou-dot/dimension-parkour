@@ -12,15 +12,18 @@ const FOG_FAR = 110;
  */
 export class GameScene {
   public readonly scene = new THREE.Scene();
+  /** 环境光与主光：ThemeManager 按主题调色板改色 / 改强度 */
+  public readonly hemisphere: THREE.HemisphereLight;
+  public readonly sun: THREE.DirectionalLight;
 
   constructor() {
     this.scene.background = new THREE.Color(BACKGROUND_COLOR);
     this.scene.fog = new THREE.Fog(BACKGROUND_COLOR, FOG_NEAR, FOG_FAR);
 
     // 不开启实时阴影：角色使用 blob 阴影
-    const hemisphere = new THREE.HemisphereLight(0xffffff, 0x1b2238, 1.1);
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(-6, 12, -4);
-    this.scene.add(hemisphere, sun);
+    this.hemisphere = new THREE.HemisphereLight(0xffffff, 0x1b2238, 1.1);
+    this.sun = new THREE.DirectionalLight(0xffffff, 1.4);
+    this.sun.position.set(-6, 12, -4);
+    this.scene.add(this.hemisphere, this.sun);
   }
 }

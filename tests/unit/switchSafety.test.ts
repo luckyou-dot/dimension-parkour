@@ -1,21 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../../src/app/config';
+import type { ChunkObstacleDef } from '../../src/gameplay/chunks/ChunkTypes';
 import {
+  computeSwitchApproachLength,
   computeSwitchSafetyWindowLength,
-  isSwitchLandingSafe,
-  switchLandingClearance,
+  cullObstaclesInWindow,
+  hasObstacleInRange,
   switchProtectionDuration,
+  type StagedChunk,
   type SwitchObstacle,
 } from '../../src/gameplay/switchSafety';
 
 const R = CONFIG.player.radius;
+const PILLAR_HALF = R + CONFIG.obstacle.depth.pillar / 2;
+const GUARDRAIL_HALF = R + CONFIG.obstacle.depth.guardrail / 2;
 
-/** 与 P3 调试轨道布局一致的障碍列表：65 全宽断崖、85 侧道立柱、95 中道护栏 */
-const OBSTACLES: readonly SwitchObstacle[] = [
-  { z: 65, depth: 3, lane: null },
-  { z: 85, depth: 1, lane: 0 },
-  { z: 95, depth: 0.14, lane: 1 },
-];
+function staged(id: string, startZ: number, obstacles: readonly ChunkObstacleDef[]): StagedChunk {
+  return {
+    startZ,
+    definition: { id, dimension: '2d', length: 40, curve: null, obstacles },
+  };
+}
+
+const obstacleList = (chunks: readonly StagedChunk[]): ChunkObstacleDef[] =>
+  chunks.flatMap((chunk) => [...chunk.definition.obstacles]);
+
+const WINDOW_START = 100;
+const WINDOW_END = 132;
 
 describe('换维落地安全窗', () => {
   it('保护时长：3D→2D≈2.30s，2D→3D≈1.25s', () => {
@@ -24,7 +35,7 @@ describe('换维落地安全窗', () => {
   });
 
   it('窗长由速度推导：保护行程 + 反应距离', () => {
-    const speed = CONFIG.run.speed; // 10
+    const speed = CONFIG.run.speed;
     expect(computeSwitchSafetyWindowLength(speed, '2d')).toBeCloseTo(
       speed * (switchProtectionDuration('2d') + CONFIG.dimension.switchReactionLead),
       6,
@@ -35,37 +46,101 @@ describe('换维落地安全窗', () => {
     );
   });
 
-  it('车道相关性：2D 计入侧道，3D 仅计中道 / 全景', () => {
-    // z=80 之后：2D 最近障碍是 85 的侧道立柱；3D 忽略它，最近是 95 的中道护栏
-    const c2d = switchLandingClearance(80, '2d', OBSTACLES);
-    const c3d = switchLandingClearance(80, '3d', OBSTACLES);
-    expect(c3d).toBeGreaterThan(c2d);
-    expect(c2d).toBeCloseTo(85 - 0.5 - R - 80, 6); // 立柱 depth 1 → 半 0.5
-    expect(c3d).toBeCloseTo(95 - 0.07 - R - 80, 6); // 护栏 depth 0.14 → 半 0.07
+  it('切点前净空长度由速度推导：速度 × switchApproachLead', () => {
+    expect(computeSwitchApproachLength()).toBeCloseTo(
+      CONFIG.run.speed * CONFIG.dimension.switchApproachLead,
+      6,
+    );
+    expect(computeSwitchApproachLength(20)).toBeCloseTo(20 * CONFIG.dimension.switchApproachLead, 6);
   });
 
-  it('gap 在两种模式下都算危险（断崖仍结算）', () => {
-    // z=60 之后最近是 65 的全宽断崖（depth 3 → 半 1.5）
-    const c2d = switchLandingClearance(60, '2d', OBSTACLES);
-    const c3d = switchLandingClearance(60, '3d', OBSTACLES);
-    expect(c2d).toBeCloseTo(65 - 1.5 - R - 60, 6);
-    expect(c3d).toBeCloseTo(c2d, 6);
+  it('窗内各类障碍（含 gap 与侧车道障碍）一律剔除', () => {
+    const chunks = [
+      staged('a', 100, [
+        { type: 'gap', lane: null, z: 10 },
+        { type: 'low_bar', lane: null, z: 20 },
+        { type: 'pillar', lane: 0, z: 24 },
+        { type: 'iron_frame', lane: 2, z: 27 },
+        { type: 'guardrail', lane: 1, z: 30 },
+      ]),
+      staged('b', 140, [{ type: 'pillar', lane: 1, z: 5 }]),
+    ];
+
+    const culled = cullObstaclesInWindow(chunks, WINDOW_START, WINDOW_END);
+
+    // 窗内 5 个障碍（不区分车道）全部剔除；窗外（140 + 5）保留
+    expect(obstacleList(culled)).toEqual([{ type: 'pillar', lane: 1, z: 5 }]);
+    expect(culled[0]?.startZ).toBe(100);
+    expect(culled[1]?.startZ).toBe(140);
+    // 不修改入参
+    expect(chunks[0]?.definition.obstacles).toHaveLength(5);
   });
 
-  it('速度决定安全窗：密集障碍下低速判安全、高速判不安全', () => {
-    // z=80：2D 净空约 4.15m、3D 净空约 14.58m；低速窗小 → 安全，高速窗大 → 不安全
-    expect(isSwitchLandingSafe(80, '3d', OBSTACLES, 1)).toBe(true);
-    expect(isSwitchLandingSafe(80, '2d', OBSTACLES, 1)).toBe(true);
-    expect(isSwitchLandingSafe(80, '3d', OBSTACLES, CONFIG.run.speed)).toBe(false);
-    expect(isSwitchLandingSafe(80, '2d', OBSTACLES, CONFIG.run.speed)).toBe(false);
+  it('窗外障碍原样保留（类型 / 车道 / 位置不变）', () => {
+    const chunks = [
+      staged('a', 100, [{ type: 'guardrail', lane: 1, z: 35 }]),
+      staged('b', 140, [
+        { type: 'gap', lane: null, z: 4 },
+        { type: 'iron_frame', lane: 2, z: 20, depth: 0.5 },
+      ]),
+    ];
+
+    expect(cullObstaclesInWindow(chunks, WINDOW_START, WINDOW_END)).toEqual(chunks);
   });
 
-  it('前方已无相关障碍时净空为 Infinity 且判安全', () => {
-    expect(switchLandingClearance(300, '2d', OBSTACLES)).toBe(Infinity);
-    expect(isSwitchLandingSafe(300, '2d', OBSTACLES)).toBe(true);
+  it('跨窗边界的障碍按玩家半径余量剔除', () => {
+    // 中心在窗前 / 窗后，但按「厚度 ± 玩家半径」伸进窗内 5cm → 剔除
+    const pokingIn = [
+      staged('before', 80, [
+        { type: 'pillar', lane: 1, z: WINDOW_START - 80 - PILLAR_HALF + 0.05 },
+      ]),
+      staged('after', 100, [
+        { type: 'guardrail', lane: 1, z: WINDOW_END - 100 + GUARDRAIL_HALF - 0.05 },
+      ]),
+    ];
+    expect(obstacleList(cullObstaclesInWindow(pokingIn, WINDOW_START, WINDOW_END))).toEqual([]);
+
+    // 余量没有伸进窗内（离窗口边缘还差 5cm）→ 保留
+    const outside = [
+      staged('before', 80, [
+        { type: 'pillar', lane: 1, z: WINDOW_START - 80 - PILLAR_HALF - 0.05 },
+      ]),
+      staged('after', 100, [
+        { type: 'guardrail', lane: 1, z: WINDOW_END - 100 + GUARDRAIL_HALF + 0.05 },
+      ]),
+    ];
+    expect(cullObstaclesInWindow(outside, WINDOW_START, WINDOW_END)).toEqual(outside);
   });
 
-  it('障碍压在切点上时净空为 0', () => {
-    expect(switchLandingClearance(64.5, '2d', OBSTACLES)).toBe(0);
+  it('gap 缺省厚度取配置值：断崖长度同样计入余量', () => {
+    const gapHalf = R + CONFIG.obstacle.depth.gap / 2;
+    const chunks = [
+      staged('a', 100, [{ type: 'gap', lane: null, z: WINDOW_END - 100 + gapHalf - 0.05 }]),
+    ];
+    // 断崖本体在窗后，但近边（扣掉半厚度与玩家半径）伸进窗内 → 剔除
+    expect(obstacleList(cullObstaclesInWindow(chunks, WINDOW_START, WINDOW_END))).toEqual([]);
+  });
+});
+
+describe('区间内障碍判定', () => {
+  const OBSTACLES: readonly SwitchObstacle[] = [
+    { z: 65, depth: 3 },
+    { z: 85, depth: 1 },
+    { z: 95, depth: 0.14 },
+  ];
+
+  it('区间内有 / 无障碍', () => {
+    expect(hasObstacleInRange(60, 70, OBSTACLES)).toBe(true);
+    expect(hasObstacleInRange(70, 84, OBSTACLES)).toBe(false);
+    expect(hasObstacleInRange(300, 320, OBSTACLES)).toBe(false);
+  });
+
+  it('按厚度 ± 玩家半径判定，贴边不计入', () => {
+    // 断崖 z=65 depth 3：占用 [65-1.5-R, 65+1.5+R] = [63.15, 66.85]
+    expect(hasObstacleInRange(66.9, 80, OBSTACLES)).toBe(false);
+    expect(hasObstacleInRange(66.5, 80, OBSTACLES)).toBe(true);
+    // 断崖完全在区间之后：近边 63.15
+    expect(hasObstacleInRange(50, 63, OBSTACLES)).toBe(false);
+    expect(hasObstacleInRange(50, 63.2, OBSTACLES)).toBe(true);
   });
 });
