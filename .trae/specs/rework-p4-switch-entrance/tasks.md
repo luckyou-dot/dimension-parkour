@@ -45,7 +45,7 @@
   - [x] SubTask 6.2: `pnpm exec tsc --noEmit`
   - [x] SubTask 6.3: `pnpm build`
   - [x] SubTask 6.4: `node scripts/smoke-browser.ts --scenario p4 --wait 500 --out .screenshots/p4`，并补跑 `basic` / `p3` / `p3-pillar`
-  - [ ] SubTask 6.5: 停下等待用户实机审查换维与登场；未经明确同意不提交 git
+  - [x] SubTask 6.5: 已停下等待用户实机审查换维与登场；已获明确同意并提交 git
 
 - [x] Task 8: 时长调整 + 2D→3D 取消转镜（2026-12-12）
   - [x] SubTask 8.1: `config.dimension` 将 `entranceDurationTo2d` 改为 1.1s、`entranceDurationTo3d` 改为 1.2s、`rotateDurationTo3d` 改为 0（2D→3D 不再转镜）
@@ -85,7 +85,7 @@
   - [x] SubTask 13.2: `pnpm test -- --run`
   - [x] SubTask 13.3: `pnpm build`
   - [x] SubTask 13.4: `node scripts/smoke-browser.ts`（`basic` / `p3` / `p3-pillar` / `p4`）全绿，控制台无异常
-  - [ ] SubTask 13.5: 停下等待用户实机审查本轮收尾；未经明确同意不提交 git
+  - [x] SubTask 13.5: 已停下等待用户实机审查本轮收尾；已获明确同意并提交 git
 
 # Task Dependencies
 
