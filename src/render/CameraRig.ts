@@ -7,6 +7,10 @@ const NEAR = 0.1;
 const FAR = 400;
 const DEG2RAD = Math.PI / 180;
 const FORWARD_DEPTH_EPSILON = 0.01;
+/** 3D 下关闭切片裁剪的常量：弯道会把前方内容带出固定切片，平面裁剪不再等价于「不裁剪」 */
+const CLIP_DISABLED = 1e6;
+/** 默认中心线：恒为 x = 0（P3 / P4 的直线轨道） */
+const STRAIGHT_CENTERLINE = (): number => 0;
 
 export interface DimensionCameraState {
   /** 当前换维阶段：stable / rotate（转镜）/ entrance（登场） */
@@ -46,7 +50,7 @@ const CAMERA_3D: DimensionCameraState = {
  */
 export class CameraRig {
   public readonly camera: THREE.PerspectiveCamera;
-  /** 2D 切片裁剪平面：由 TrackView / 障碍材质以 localClipping 方式引用 */
+  /** 2D 切片裁剪平面：由 ChunkView / 障碍材质以 localClipping 方式引用 */
   public readonly clippingPlanes: THREE.Plane[];
 
   /** 追尾姿态的视线俯角（弧度，向下为正） */
@@ -160,13 +164,27 @@ export class CameraRig {
    * cameraZ = 缓拍锚点（登场阶段）或玩家 z（转镜 / 稳定 / 失败慢镜头）。
    * 相机姿态由阶段驱动：rotate 用极坐标圆弧转到目标姿态，entrance 保持切点构图，
    * stable 直接使用目标模式的精确构图。
+   *
+   * `centerline(z)` 给出中心线在世界 x 上的位置：3D 追尾时相机站在中心线上并沿切线看向前方；
+   * 2D 侧视时相机在中心线外 side.distance 处、视线垂直于前进轴；转镜的圆弧横向分量叠加在中心线上，
+   * 所以各阶段在边界处位置连续。
    */
-  update(cameraZ: number, dimension: DimensionCameraState = CAMERA_3D): void {
+  update(
+    cameraZ: number,
+    dimension: DimensionCameraState = CAMERA_3D,
+    centerline: (z: number) => number = STRAIGHT_CENTERLINE,
+  ): void {
     const chase = CONFIG.camera.chase;
     const side = CONFIG.camera.side;
     const phase = dimension.phase;
     const rotateProgress = clamp01(dimension.rotateProgress);
     const target2d = dimension.target2d;
+
+    // 3D 追尾姿态的视线偏航：相机在中心线上，注视点取前方 lookAhead 处的中心线
+    const yaw3d = Math.atan2(
+      centerline(cameraZ + chase.lookAhead) - centerline(cameraZ - chase.distanceBehind),
+      chase.distanceBehind + chase.lookAhead,
+    );
 
     let x: number;
     let y: number;
@@ -206,42 +224,43 @@ export class CameraRig {
       const radius = lerp(fromRadius, toRadius, rotateProgress);
       const angle = lerp(fromAngle, toAngle, rotateProgress);
       const height = lerp(fromHeight, toHeight, rotateProgress);
-      x = -radius * Math.sin(angle);
-      y = height;
       z = cameraZ - radius * Math.cos(angle);
-      yaw = (Math.PI / 2) * blend;
+      // 圆弧的横向分量叠加在中心线上：3D 端（angle = 0）正好落在中心线，2D 端在侧视距离处
+      x = centerline(z) - radius * Math.sin(angle);
+      y = height;
+      yaw = lerp(yaw3d, Math.PI / 2, blend);
       pitch = this.chasePitch * (1 - blend) * (1 - blend);
     } else if (phase === 'entrance') {
       blend = target2d ? 1 : 0;
       if (target2d) {
         // 2D 登场：投影固定正交，构图保持切点侧视（cameraZ 由 App 的缓拍锚点推进）
-        x = -side.distance;
-        y = side.height;
         z = cameraZ + this.edgeLookAhead;
+        x = centerline(z) - side.distance;
+        y = side.height;
         yaw = Math.PI / 2;
         pitch = 0;
       } else {
         // 3D 登场：构图保持切点（角色身后 entranceBehind3d），cameraZ 由缓拍锚点推进；
         // 角色与镜头拉开距离后从画面下缘升起并居中。
-        x = 0;
-        y = chase.height;
         z = cameraZ - CONFIG.camera.entranceBehind3d;
-        yaw = 0;
+        x = centerline(z);
+        y = chase.height;
+        yaw = yaw3d;
         pitch = this.chasePitch;
       }
     } else {
       blend = target2d ? 1 : 0;
       if (target2d) {
-        x = -side.distance;
-        y = side.height;
         z = cameraZ + side.lookAhead;
+        x = centerline(z) - side.distance;
+        y = side.height;
         yaw = Math.PI / 2;
         pitch = 0;
       } else {
-        x = 0;
-        y = chase.height;
         z = cameraZ - chase.distanceBehind;
-        yaw = 0;
+        x = centerline(z);
+        y = chase.height;
+        yaw = yaw3d;
         pitch = this.chasePitch;
       }
     }
@@ -256,12 +275,14 @@ export class CameraRig {
     this.camera.up.set(0, 1, 0);
     this.camera.lookAt(this.target);
 
-    this.applyProjection(blend, cameraZ);
+    this.applyProjection(blend, cameraZ, centerline(cameraZ));
 
     this.yawDegValue = yaw / DEG2RAD;
     this.pitchDegValue = pitch / DEG2RAD;
 
-    this.setClipLimit(dimension.clipHalfWidth);
+    // 切片裁剪跟随玩家所在位置的中心线（2D 段可能是横移后的直线，中心线不一定在 x = 0）；
+    // limit ≥ clipOpenHalfWidth 时关闭裁剪（3D）
+    this.setClipLimit(dimension.clipHalfWidth, centerline(cameraZ));
   }
 
   /**
@@ -281,7 +302,7 @@ export class CameraRig {
     return (this.projected.x + 1) / 2;
   }
 
-  private applyProjection(blend: number, cameraZ: number): void {
+  private applyProjection(blend: number, cameraZ: number, pivotX = 0): void {
     if (blend <= 0) {
       this.camera.projectionMatrix.copy(this.perspProjection);
       this.camera.projectionMatrixInverse.copy(this.perspProjection).invert();
@@ -305,7 +326,7 @@ export class CameraRig {
     }
     const charDepth = Math.max(
       0.1,
-      -this.position.x * this.forward.x +
+      (pivotX - this.position.x) * this.forward.x +
         (CONFIG.player.standHeight / 2 - this.position.y) * this.forward.y +
         (cameraZ - this.position.z) * this.forward.z,
     );
@@ -337,8 +358,17 @@ export class CameraRig {
     );
   }
 
-  private setClipLimit(limit: number): void {
-    this.clipKeepMaxX.constant = limit;
-    this.clipKeepMinX.constant = limit;
+  /**
+   * 切片裁剪半宽：limit ≥ clipOpenHalfWidth 时关闭裁剪（3D）；
+   * 否则只保留中心线两侧 limit 以内（2D），中心线取 2D 段的 x。
+   */
+  private setClipLimit(limit: number, centerX: number): void {
+    if (limit >= CONFIG.camera.blendStages.clipOpenHalfWidth) {
+      this.clipKeepMaxX.constant = CLIP_DISABLED;
+      this.clipKeepMinX.constant = CLIP_DISABLED;
+      return;
+    }
+    this.clipKeepMaxX.constant = centerX + limit;
+    this.clipKeepMinX.constant = limit - centerX;
   }
 }

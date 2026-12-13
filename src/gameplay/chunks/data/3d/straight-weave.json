@@ -1,0 +1,11 @@
+{
+  "id": "3d-straight-weave",
+  "dimension": "3d",
+  "length": 30,
+  "curve": null,
+  "obstacles": [
+    { "type": "pillar", "lane": 1, "z": 10 },
+    { "type": "guardrail", "lane": 0, "z": 20 },
+    { "type": "iron_frame", "lane": 2, "z": 22 }
+  ]
+}

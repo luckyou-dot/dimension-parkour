@@ -19,6 +19,8 @@ const STREAKS = {
 } as const;
 
 const STREAK_COLOR = 0x9ff7e6;
+/** 默认中心线：恒为 x = 0（P3 / P4 的直线轨道） */
+const STRAIGHT_CENTERLINE = (): number => 0;
 
 interface Streak {
   x: number;
@@ -80,7 +82,16 @@ export class SpeedLines {
     this.mesh.visible = this.opacityFactor > 0.001;
   }
 
-  update(playerZ: number, speed: number, speedRatio: number, dt: number): void {
+  /**
+   * @param centerline 中心线在世界 x 上的位置；光条沿中心线两侧摆放（弯道上不会脱离赛道）
+   */
+  update(
+    playerZ: number,
+    speed: number,
+    speedRatio: number,
+    dt: number,
+    centerline: (z: number) => number = STRAIGHT_CENTERLINE,
+  ): void {
     const ratio = clamp01(speedRatio);
     this.material.opacity =
       lerp(STREAKS.minOpacity, STREAKS.maxOpacity, ratio) * this.opacityFactor;
@@ -98,7 +109,7 @@ export class SpeedLines {
         streak.z += STREAKS.zAhead - STREAKS.zNear;
       }
 
-      this.dummy.position.set(streak.x, streak.y, streak.z);
+      this.dummy.position.set(centerline(playerZ + streak.z) + streak.x, streak.y, streak.z);
       this.dummy.scale.set(1, 1, length * streak.lengthFactor);
       this.dummy.updateMatrix();
       this.mesh.setMatrixAt(i, this.dummy.matrix);

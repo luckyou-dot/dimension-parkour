@@ -1,20 +1,19 @@
 import { smoothStep, speedDipRatio } from '../core/easing';
 import { lerp } from '../core/math';
 import type { DimensionMode } from '../core/collision/layers';
-import { DimensionDirector, type SwitchAdjustment } from '../gameplay/DimensionDirector';
 import { DimensionManager, type DimensionPhase } from '../gameplay/DimensionManager';
 import { LaneSystem } from '../gameplay/LaneSystem';
-import { PlayerController } from '../gameplay/PlayerController';
+import { PlayerController, type CollisionWorld } from '../gameplay/PlayerController';
 import { RunManager, speedRatioAt } from '../gameplay/RunManager';
-import { isSwitchLandingSafe, switchLandingClearance } from '../gameplay/switchSafety';
+import { ChunkSpawner, type SwitchAdjustment } from '../gameplay/chunks/ChunkSpawner';
+import { CHUNK_MANIFEST } from '../gameplay/chunks/data';
 import { CameraRig } from '../render/CameraRig';
-import { CorridorView } from '../render/CorridorView';
+import { ChunkView } from '../render/ChunkView';
 import { DebugTrackView } from '../render/DebugTrackView';
 import { PlayerView } from '../render/PlayerView';
 import { Renderer } from '../render/Renderer';
 import { GameScene } from '../render/SceneBuilder';
 import { SpeedLines } from '../render/SpeedLines';
-import { TrackView } from '../render/TrackView';
 import { UIRoot } from '../ui/UIRoot';
 import { CONFIG } from './config';
 import { DebugPanel, type DebugStats } from './DebugPanel';
@@ -38,8 +37,8 @@ function stable3dDimension(): DimensionRenderState {
 }
 
 /**
- * 换维切点安全由 `switchSafety.isSwitchLandingSafe` + `switchLandingClearance` 提供：
- * 以「保护行程 + 落地反应距离」为落地安全窗，按目标模式的相关车道判定，并给 director 做安全优先扫描。
+ * 换维切点安全由 `switchSafety` 提供：ChunkSpawner 以「保护行程 + 落地反应距离」为落地安全窗，
+ * 按目标模式的相关车道判定候选 chunk 边界，不安全时沿真实边界向后扫描。
  */
 
 /** dev-only：?startDistance=240 直接从指定距离起跑，仅用于浏览器验证（发布构建恒为 0） */
@@ -51,6 +50,25 @@ function parseStartDistance(): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+/** `?track=debug`：改用 P3 固定调试轨道（生成器只铺无障碍直线 chunk）；P6 删除 */
+function parseDebugTrack(): boolean {
+  return new URLSearchParams(window.location.search).get('track') === 'debug';
+}
+
+/** dev-only：?god=1 不判定障碍与断崖，仅用于浏览器验证 chunk 内容与换维（发布构建恒为 false） */
+function parseGodMode(): boolean {
+  if (!import.meta.env.DEV) return false;
+  return new URLSearchParams(window.location.search).get('god') === '1';
+}
+
+/** dev-only 验证用空世界：脚下恒有地面、没有任何障碍 */
+const EMPTY_WORLD: CollisionWorld = {
+  groundHeightAt: () => 0,
+  solids: [],
+  hazards: [],
+  lethalHazards: [],
+};
+
 /**
  * 应用装配：渲染器、场景、相机、玩法系统（P2 前进 / 车道，P3 跳跃 / 滑铲 / 受击 / 失败，
  * P4 自动维度切换 / 透视环绕 ↔ 正侧视）、HUD、临时调试轨道与调试面板。
@@ -61,17 +79,19 @@ export class App {
   private readonly renderer: Renderer;
   private readonly scene: GameScene;
   private readonly cameraRig: CameraRig;
-  private readonly trackView: TrackView;
-  private readonly debugTrackView: DebugTrackView;
+  private readonly chunkView: ChunkView;
+  private readonly debugTrackView: DebugTrackView | null;
   private readonly playerView: PlayerView;
   private readonly speedLines: SpeedLines;
   private readonly input: Input;
   private readonly run = new RunManager();
   private readonly lanes = new LaneSystem();
   private readonly dimension = new DimensionManager();
-  private readonly director = new DimensionDirector(0x7e8, {
-    isSafeSwitchPoint: (distance, mode) => isSwitchLandingSafe(distance, mode, this.run.speed),
-    getSwitchClearance: (distance, mode) => switchLandingClearance(distance, mode),
+  private readonly useDebugTrack = parseDebugTrack();
+  private readonly godMode = parseGodMode();
+  private readonly spawner = new ChunkSpawner({
+    manifest: CHUNK_MANIFEST,
+    empty: this.useDebugTrack,
   });
   private readonly startDistance = parseStartDistance();
   private readonly player = new PlayerController(this.run, {
@@ -88,6 +108,15 @@ export class App {
   private dimensionWarning: DimensionMode | null = null;
   /** 本次换维预警的调整态：normal / deferred / bestEffort（供 HUD 三态文案） */
   private dimensionWarningAdjustment: SwitchAdjustment = 'normal';
+
+  /** 中心线在世界 x 上的位置：弯道上渲染坐标 = 中心线 + 车道偏移 */
+  private readonly centerline = (z: number): number => this.spawner.centerlineX(z);
+
+  /** 当前碰撞世界：正式内容用 chunk 生成器，`?track=debug` 用 P3 调试轨道，`?god=1` 不判定障碍 */
+  private get world(): CollisionWorld {
+    if (this.useDebugTrack) return this.debugTrack;
+    return this.godMode ? EMPTY_WORLD : this.spawner.world;
+  }
 
   /** 渲染插值用：上一个逻辑步与当前逻辑步的位置（含相机额外前移 lead）与维度快照 */
   private previousX = 0;
@@ -108,15 +137,16 @@ export class App {
     this.renderer = new Renderer(appRoot);
     this.scene = new GameScene();
     this.cameraRig = new CameraRig(this.renderer.aspect);
-    this.trackView = new TrackView(this.scene.scene, this.cameraRig.clippingPlanes);
-    // 体素房间是固定在世界 z 上的静态场景，不需要逐帧更新
-    new CorridorView(this.scene.scene);
-    // 临时调试轨道只渲染一次；本阶段不需要逐帧更新（2D/3D 只切换代理可见性）
-    this.debugTrackView = new DebugTrackView(
-      this.scene.scene,
-      this.debugTrack.visuals,
-      this.cameraRig.clippingPlanes,
-    );
+    // chunk 场景（路面 / 装饰 / 障碍）随生成器变化逐帧同步
+    this.chunkView = new ChunkView(this.scene.scene, this.cameraRig.clippingPlanes);
+    // 临时调试轨道只渲染一次；仅 `?track=debug` 下创建
+    this.debugTrackView = this.useDebugTrack
+      ? new DebugTrackView(
+          this.scene.scene,
+          this.debugTrack.visuals,
+          this.cameraRig.clippingPlanes,
+        )
+      : null;
     this.playerView = new PlayerView(this.scene.scene);
     this.speedLines = new SpeedLines(this.scene.scene);
     this.input = new Input();
@@ -128,8 +158,8 @@ export class App {
       this.player.warp(this.startDistance);
       this.previousZ = this.startDistance;
       this.currentZ = this.startDistance;
-      // 从起跑距离重新排期：保持当前 3D，下一次切 2D 取起跑距离起的正常间隔（避免旧切点被当作追赶切换）
-      this.director.resetScheduleFrom(this.startDistance);
+      // 从起跑距离重新生成：保持当前 3D，下一次切 2D 取起跑距离起的正常间隔
+      this.spawner.reset(this.startDistance);
     }
 
     this.renderer.onResize = (width, height) => {
@@ -159,8 +189,9 @@ export class App {
     this.previousLead = this.currentLead;
     this.previousDimension = this.currentDimension;
 
-    // 维度导演：到达虚拟 chunk 边界时开始维度过渡；切到 2D 立即锁中道
-    const switchTo = this.director.consume(this.player.z);
+    // chunk 生成器：维护前方内容并定案下一次换维切点；到达切点时开始维度过渡，切到 2D 立即锁中道
+    this.spawner.update(this.player.z);
+    const switchTo = this.spawner.consumeSwitch(this.player.z);
     if (switchTo !== null && !this.player.isDead) {
       this.dimension.beginSwitch(switchTo, this.lanes.x);
       if (switchTo === '2d') this.lanes.snapToCenter();
@@ -177,7 +208,9 @@ export class App {
       flash: this.dimension.flash,
     };
     // 2D：A/B/C 三车道的横向障碍全部投影到中央 2D 道，碰撞与视觉代理共用同一套投影
-    this.debugTrack.setProjected2d(this.dimension.mode === '2d');
+    const projected2d = this.dimension.mode === '2d';
+    this.debugTrack.setProjected2d(projected2d);
+    this.spawner.world.setProjected2d(projected2d);
 
     // 速度钟始终按速度曲线前进；玩家 z 由 PlayerController 推进。
     // 撞上横梁 / 立柱后由失败慢镜头增长 cameraLead，把角色与障碍甩出画面。
@@ -198,7 +231,7 @@ export class App {
     this.player.update(dt, {
       laneX,
       laneChanging: this.lanes.isChanging,
-      world: this.debugTrack,
+      world: this.world,
       // 过渡保护 0.5s：期间不判定障碍（不是受击无敌，坠落仍会结算）
       obstacleChecksEnabled: this.dimension.obstacleChecksEnabled,
       forwardSpeedOverride,
@@ -210,15 +243,17 @@ export class App {
     this.currentLead = this.player.lead;
 
     // HUD 预警：提前 1.5s，按当前速度把剩余距离换算成时间
-    const secondsToSwitch = this.director.secondsUntilSwitch(this.player.z, this.run.speed);
+    const plan = this.spawner.upcomingSwitch;
+    const secondsToSwitch =
+      plan === null ? Infinity : Math.max(0, plan.distance - this.player.z) / this.run.speed;
     const warning: DimensionMode | null =
-      !this.player.isDead && secondsToSwitch <= CONFIG.dimension.warnLeadTime
-        ? this.director.upcomingMode
+      !this.player.isDead && plan !== null && secondsToSwitch <= CONFIG.dimension.warnLeadTime
+        ? plan.mode
         : null;
     if (warning !== null && this.dimensionWarning === null) {
       this.events.emit('dimension.warn', { mode: warning });
     }
-    if (warning !== null) this.dimensionWarningAdjustment = this.director.upcomingAdjustment;
+    if (plan !== null) this.dimensionWarningAdjustment = plan.adjustment;
     this.dimensionWarning = warning;
 
     // 结算时机由 PlayerController 决定：镜头类失败要等镜头把角色甩出画面并停留后
@@ -296,29 +331,36 @@ export class App {
         : this.run.speed;
     const speedRatio = speedRatioAt(cameraSpeed);
 
+    // 渲染世界 x = 中心线 + 车道偏移；碰撞坐标仍用相对中心线的车道偏移
+    const worldX = this.centerline(z) + x;
     this.playerView.update(
       {
-        x,
+        x: worldX,
         y,
         z,
         height: this.player.height,
-        groundY: this.debugTrack.groundHeightAt(x, z),
+        groundY: this.world.groundHeightAt(x, z),
         hurtFlashRemaining: this.player.hurtFlash,
       },
       frameDelta,
     );
-    // 相机 / 赛道 / 风线跟随「角色 z + lead」；角色本体仍画在玩家 z
-    this.trackView.update(cameraZ);
-    this.cameraRig.update(cameraZ, {
-      phase,
-      rotateProgress,
-      target2d,
-      clipHalfWidth,
-    });
+    // 相机 / chunk 场景 / 风线跟随「角色 z + lead」；角色本体仍画在玩家 z
+    this.chunkView.sync(this.spawner.chunks, this.spawner.revision);
+    this.chunkView.setView2d(this.view2d);
+    this.cameraRig.update(
+      cameraZ,
+      {
+        phase,
+        rotateProgress,
+        target2d,
+        clipHalfWidth,
+      },
+      this.centerline,
+    );
     // 2D 用扁平面代理呈现障碍侧视轮廓；3D 用真实几何（全宽横梁 / 侧车道障碍只在 3D 显示）
-    this.debugTrackView.setView2d(this.view2d);
+    this.debugTrackView?.setView2d(this.view2d);
     this.speedLines.setOpacityFactor(windFactor);
-    this.speedLines.update(cameraZ, cameraSpeed, speedRatio, frameDelta);
+    this.speedLines.update(cameraZ, cameraSpeed, speedRatio, frameDelta, this.centerline);
     this.ui.hud.update(
       {
         distance: z,
@@ -405,13 +447,11 @@ export class App {
     this.player.reset();
     this.cameraRig.reset();
     this.dimension.reset();
-    this.director.reset();
+    this.spawner.reset(this.startDistance);
     // dev-only 起跑距离在重开时仍然生效，方便反复验证维度切换
     if (this.startDistance > 0) {
       this.run.warp(this.startDistance);
       this.player.warp(this.startDistance);
-      // 从起跑距离重新排期：保持当前 3D，下一次切 2D 取起跑距离起的正常间隔（避免旧切点被当作追赶切换）
-      this.director.resetScheduleFrom(this.startDistance);
     }
     this.resultsShown = false;
     this.dimensionWarning = null;
@@ -433,6 +473,9 @@ export class App {
 
   private collectDebugStats(): DebugStats {
     const stats = this.renderer.getStats();
+    const plan = this.spawner.upcomingSwitch;
+    const chunk = this.spawner.chunkAt(this.player.z);
+    const colliders = this.useDebugTrack ? this.debugTrack : this.spawner.world;
     return {
       drawCalls: stats.drawCalls,
       triangles: stats.triangles,
@@ -459,14 +502,16 @@ export class App {
             : '无',
       entranceProgress: this.dimension.entranceProgress,
       screenX: this.cameraRig.screenXOf(
-        this.currentX,
+        this.centerline(this.player.z) + this.currentX,
         this.player.y + this.player.height / 2,
         this.player.z,
       ),
-      nextDimensionDistance: this.director.nextSwitchDistance,
-      nextDimensionMode: this.director.upcomingMode === '2d' ? '2D' : '3D',
+      nextDimensionDistance: plan?.distance,
+      nextDimensionMode: plan === null ? undefined : plan.mode === '2d' ? '2D' : '3D',
       dimensionWarning: this.dimensionWarning !== null,
       protection: this.dimension.isProtected,
+      chunk: chunk?.definition.id,
+      colliders: colliders.solids.length + colliders.hazards.length,
       playerState: this.player.stateLabel,
       playerY: this.player.y,
       playerHeight: this.player.height,

@@ -316,16 +316,44 @@ describe('CameraRig（两段式换维：转镜 → 登场）', () => {
     }
   });
 
-  it('切片裁剪：由传入的 clipHalfWidth 决定（4.5 与 2）', () => {
+  it('切片裁剪：3D 关闭裁剪，2D 只保留中心线两侧 2m', () => {
     const rig = new CameraRig(ASPECT);
     rig.update(100, stable3d());
     expect(rig.clippingPlanes[0]?.normal.x).toBeCloseTo(1, 12);
     expect(rig.clippingPlanes[1]?.normal.x).toBeCloseTo(-1, 12);
-    expect(rig.clippingPlanes[0]?.constant).toBeCloseTo(STAGES.clipOpenHalfWidth, 12);
+    expect(rig.clippingPlanes[0]?.constant).toBeGreaterThan(1e5);
+    expect(rig.clippingPlanes[1]?.constant).toBeGreaterThan(1e5);
 
     rig.update(100, stable2d());
     expect(rig.clippingPlanes[0]?.constant).toBeCloseTo(CONFIG.world.sliceHalfWidth, 12);
     expect(rig.clippingPlanes[1]?.constant).toBeCloseTo(CONFIG.world.sliceHalfWidth, 12);
+  });
+
+  it('中心线：3D 相机站在中心线上并沿切线看向前方', () => {
+    const rig = new CameraRig(ASPECT);
+    const slope = 0.1;
+    const center = (z: number): number => 3 + slope * z;
+    rig.update(100, stable3d(), center);
+
+    expect(rig.camera.position.x).toBeCloseTo(center(100 - CHASE.distanceBehind), 9);
+    const span = CHASE.distanceBehind + CHASE.lookAhead;
+    expect(rig.yawDeg).toBeCloseTo(Math.atan2(slope * span, span) / DEG2RAD, 6);
+    // 3D 下不裁剪
+    expect(rig.clippingPlanes[0]?.constant).toBeGreaterThan(1e5);
+  });
+
+  it('中心线：2D 相机在中心线外侧 side.distance，裁剪平面跟随中心线', () => {
+    const rig = new CameraRig(ASPECT);
+    const center = (): number => 5;
+    rig.update(100, stable2d(), center);
+
+    expect(rig.camera.position.x).toBeCloseTo(5 - SIDE.distance, 9);
+    expect(rig.camera.position.z).toBeCloseTo(100 + SIDE.lookAhead, 9);
+    expect(rig.clippingPlanes[0]?.constant).toBeCloseTo(5 + CONFIG.world.sliceHalfWidth, 9);
+    expect(rig.clippingPlanes[1]?.constant).toBeCloseTo(
+      CONFIG.world.sliceHalfWidth - 5,
+      9,
+    );
   });
 
   it('setAspect 同时更新透视 / 正交矩阵，FOV 与正交半高不变', () => {
@@ -337,13 +365,13 @@ describe('CameraRig（两段式换维：转镜 → 登场）', () => {
     expect(rig.camera.aspect).toBeCloseTo(4 / 3, 12);
   });
 
-  it('reset 回到 3D 追尾姿态并恢复完整裁剪半宽', () => {
+  it('reset 回到 3D 追尾姿态并关闭裁剪', () => {
     const rig = new CameraRig(ASPECT);
     rig.update(100, stable2d());
     rig.reset();
 
     expect(rig.projectionBlend).toBe(0);
     expect(rig.camera.position.z).toBeCloseTo(-CHASE.distanceBehind, 9);
-    expect(rig.clippingPlanes[0]?.constant).toBeCloseTo(STAGES.clipOpenHalfWidth, 12);
+    expect(rig.clippingPlanes[0]?.constant).toBeGreaterThan(1e5);
   });
 });

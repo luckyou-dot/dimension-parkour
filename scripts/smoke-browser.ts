@@ -4,9 +4,10 @@
  *
  * 用法：
  *   node scripts/smoke-browser.ts [--url http://127.0.0.1:5173/] [--out <目录>] [--wait 3000]
- *                                 [--scenario basic|p3|p3-pillar|p4]
+ *                                 [--scenario basic|p3|p3-pillar|p4|p4-2d|p5]
  *
  * - basic（默认）：打开页面 → 收集控制台消息与异常 → 读取页面状态 → F1 调试面板 → 截图。
+ * - p3 / p3-pillar / p4 / p4-2d：自动加 `?track=debug`，跑在 P3 固定调试轨道（P5 起默认轨道是 chunk 内容）。
  * - p3：按 W / S 采样跳跃与一次性滑铲，然后站立撞上 25m 三车道低梁，验证「撞上障碍」失败、
  *   失败后镜头继续前移（落后 7.50m）与 R 重开。
  * - p3-pillar：滑铲过 25m 低梁 → 跳过 35m 护栏杆 → 直撞 45m 中道立柱，验证撞上立柱即失败 /
@@ -14,13 +15,16 @@
  * - p4：从 240m 起跑（dev-only ?startDistance），等真实距离触发下一次 3D→2D→3D 切换（60–90m 随机间隔、吸附 20m 虚拟边界，实际 60/80/100m），验证
  *   1.5s 预警、两段式换维（转镜 + 登场）与过渡保护、3D→2D 登场起点 / 稳定屏位、
  *   2D→3D 切点（屏位 --）/ 稳定屏位、2D 锁中道 / A/D 无效、之后切回 3D 后 A/D 恢复与速度连续。验收命令：
+ * - p5：默认 chunk 轨道（占位外观）：验证 chunk 标识随前进变化、碰撞体存在、弯道让 3D 相机 yaw 摆动、
+ *   能触发 3D→2D 切换、无控制台异常；角色撞障碍失败后按 R 继续采样。验收命令：
  *
  *     pnpm dev
  *     node scripts/smoke-browser.ts --scenario p3 --wait 500 --out .screenshots/p3
  *     node scripts/smoke-browser.ts --scenario p3-pillar --wait 500 --out .screenshots/p3-pillar
  *     node scripts/smoke-browser.ts --scenario p4 --wait 500 --out .screenshots/p4
+ *     node scripts/smoke-browser.ts --scenario p5 --wait 500 --out .screenshots/p5
  *
- * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p3 / p3Pillar / p4）。
+ * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p3 / p3Pillar / p4 / p5）。
  * 说明：无头环境是软件渲染，FPS 不具参考性；本脚本只验证行为与状态。
  * 环境变量：CHROME_PATH 可指定浏览器路径；SMOKE_PORT 可指定调试端口（默认 9333）。
  */
@@ -62,7 +66,7 @@ interface PageState {
   debugHidden: boolean | null;
 }
 
-type Scenario = 'basic' | 'p3' | 'p3-pillar' | 'p4' | 'p4-2d';
+type Scenario = 'basic' | 'p3' | 'p3-pillar' | 'p4' | 'p4-2d' | 'p5';
 
 interface P3Result {
   initial: string | null;
@@ -121,6 +125,22 @@ interface P4PreviewResult {
   screenshots: string[];
 }
 
+interface P5Result {
+  start: string | null;
+  /** 采样到的 chunk 标识（去重，按首次出现顺序） */
+  chunkIds: string[];
+  /** 3D 下观察到的相机 yaw 范围（度）：弯道会让它偏离 0 */
+  yawRange: { min: number; max: number } | null;
+  /** 采样期间最大碰撞体数量 */
+  maxColliders: number;
+  /** 是否观察到稳定 2D */
+  mode2d: string | null;
+  /** 采样期间失败并重开的次数 */
+  restarts: number;
+  checks: Record<string, boolean>;
+  screenshots: string[];
+}
+
 const DEFAULT_URL = 'http://127.0.0.1:5173/';
 const PORT = Number(process.env.SMOKE_PORT ?? '9333');
 
@@ -175,7 +195,11 @@ function readArgs(argv: string[]): {
     if (key === '--wait') waitMs = Number(value);
     if (key === '--scenario') {
       scenario =
-        value === 'p3' || value === 'p3-pillar' || value === 'p4' || value === 'p4-2d'
+        value === 'p3' ||
+        value === 'p3-pillar' ||
+        value === 'p4' ||
+        value === 'p4-2d' ||
+        value === 'p5'
           ? value
           : 'basic';
     }
@@ -263,6 +287,23 @@ function forwardSpeedOf(text: string): number {
   return match ? Number(match[1]) : Number.NaN;
 }
 
+/** 从 F1 调试面板中提取当前 chunk 标识 */
+function chunkIdOf(text: string): string {
+  return /chunk (\S+)/.exec(text)?.[1] ?? '';
+}
+
+/** 从 F1 调试面板中提取场上碰撞体数量 */
+function collidersOf(text: string): number {
+  const match = /碰撞体 (\d+)/.exec(text);
+  return match ? Number(match[1]) : 0;
+}
+
+/** 从 F1 调试面板中提取相机 yaw（度） */
+function yawOf(text: string): number {
+  const match = /yaw (-?\d+(?:\.\d+)?)°/.exec(text);
+  return match ? Number(match[1]) : Number.NaN;
+}
+
 async function main(): Promise<void> {
   const args = readArgs(process.argv.slice(2));
   const { outDir, waitMs, scenario } = args;
@@ -275,6 +316,17 @@ async function main(): Promise<void> {
   // 2D 视口方案预览：255m 起跑，等下一次 60/80/100m 排期切换，只截 2D 稳定帧
   if (scenario === 'p4-2d' && !url.includes('startDistance')) {
     url = `${url}${url.includes('?') ? '&' : '?'}startDistance=255`;
+  }
+  // P3 / P4 回归跑在固定调试轨道上（P5 起默认轨道是数据驱动的 chunk 内容）
+  if (
+    (scenario === 'p3' || scenario === 'p3-pillar' || scenario === 'p4' || scenario === 'p4-2d') &&
+    !url.includes('track=')
+  ) {
+    url = `${url}${url.includes('?') ? '&' : '?'}track=debug`;
+  }
+  // P5：不操作角色就能走完 chunk 内容与换维，dev-only ?god=1 关闭障碍判定
+  if (scenario === 'p5' && !url.includes('god=')) {
+    url = `${url}${url.includes('?') ? '&' : '?'}god=1`;
   }
 
   mkdirSync(outDir, { recursive: true });
@@ -752,6 +804,81 @@ async function main(): Promise<void> {
     };
   }
 
+  /**
+   * P5：默认 chunk 轨道（占位外观），dev-only `?god=1` 不判定障碍，只观察生成与换维：
+   * chunk 标识随前进变化、碰撞体存在、弯道让 3D 相机 yaw 摆动、能切到 2D。
+   */
+  async function runP5Scenario(): Promise<P5Result> {
+    const screenshots: string[] = [];
+    const chunkIds: string[] = [];
+    let yawMin = Infinity;
+    let yawMax = -Infinity;
+    let maxColliders = 0;
+    let mode2d: string | null = null;
+    let restarts = 0;
+    let curveShot = false;
+    let shot2d = false;
+
+    const start = await readDebug();
+    screenshots.push(await screenshot('p5-01-start.png'));
+
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+      const text = await readDebug();
+      const id = chunkIdOf(text);
+      if (id !== '' && !chunkIds.includes(id)) chunkIds.push(id);
+      maxColliders = Math.max(maxColliders, collidersOf(text));
+
+      const stable = transitionPhaseOf(text) === '无';
+      if (stable && /维度 2D/.test(text)) {
+        if (mode2d === null) mode2d = text;
+        if (!shot2d) {
+          shot2d = true;
+          screenshots.push(await screenshot('p5-02-2d.png'));
+        }
+      } else if (stable) {
+        const yaw = yawOf(text);
+        if (Number.isFinite(yaw)) {
+          yawMin = Math.min(yawMin, yaw);
+          yawMax = Math.max(yawMax, yaw);
+          if (!curveShot && Math.abs(yaw) > 1) {
+            curveShot = true;
+            screenshots.push(await screenshot('p5-03-curve.png'));
+          }
+        }
+      }
+
+      if (await resultsVisible()) {
+        restarts += 1;
+        await pressKey('KeyR', 'r');
+        await releaseKey('KeyR', 'r');
+        await sleep(600);
+        continue;
+      }
+
+      if (shot2d && curveShot && chunkIds.length >= 3) break;
+      await sleep(120);
+    }
+
+    const yawRange = Number.isFinite(yawMin) && Number.isFinite(yawMax) ? { min: yawMin, max: yawMax } : null;
+    return {
+      start,
+      chunkIds,
+      yawRange,
+      maxColliders,
+      mode2d,
+      restarts,
+      checks: {
+        chunkIdsChange: chunkIds.length >= 2,
+        collidersPresent: maxColliders > 0,
+        curveYawSeen: yawRange !== null && yawRange.max - yawRange.min > 1,
+        switchedTo2d: mode2d !== null,
+        noExceptions: exceptions.length === 0,
+      },
+      screenshots,
+    };
+  }
+
   await new Promise<void>((resolve) => {
     ws.addEventListener('open', () => {
       resolve();
@@ -785,8 +912,14 @@ async function main(): Promise<void> {
   const p3Pillar = scenario === 'p3-pillar' ? await runP3PillarScenario() : null;
   const p4 = scenario === 'p4' ? await runP4Scenario() : null;
   const p4Preview = scenario === 'p4-2d' ? await runP4PreviewScenario() : null;
+  const p5 = scenario === 'p5' ? await runP5Scenario() : null;
   const scenarioShots =
-    p3?.screenshots ?? p3Pillar?.screenshots ?? p4?.screenshots ?? p4Preview?.screenshots ?? [];
+    p3?.screenshots ??
+    p3Pillar?.screenshots ??
+    p4?.screenshots ??
+    p4Preview?.screenshots ??
+    p5?.screenshots ??
+    [];
 
   if (scenario === 'basic') await sleep(500);
   const debugText = (await evaluate(
@@ -808,6 +941,7 @@ async function main(): Promise<void> {
         p3Pillar,
         p4,
         p4Preview,
+        p5,
       },
       null,
       2,

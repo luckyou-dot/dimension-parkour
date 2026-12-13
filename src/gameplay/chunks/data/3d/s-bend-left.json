@@ -1,0 +1,10 @@
+{
+  "id": "3d-s-bend-left",
+  "dimension": "3d",
+  "length": 36,
+  "curve": { "dx": -4, "entrySlope": 0, "exitSlope": 0 },
+  "obstacles": [
+    { "type": "iron_frame", "lane": 1, "z": 14 },
+    { "type": "guardrail", "lane": 0, "z": 24 }
+  ]
+}

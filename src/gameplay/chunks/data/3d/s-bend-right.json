@@ -1,0 +1,11 @@
+{
+  "id": "3d-s-bend-right",
+  "dimension": "3d",
+  "length": 36,
+  "curve": { "dx": 4, "entrySlope": 0, "exitSlope": 0 },
+  "obstacles": [
+    { "type": "pillar", "lane": 0, "z": 12 },
+    { "type": "pillar", "lane": 2, "z": 12 },
+    { "type": "guardrail", "lane": 1, "z": 24 }
+  ]
+}

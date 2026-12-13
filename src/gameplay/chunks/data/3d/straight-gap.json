@@ -1,0 +1,10 @@
+{
+  "id": "3d-straight-gap",
+  "dimension": "3d",
+  "length": 30,
+  "curve": null,
+  "obstacles": [
+    { "type": "gap", "lane": null, "z": 12 },
+    { "type": "iron_frame", "lane": 1, "z": 22 }
+  ]
+}

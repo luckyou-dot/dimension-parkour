@@ -1,0 +1,11 @@
+{
+  "id": "2d-mix",
+  "dimension": "2d",
+  "length": 36,
+  "curve": null,
+  "obstacles": [
+    { "type": "low_bar", "lane": null, "z": 10 },
+    { "type": "guardrail", "lane": 1, "z": 21 },
+    { "type": "pillar", "lane": 0, "z": 31 }
+  ]
+}

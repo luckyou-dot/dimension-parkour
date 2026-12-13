@@ -1,0 +1,10 @@
+{
+  "id": "3d-drift-right",
+  "dimension": "3d",
+  "length": 30,
+  "curve": { "dx": 3, "entrySlope": 0.1, "exitSlope": 0.1 },
+  "obstacles": [
+    { "type": "low_bar", "lane": null, "z": 12 },
+    { "type": "pillar", "lane": 0, "z": 22 }
+  ]
+}

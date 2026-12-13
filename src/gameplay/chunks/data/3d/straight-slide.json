@@ -1,0 +1,11 @@
+{
+  "id": "3d-straight-slide",
+  "dimension": "3d",
+  "length": 28,
+  "curve": null,
+  "obstacles": [
+    { "type": "low_bar", "lane": null, "z": 10 },
+    { "type": "guardrail", "lane": 1, "z": 20 },
+    { "type": "pillar", "lane": 2, "z": 20 }
+  ]
+}

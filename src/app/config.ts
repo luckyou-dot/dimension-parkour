@@ -98,19 +98,15 @@ export const CONFIG = {
   },
 
   dimension: {
-    /** 距上次切换的最小 / 最大距离（随机整数，m）：60–90m 目标；吸附 20m 边界后实际为 60/80/100m */
+    /** 距上次切换的最小 / 最大距离（随机整数，m）：实际切点吸附到最近的真实 chunk 边界 */
     minInterval: 60,
     maxInterval: 90,
-    /** P4 用每 20m 的虚拟 chunk 边界占位；P5 换成真实 chunk 边界 */
-    virtualBoundaryLength: 20,
     /**
      * 落地反应余量（s）：换维保护结束后，玩家还需要一小段时间对正前方障碍做出反应（跳 / 滑 / 变道）。
      * 落地安全窗长度 = 速度 × 保护时长 + 速度 × 该值；默认 0.6s（约 6.6m），实机手感可微调。
      */
     switchReactionLead: 0.6,
-    /** 安全扫描步长（m）：候选边界不安全时沿该步长向前推进（复用 20m 虚拟边界） */
-    switchSafetyScanStep: 20,
-    /** 安全扫描最大前进距离（m）：超过则强制使用当前候选点，避免无限推迟 */
+    /** 安全扫描最大前进距离（m）：候选边界不安全时沿真实 chunk 边界向前推进，超过则强制在当前边界切换 */
     maxSafetyScanDistance: 60,
     /** 3D→2D 的转镜时长（s，0.85s）：相机绕角色从追尾转到侧视，放慢使旋转更柔和 */
     rotateDurationTo2d: 0.85,
@@ -128,6 +124,57 @@ export const CONFIG = {
     warnLeadTime: 1.5,
     /** 切到 2D 时 x 收束到 0 的时长 */
     convergeDuration: 0.15,
+  },
+
+  chunk: {
+    /** chunk 长度范围（m） */
+    minLength: 20,
+    maxLength: 40,
+    /** 中心线斜率上限 |dx/dz|：弯道必须缓和 */
+    maxSlope: 0.2,
+    /** 单个 chunk 的最大横移（m） */
+    maxShift: 6,
+    /** 中心线采样间隔（m）：斜率校验与路面分段共用 */
+    sampleStep: 2,
+    /** 入口 / 出口净空（m）：chunk 衔接处不放障碍，保证地面连续、换 chunk 后有反应时间 */
+    entryClearance: 5,
+    exitClearance: 2,
+    /** 同一路线上连续障碍的最小净距（m）：按前一个障碍的通过动作取值（跳完落地 / 滑完起身 + 反应时间） */
+    clearanceAfterJump: 8,
+    clearanceAfterSlide: 6.5,
+    /** 障碍厚度上限（m） */
+    maxObstacleDepth: 12,
+    /**
+     * 生成前瞻距离（m）= dimension.maxInterval + dimension.maxSafetyScanDistance + maxLength：
+     * 换维排期必须看到这么远的内容才能选切点，因此前方保留的 chunk 数由内容长度决定（通常 5–9 个）。
+     */
+    lookAheadDistance: 190,
+    /** 身后保留距离（m）：驶过后回收（相机在角色身后 10m） */
+    recycleBehindDistance: 40,
+  },
+
+  obstacle: {
+    /** 各类型沿 z 的默认厚度（m）；gap 时表示断崖长度 */
+    depth: {
+      low_bar: 0.8,
+      pillar: 1,
+      iron_frame: 0.18,
+      guardrail: 0.14,
+      gap: 3,
+    },
+    /** 三车道低梁：致命，只能滑铲通过 */
+    lowBarBottom: 1.0,
+    lowBarHeight: 0.35,
+    /** 立柱：致命，接触前变道或跳过可避开 */
+    pillarWidth: 1.2,
+    pillarHeight: 1.4,
+    /** 细铁架：窄而高，碰到即 Stumble，不阻挡 */
+    ironFrameWidth: 0.18,
+    ironFrameHeight: 1.7,
+    /** 车道护栏杆：低横杆，碰到即 Stumble；可跳过 */
+    guardrailWidth: 1.9,
+    guardrailHeight: 0.16,
+    guardrailBottom: 0.55,
   },
 
   camera: {
