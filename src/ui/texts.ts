@@ -12,9 +12,14 @@ export const TEXTS = {
     speed: '速度',
     lane: '车道',
     lanes: ['左', '中', '右'],
+    score: '总分',
+    multiplier: '倍率',
+    coins: '金币',
+    stars: '星星',
     units: {
       meter: 'm',
       speed: 'm/s',
+      times: '×',
     },
     hint: 'W 跳跃 · S 滑铲 · A / D 变道',
     dimension: {

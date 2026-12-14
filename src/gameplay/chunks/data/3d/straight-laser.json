@@ -1,0 +1,13 @@
+{
+  "id": "3d-straight-laser",
+  "dimension": "3d",
+  "length": 40,
+  "curve": null,
+  "obstacles": [
+    { "type": "laser_gate", "lane": null, "z": 5, "period": 2.4 },
+    { "type": "pillar", "lane": 1, "z": 13 },
+    { "type": "laser_gate", "lane": 0, "z": 20 },
+    { "type": "spike", "lane": 2, "z": 27 },
+    { "type": "guardrail", "lane": 1, "z": 34 }
+  ]
+}

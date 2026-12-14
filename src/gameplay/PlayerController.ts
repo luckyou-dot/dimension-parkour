@@ -7,6 +7,8 @@ import {
   type CapsuleBounds,
 } from '../core/collision/shapes';
 import { clamp, lerp } from '../core/math';
+import type { PlayerProbe } from './chunks/obstacles/ObstacleTypes';
+import { jumpPadLaunchSpeed } from './jumpMetrics';
 import { PlayerState } from './PlayerState';
 import type { RunManager } from './RunManager';
 
@@ -34,6 +36,11 @@ function expandAabb(box: Aabb, amount: number): Aabb {
   };
 }
 
+/** 是否同一个障碍：盒对象相同，或带同一个稳定标识（动态障碍每步生成新盒） */
+function sameObstacle(a: Aabb, b: Aabb): boolean {
+  return a === b || (a.obstacleId !== undefined && a.obstacleId === b.obstacleId);
+}
+
 /**
  * 玩法层可见的碰撞世界。
  * P3 由临时调试轨道实现；P5 起由 chunk 生成器提供。
@@ -47,6 +54,13 @@ export interface CollisionWorld {
   readonly hazards: readonly Aabb[];
   /** 致命障碍（如三车道低梁）：命中直接失败 */
   readonly lethalHazards: readonly Aabb[];
+  /** trigger 层实体：踩到弹跳板 */
+  readonly triggers: readonly Aabb[];
+  /**
+   * 推进动态障碍（周期激光 / 摆锤 / 移动块 / 崩塌平台）。
+   * 由 App 在每步玩家更新之前调用；没有动态障碍的世界可以不实现。
+   */
+  update?(dt: number, probe: PlayerProbe): void;
 }
 
 export interface PlayerUpdateContext {
@@ -69,7 +83,7 @@ export interface PlayerUpdateContext {
 
 /** 状态变化回调；App 用它向 EventBus 广播，后续阶段接音效 / 表现 */
 export interface PlayerControllerCallbacks {
-  onJump?: (kind: 'first' | 'double') => void;
+  onJump?: (kind: 'first' | 'double' | 'pad') => void;
   onLand?: () => void;
   onStumble?: () => void;
   onDeath?: (reason: PlayerDeathReason) => void;
@@ -134,6 +148,8 @@ export class PlayerController {
   private lastHeight: number = CONFIG.player.standHeight;
   /** 上一次命中的轻障碍；用于「同一障碍只触发一次」的精确接触/离开判定 */
   private lastHazard: Aabb | null = null;
+  /** 上一步的 hazard 盒快照：判断「上一步就已经在这个障碍里」时必须用它，而不是盒的当前位置 */
+  private previousHazards: readonly Aabb[] = [];
 
   constructor(
     private readonly run: RunManager,
@@ -280,8 +296,14 @@ export class PlayerController {
 
     this.heightValue = this.sliding ? CONFIG.player.slideHeight : CONFIG.player.standHeight;
     this.advanceForward(step, context);
+    // 快照本步的 hazard 盒（下一帧判断「上一步是否已经在这个障碍里」要用当时的位置）；
+    // 过渡保护期间也照常快照：保护结束时已经重叠的障碍不补判
+    const hazards = context.world.hazards;
+    const previousHazards = this.previousHazards;
+    this.previousHazards = [...hazards];
     if (context.obstacleChecksEnabled !== false) {
-      this.checkHazards(context);
+      this.checkTriggers(context);
+      this.checkHazards(context, hazards, previousHazards);
     }
     this.checkDeath();
     this.updateMovementState();
@@ -320,6 +342,7 @@ export class PlayerController {
     this.lastBottomY = 0;
     this.lastHeight = CONFIG.player.standHeight;
     this.lastHazard = null;
+    this.previousHazards = [];
     this.state.reset();
   }
 
@@ -512,7 +535,31 @@ export class PlayerController {
     return ceiling;
   }
 
-  private checkHazards(context: PlayerUpdateContext): void {
+  /** 弹跳板：站在 trigger 盒上就按固定高度弹起（之后仍可二段跳） */
+  private checkTriggers(context: PlayerUpdateContext): void {
+    if (!this.grounded) return;
+    const capsule = this.capsuleAt(context.laneX, this.playerZ);
+    for (const box of context.world.triggers) {
+      if (!capsuleIntersectsAabb(capsule, box)) continue;
+      this.grounded = false;
+      this.sliding = false;
+      this.slideElapsed = 0;
+      this.heightValue = CONFIG.player.standHeight;
+      this.verticalVelocity = jumpPadLaunchSpeed();
+      this.jumpsUsed = 1;
+      this.lastJumpWasDouble = false;
+      this.coyoteRemaining = 0;
+      this.jumpBufferRemaining = 0;
+      this.callbacks.onJump?.('pad');
+      return;
+    }
+  }
+
+  private checkHazards(
+    context: PlayerUpdateContext,
+    hazards: readonly Aabb[],
+    previousHazards: readonly Aabb[],
+  ): void {
     const capsule = this.capsuleAt(context.laneX, this.playerZ);
     const previousCapsule: CapsuleBounds = {
       x: this.lastX,
@@ -539,22 +586,32 @@ export class PlayerController {
       }
     }
 
-    for (const box of context.world.hazards) {
-      // 上一帧已经在这个障碍里：这是离开过程，不再触发。
-      // 对「上一个命中的同一个障碍」额外加一个小容差：离开时胶囊会精确贴在障碍背面，
-      // 上一帧恰好在切线处会因浮点误差（如 5.44−5.09>0.35）判不到重叠，
-      // 进而在高速下于背面重复触发 same-obstacle 的 secondHit。新障碍仍用严格判定，避免漏掉首次进入。
-      const wasInside =
-        box === this.lastHazard
-          ? capsuleIntersectsAabb(previousCapsule, expandAabb(box, HAZARD_ENTRY_TOLERANCE))
-          : capsuleIntersectsAabb(previousCapsule, box);
-      if (wasInside) continue;
-
-      // 被实体挡住时胶囊会精确贴在障碍前表面；上一帧胶囊在切线处可能判不到重叠，
-      // 这里只对「上一个命中的同一个障碍」加一个小容差，避免逐帧重复触发。
-      if (
-        box === this.lastHazard &&
-        capsuleIntersectsAabb(capsule, expandAabb(box, HAZARD_ENTRY_TOLERANCE))
+    let stillInside = false;
+    for (const box of hazards) {
+      const hit = this.lastHazard;
+      if (hit !== null && sameObstacle(box, hit)) {
+        // 上一次命中的同一个障碍：只要上一帧或当前帧的胶囊还贴着它（命中时的盒或它当前的盒，
+        // 各加一个小容差），就算仍在同一次接触里。动态障碍（摆锤锯 / 移动块 / 周期激光）每步的盒
+        // 位置不同，所以两个位置的盒都要查；容差只用于同一个障碍，不扩大到新障碍。
+        const atHit = expandAabb(hit, HAZARD_ENTRY_TOLERANCE);
+        const now = expandAabb(box, HAZARD_ENTRY_TOLERANCE);
+        if (
+          capsuleIntersectsAabb(previousCapsule, atHit) ||
+          capsuleIntersectsAabb(capsule, atHit) ||
+          capsuleIntersectsAabb(previousCapsule, now) ||
+          capsuleIntersectsAabb(capsule, now)
+        ) {
+          stillInside = true;
+          continue;
+        }
+      } else if (
+        // 上一步就已经在这个障碍里 → 这是离开过程，不再触发。
+        // 必须拿「上一步的胶囊 × 上一步该障碍的盒」判断：动态障碍这一步的盒已经移走或移来，
+        // 用它当前的位置会把「刚被扫到」误判成「早就在里面」而漏掉首次命中。
+        previousHazards.some(
+          (previous) =>
+            sameObstacle(previous, box) && capsuleIntersectsAabb(previousCapsule, previous),
+        )
       ) {
         continue;
       }
@@ -569,7 +626,7 @@ export class PlayerController {
           box,
         )
       ) {
-        // 立柱：同一步里既被实体挡住、又接触 hazard → 撞上立柱即失败，
+        // 立柱 / 相位墙 / 移动块：同一步里既被实体挡住、又接触 hazard → 撞上即失败，
         // 镜头照常继续前进把角色甩出画面（结算为「被甩出画面」）
         if (this.blocked) {
           this.die('leftBehind');
@@ -592,10 +649,7 @@ export class PlayerController {
     }
 
     // 已离开上一个障碍：解除 latch，之后再次进入才算新的一次命中
-    if (
-      this.lastHazard !== null &&
-      !capsuleIntersectsAabb(capsule, expandAabb(this.lastHazard, HAZARD_ENTRY_TOLERANCE))
-    ) {
+    if (this.lastHazard !== null && !stillInside) {
       this.lastHazard = null;
     }
   }

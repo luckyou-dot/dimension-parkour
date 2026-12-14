@@ -1,7 +1,7 @@
 import { CONFIG } from '../app/config';
 import type { DimensionMode } from '../core/collision/layers';
 import type { ChunkDefinition } from './chunks/ChunkTypes';
-import { obstacleDepth } from './chunks/obstacleGeometry';
+import { obstacleHalfSpan } from './chunks/obstacles/ObstacleRegistry';
 
 /**
  * 换维「落地安全窗」与「切点前净空」的判定：纯函数，便于单测。
@@ -12,15 +12,15 @@ import { obstacleDepth } from './chunks/obstacleGeometry';
  * - 切点前：候选边界前「速度 × switchApproachLead」内有障碍时，在该边界补一段无障碍进场段。
  *
  * 与保护期语义一致：保护期内**只跳过 hazard / lethal，坠落（断崖）与被 world 实体阻挡仍结算**；
- * 因此 gap 与 world 实体都算危险，一律按「障碍沿 z 的厚度 ± 玩家半径」判定相交，
+ * 因此 gap 与 world 实体都算危险，一律按「障碍沿 z 的占位 ± 玩家半径」判定相交，
  * 不区分车道、不做模式筛选，也不用运行时投影（`world.solids` 随当前模式变化）。
  */
 
-/** 判定只需要位置与厚度，与障碍来源（chunk / 调试轨道）无关；不区分车道 */
+/** 判定只需要位置与沿 z 的占位，与障碍来源（chunk / 调试轨道）无关；不区分车道 */
 export interface SwitchObstacle {
   /** 障碍中心 z（m，世界前进轴） */
   readonly z: number;
-  /** 沿 z 的厚度；gap 时表示断崖长度 */
+  /** 沿 z 的占位长度：厚度，摆锤锯另加摆动幅度，gap / crumble 为缺口长度 */
   readonly depth: number;
 }
 
@@ -82,7 +82,7 @@ export function hasObstacleInRange(
 
 /**
  * 剔除暂存内容中与落地安全窗 `[windowStart, windowEnd]` 相交的障碍
- * （gap / low_bar / pillar / iron_frame / guardrail 一律剔除，不区分车道）。
+ * （所有类型一律剔除，不区分车道；弹跳板也剔除，避免落地窗内被弹起）。
  * 窗外的障碍原样保留（类型 / 车道 / 位置不变）；返回新列表，不修改入参。
  */
 export function cullObstaclesInWindow(
@@ -94,7 +94,7 @@ export function cullObstaclesInWindow(
     const obstacles = chunk.definition.obstacles.filter((obstacle) => {
       const absolute: SwitchObstacle = {
         z: chunk.startZ + obstacle.z,
-        depth: obstacleDepth(obstacle),
+        depth: 2 * obstacleHalfSpan(obstacle),
       };
       return !overlapsRange(absolute, windowStart, windowEnd);
     });

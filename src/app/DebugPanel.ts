@@ -41,6 +41,13 @@ export interface DebugStats {
   x?: number;
   /** 当前倍率 */
   multiplier?: number;
+  /** 总分（P6 第二段） */
+  score?: number;
+  /** 已收集的金币 / 星星数 */
+  coins?: number;
+  stars?: number;
+  /** 场上未收集的拾取物数量 */
+  pickups?: number;
   /** 3D 追尾相机的竖直 FOV（度） */
   fov?: number;
   /** 2D 正交半高 */
@@ -54,6 +61,8 @@ export interface DebugStats {
   chunk?: string;
   /** 场上飞行物数量 */
   projectiles?: number;
+  /** 场上飞行物的明细：类型@车道 距玩家多远 / 会合点距玩家多远 */
+  projectileInfo?: string;
   /** 场上碰撞体数量 */
   colliders?: number;
   /** 玩家状态标签，例如 Jump+LaneChange */
@@ -148,10 +157,11 @@ export class DebugPanel {
       `进度 ${number(stats.worldDistance, 1)}m | 落后 ${number(stats.lag, 2)}m | 拦截 ${stats.blocked === undefined ? '-' : stats.blocked ? '是' : '否'} | 世界速度 ${number(stats.worldSpeed, 2)}`,
       `状态 ${text(stats.playerState)} | 脚底 ${number(stats.playerY, 2)}m | 碰撞高 ${number(stats.playerHeight, 2)}m | 垂直速度 ${number(stats.verticalSpeed, 2)} | 地面 ${stats.grounded === undefined ? '-' : stats.grounded ? '是' : '否'}`,
       `受击 ${text(stats.stumblePhase)}`,
+      `得分 ${number(stats.score)} | 金币 ${number(stats.coins)} | 星星 ${number(stats.stars)} | 拾取物 ${number(stats.pickups)}`,
       `维度 ${text(stats.dimension)} | 混合 ${number(stats.dimensionBlend, 2)} | x ${number(stats.x, 2)} | 倍率 ${number(stats.multiplier, 1)}`,
       `换维 ${text(stats.transitionPhase)} | 登场 ${stats.entranceProgress === undefined ? '-' : (stats.entranceProgress * 100).toFixed(0) + '%'} | 屏位 ${stats.screenX === null || stats.screenX === undefined ? '--' : (stats.screenX * 100).toFixed(0) + '%'}`,
       `切换 ${number(stats.nextDimensionDistance)}m 后 → ${text(stats.nextDimensionMode)} | 预警 ${stats.dimensionWarning === undefined ? '-' : stats.dimensionWarning ? '是' : '否'} | 保护 ${stats.protection === undefined ? '-' : stats.protection ? '是' : '否'}`,
-      `chunk ${text(stats.chunk)} | 飞行物 ${number(stats.projectiles)} | 碰撞体 ${number(stats.colliders)}`,
+      `chunk ${text(stats.chunk)} | 飞行物 ${number(stats.projectiles)} | 碰撞体 ${number(stats.colliders)}${stats.projectileInfo ? ` | ${stats.projectileInfo}` : ''}`,
       `主题 ${text(stats.theme)} | 过渡 ${number(stats.themeBlend, 2)}`,
     ].join('\n');
   }

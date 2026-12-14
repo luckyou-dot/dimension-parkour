@@ -3,7 +3,7 @@ import { CONFIG } from '../app/config';
 import { createRng, randomRange } from '../core/rng';
 import type { ChunkRuntime } from '../gameplay/chunks/ChunkRuntime';
 import type { TrackMaterials } from './ThemeManager';
-import { ObstacleVisualFactory, type ObstacleVisual } from './ObstacleVisual';
+import { ObstacleViewFactory, type ObstacleView } from './ObstacleView';
 import { themeAt } from './themes';
 import { themeIndexAt } from './themes/themeCycle';
 import type { ThemeDefinition } from './themes/types';
@@ -51,7 +51,7 @@ interface Slot {
   /** 每类路侧元素一个实例化网格（几何 / 材质随 chunk 所属主题切换） */
   readonly roadside: readonly THREE.InstancedMesh[];
   readonly obstacleRoot: THREE.Group;
-  visuals: ObstacleVisual[];
+  visuals: ObstacleView[];
   /** 当前占用该槽位的 chunk 序号；-1 表示空闲 */
   chunkIndex: number;
 }
@@ -59,7 +59,7 @@ interface Slot {
 /**
  * chunk 场景视图：按 `chunk.index % SLOT_COUNT` 复用槽位，
  * 每个槽位是一段沿中心线铺设的路面 ribbon（顶面 + 两侧地板侧壁 + 两条边线 + 路面细节 overlay）
- * 加实例化的车道虚线 / 速度带 / 边柱 / 路侧元素；障碍由 `ObstacleVisualFactory` 创建。
+ * 加实例化的车道虚线 / 速度带 / 边柱 / 路侧元素；障碍由 `ObstacleViewFactory` 创建。
  *
  * 路面用固定顶点数的缓冲区按 chunk 重写（不分配新几何体）；跨 chunk 的装饰按**绝对 z**
  * 的周期摆放，相邻 chunk 在边界处斜率相同，所以路面与装饰都无缝衔接。
@@ -72,14 +72,14 @@ interface Slot {
  */
 export class ChunkView {
   private readonly root = new THREE.Group();
-  private readonly factory: ObstacleVisualFactory;
+  private readonly factory: ObstacleViewFactory;
   private readonly slots: Slot[] = [];
   private readonly dummy = new THREE.Object3D();
   private revision = -1;
   private view2d = false;
 
   constructor(scene: THREE.Scene, clipPlanes: THREE.Plane[], track: TrackMaterials) {
-    this.factory = new ObstacleVisualFactory(clipPlanes);
+    this.factory = new ObstacleViewFactory(clipPlanes);
 
     const box = new THREE.BoxGeometry(1, 1, 1);
     const firstTheme = themeAt(0);
@@ -160,6 +160,13 @@ export class ChunkView {
     }
   }
 
+  /** 每帧同步动态障碍的外观（激光 / 摆锤 / 移动块 / 崩塌平台）；time 是玩法世界时间（s） */
+  update(time: number): void {
+    for (const slot of this.slots) {
+      for (const visual of slot.visuals) visual.update(time);
+    }
+  }
+
   private assign(slot: Slot, chunk: ChunkRuntime): void {
     slot.chunkIndex = chunk.index;
     slot.visuals = [];
@@ -184,18 +191,23 @@ export class ChunkView {
     this.fillAlong(slot.dashes, chunk, DASH_PERIOD, [laneHalf, -laneHalf], 0.02, 0.12, 0.02, 1.6);
     this.fillAlong(slot.bands, chunk, BAND_PERIOD, [0], 0.012, CONFIG.world.trackWidth, 0.02, 0.35);
     const postOffset = CONFIG.world.trackWidth / 2 + 0.06;
-    this.fillAlong(slot.posts, chunk, POST_PERIOD, [postOffset, -postOffset], 0.25, 0.12, 0.5, 0.12);
+    this.fillAlong(
+      slot.posts,
+      chunk,
+      POST_PERIOD,
+      [postOffset, -postOffset],
+      0.25,
+      0.12,
+      0.5,
+      0.12,
+    );
 
     this.fillRoadside(slot, chunk, theme);
 
     const dimension = chunk.definition.dimension === '2d' ? '2d' : '3d';
     for (const obstacle of chunk.obstacles) {
-      const visual = this.factory.create({
-        kind: obstacle.kind,
-        lane: obstacle.lane,
-        depth: obstacle.depth,
-        dimension,
-      });
+      // 2D 段的障碍在 3D 视图里居中显示（切过去之后它们全部投影到中道），不按车道、不横移
+      const visual = this.factory.create(obstacle, dimension, dimension === '2d');
       // 障碍放在「中心线 + 车道偏移」处并绕 Y 旋转中心线切线角，碰撞中心与显示严格对齐
       visual.root.position.set(chunk.centerX(obstacle.z), 0, obstacle.z);
       visual.root.rotation.y = Math.atan(chunk.slopeAt(obstacle.z));

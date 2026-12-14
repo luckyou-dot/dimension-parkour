@@ -1,8 +1,9 @@
 # chunk 数据格式（CHUNK_FORMAT）
 
 > 《折界跑酷 / Dimension Dash》的 chunk JSON 格式、校验规则与当前清单。
-> P5 第一段初稿：格式已落码并由 `validateChunk` 强制执行；正式内容在 P6 扩充。
-> 管线与设计取舍见 `docs/TECH_DESIGN.md` §5.1 / §6，数值依据见 `docs/BALANCE.md`。
+> P6 第一段：12 类障碍的字段、判定语义与 2D / 3D 解法定稿；格式由 `validateChunk` 强制执行，
+> 「有没有无伤路线」由 `ChunkSolver` 的无头求解验证（单测对清单逐个求解）。
+> 管线与设计取舍见 `docs/TECH_DESIGN.md` §4 / §5，数值依据见 `docs/BALANCE.md`。
 
 ---
 
@@ -17,8 +18,10 @@ src/gameplay/chunks/data/
 
 - 新增 chunk = 加一个 JSON + 在 `data/index.ts` 里 `import` 并登记到对应池。
 - 文件名不参与校验（`id` 才是标识），但约定与 `id` 对应，便于定位。
-- 清单在 `ChunkSpawner` 构造时校验一次：不通过的 chunk 记 `console.error` 并**跳过**，不会让整条轨道失败。
+- 清单在 `ChunkSpawner` 构造时做**规则校验**：不通过的 chunk 记 `console.error` 并**跳过**，不会让整条轨道失败。
   池里没有任何 chunk 通过时，生成器回退到内置安全 chunk。
+- 无头求解（`verifyChunk`）不在运行时做（23 个 chunk 约 1.5s），由 `tests/unit/chunkSolver.test.ts`
+  与 `tests/unit/obstacles.test.ts` 对清单逐个验证。
 
 ---
 
@@ -31,8 +34,8 @@ src/gameplay/chunks/data/
   "length": 36,
   "curve": { "dx": -4, "entrySlope": 0, "exitSlope": 0 },
   "obstacles": [
-    { "type": "iron_frame", "lane": 1, "z": 14 },
-    { "type": "guardrail", "lane": 0, "z": 24 }
+    { "type": "pillar", "lane": 2, "z": 5 },
+    { "type": "laser_gate", "lane": 0, "z": 19, "period": 2.4 }
   ]
 }
 ```
@@ -43,7 +46,7 @@ src/gameplay/chunks/data/
 | `dimension` | `"3d"` / `"2d"` / `"safe"`             | ✓    | `"safe"` 只给内置兜底 chunk 用，不进随机池                              |
 | `length`    | 数值，`20–40`                          | ✓    | chunk 沿前进轴的长度（m），见 `CONFIG.chunk.minLength / maxLength`       |
 | `curve`     | 对象或 `null`                          | —    | 中心线；直线段写 `null`（缺省按 `null`）                                |
-| `obstacles` | 数组                                   | —    | 缺省按空数组                                                            |
+| `obstacles` | 数组                                   | —    | 缺省按空数组；最多 64 个                                                |
 
 ### 2.1 `curve`：三次 Hermite 中心线
 
@@ -65,25 +68,54 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 - **`2d` / `safe` chunk 必须直线**（`curve` 为 `null`，或 `dx / entrySlope / exitSlope` 全为 0）。
 - **换维切点必须落在出口斜率为 0 的边界**；候选边界出口带斜率时，生成器先补一段衔接 chunk。
 
-### 2.2 `obstacles[]`
+### 2.2 `obstacles[]` 通用字段
 
 | 字段    | 类型                             | 必填 | 说明                                                       |
 | ------- | -------------------------------- | ---- | ---------------------------------------------------------- |
-| `type`  | 障碍类型（见下表）               | ✓    | 未知类型直接报错                                           |
-| `lane`  | `0–2` 的整数或 `null`            | —    | `0 / 1 / 2` 对应 `laneCenters = [+2.5, 0, −2.5]`；`null` = 横跨整条赛道 |
+| `type`  | 障碍类型（见 §2.3）              | ✓    | 未知类型直接报错                                           |
+| `lane`  | `0–2` 的整数或 `null`            | 见下 | `0 / 1 / 2` 对应 `laneCenters = [+2.5, 0, −2.5]`；`null` = 横跨整条赛道 |
 | `z`     | 数值                             | ✓    | 障碍**中心**相对 chunk 起点的距离（m）                     |
 | `depth` | 正数，≤ `chunk.maxObstacleDepth`(12) | —    | 沿 z 的厚度；缺省取 `CONFIG.obstacle.depth[type]`          |
 
-| `type`        | 默认 `depth` | `lane`     | 碰撞语义（`obstacleGeometry`）                                     |
-| ------------- | ------------ | ---------- | ------------------------------------------------------------------ |
-| `low_bar`     | 0.8          | 必须 `null` | `world` 实体 + `lethal`：撞上即失败，只能滑铲通过                 |
-| `pillar`      | 1            | 0–2        | `world` 实体 + `hazard`：接触即失败（「被甩出画面」）              |
-| `iron_frame`  | 0.18         | 0–2        | `hazard`：接触触发 Stumble，不阻挡                                 |
-| `guardrail`   | 0.14         | 0–2        | `hazard`：接触触发 Stumble，不阻挡                                 |
-| `gap`         | 3            | 必须 `null` | 没有碰撞盒，表现为 `groundHeightAt` 的地面缺口：掉下去即失败       |
+`lane` 的约束按类型分三种（`ObstacleDefinition.laneMode`）：
 
-2D 下所有车道障碍在 x 上投影到中央车道宽（`projectBox2d`），碰撞与显示共用同一份投影；
-全宽障碍保持原样。
+- **必须 `null`**：`low_bar` / `gap` / `crumble`（横跨整条赛道）；
+- **必须指定车道**：`pillar` / `iron_frame` / `guardrail` / `saw` / `moving_block`；
+- **可全宽可占道**：`spike` / `laser_gate` / `phase_wall` / `jump_pad`。
+
+类型专属字段（`variant` / `phase` / `period` / `onRatio` / `phaseOffset` / `pivotHeight` / `armLength` /
+`amplitudeDeg` / `bladeRadius` / `laneTo`）只允许出现在认识它的类型上，写错字段名会报错
+（`obstacles[i].xxx 不是 <type> 的字段`）。
+
+### 2.3 类型表：判定语义、专属字段与 2D / 3D 解法
+
+碰撞层语义：`world` = 实体阻挡，`hazard` = 碰到触发 Stumble（减速，不阻挡），`lethal` = 撞上直接失败，
+`trigger` = 触发区域（弹跳板），`phase2d` / `phase3d` = 只在对应维度激活的实体。
+「撞上即失败」= 实体 + hazard：同一步里既被实体挡住又接触 hazard，结算为「被甩出画面」。
+
+| `type`         | 默认 `depth` | 判定体（`obstacleGeometry` / `obstacles/*`）                         | 专属字段（缺省）                                             | 2D 解法（投影到中道，只能跳 / 滑）              | 3D 解法                                   |
+| -------------- | ------------ | --------------------------------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------- | ----------------------------------------- |
+| `low_bar`      | 0.8          | `world` + `lethal`，y ∈ [1.0, 1.35]：撞上即失败                      | —                                                            | 滑铲（整体高于梁顶的干净跳过也可以）            | 滑铲 / 跳过                                |
+| `pillar`       | 1            | `world` + `hazard`：接触即失败                                        | `variant: short \| tall`（short；高 1.2 / 4.5m）             | 矮柱跳过；**高柱禁止出现在 2d chunk**            | 矮柱跳过；高柱只能变道                    |
+| `iron_frame`   | 0.18         | `hazard`：Stumble                                                     | —                                                            | 跳过                                              | 跳过 / 变道                               |
+| `guardrail`    | 0.14         | `hazard`：Stumble，y ∈ [0.55, 0.71]                                   | —                                                            | 跳过                                              | 跳过 / 变道                               |
+| `gap`          | 3            | 没有盒，地面缺口：掉下去即失败；`depth ≤ 7.5`（单跳余量）             | —                                                            | 跳过                                              | 跳过                                      |
+| `spike`        | 0.6          | `hazard`：Stumble，高 0.45m                                           | —                                                            | 跳过                                              | 跳过 / 变道                               |
+| `laser_gate`   | 0.2          | `hazard`：Stumble，光束 y ∈ [1.0, 1.2]；熄灭时没有盒                 | `period`（常亮）、`onRatio`（0.5）、`phaseOffset`（0）        | 滑铲；周期激光熄灭时直接跑过                    | 滑铲 / 变道 / 等熄灭                      |
+| `saw`          | 0.7          | `hazard`：Stumble；锯片在 Z-Y 平面摆动，判定盒跟随锯片                | `pivotHeight` 4.2、`armLength` 3.2、`amplitudeDeg` 45、`period` 2.4、`bladeRadius` 0.35、`phaseOffset` 0 | **等锯片摆到左右高点时滑铲通过**（站姿任何时刻都过不去；二段跳越过是兜底） | 变道离开它所在的车道；或看节奏滑铲 |
+| `crumble`      | 7.5          | 没有盒，条件地面：踩上 0.6s 后坠落，3s 后恢复；`depth ∈ [7.2, 7.8]`   | —                                                            | 踩上后立刻起跳（单跳约 8.4m）                    | 踩上后立刻起跳                            |
+| `phase_wall`   | 0.4          | `phase2d` / `phase3d` + `hazard`：撞上即失败                          | `variant: lower \| upper`（lower）、`phase`（**必填**，须与 chunk 维度一致） | 下带（0–1.1m）跳过；上带（1.1–3.5m）滑铲 | 跳过 / 滑铲；只占 1–2 条车道时变道绕开 |
+| `jump_pad`     | 1.4          | `trigger`：踩上后固定弹到 4m                                          | —                                                            | 自动弹起（不是障碍）                              | 自动弹起                                  |
+| `moving_block` | 1            | `world` + `hazard`：撞上即失败；在 `lane` ↔ `laneTo` 之间横移         | `variant: low \| high`（low）、`period` 2.4、`phaseOffset` 0、`laneTo`（往中道；中道往 0 号道） | low 跳过；high（下沿 1.1m）滑铲；投影后恒在中道、始终会撞上 | 跳 / 滑；或预判它当前所在车道变道绕开 |
+
+说明：
+
+- 2D 下所有车道障碍在 x 上投影到中央车道宽（`projectBox2d`），碰撞与显示共用同一份投影；全宽障碍保持原样。
+- 切点之后 2D 段的障碍，在 3D 视图里也一律居中显示（不按车道、移动块不横移）：3D 里看到的就是切到 2D 后要面对的样子。
+- `saw` 的判定盒是锯片圆盘的内接正方形（z 半宽 = 半径 / √2，y 取圆盘全高），与圆盘的误差 ≤ 2cm。
+- `phase_wall` 的相位必须与 chunk 维度一致：玩家在一个 chunk 里始终处于该维度，异相位的墙只会是永远穿得过的幻影。
+- `jump_pad` 之后的要求：飞行区与落地点之后 `jumpPad.landingClearance`（4m）内不能有障碍；
+  坑（`gap` / `crumble`）可以飞过去，但落地点附近不能是坑。
 
 ---
 
@@ -91,19 +123,27 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 
 失败时返回带来源与字段路径的错误列表（如 `3d/foo.json: obstacles[2].type 未知障碍类型 "saw"`）。
 
-1. **结构**：根节点、每个障碍必须是对象；`obstacles` 必须是数组。
+1. **结构**：根节点、每个障碍必须是对象；`obstacles` 必须是数组；最多 64 个。
 2. **取值范围**：`id` 非空；`dimension ∈ {3d, 2d, safe}`；`length ∈ [20, 40]`；
-   `lane ∈ {null, 0, 1, 2}`；`depth ∈ (0, 12]`；`z` 为有限数值。
-3. **类型组合**：`low_bar` / `gap` 的 `lane` 必须为 `null`；`safe` 不能带障碍。
-4. **中心线**：三个字段必须是有限数值；`|dx| ≤ 6`；入口 / 出口斜率与段内采样斜率 `≤ 0.2`；
-   非 `3d` chunk 必须直线。
-5. **出入口净空**：障碍近端 `z − depth/2 ≥ 3`（`entryClearance`），
-   远端 `z + depth/2 ≤ length − 1.5`（`exitClearance`）。衔接处不放障碍，保证地面连续与换 chunk 后的反应时间。
+   `lane` 按 §2.2 的三种约束；`depth ∈ (0, 12]`；`z` 为有限数值；类型专属字段只允许出现在认识它的类型上。
+3. **类型专属**：
+   - `gap`：`depth ≤ 7.5`；`crumble`：`depth ∈ [7.2, 7.8]`；
+   - `pillar`：`tall` 禁止出现在 2d chunk；
+   - `phase_wall`：`phase` 必填且与 chunk 维度一致；
+   - `saw`：几何自洽——最低点 ≥ 0.3m（不扫地面）、高点下沿 ≤ 1.7m（站立过不去）且 ≥ 1.2m（滑铲过得去）、
+     最高点 ≤ 二段跳高度 − 0.5m（兜底解法成立）；`pivotHeight ≤ 5.5`（不进入 2D 侧视速度线的高度带）；
+   - `moving_block`：`laneTo ≠ lane`；周期类字段 `period ∈ [1, 6]`、`onRatio ∈ [0.1, 0.9]`、`phaseOffset ∈ [0, 1]`。
+4. **中心线**：三个字段必须是有限数值；`|dx| ≤ 6`；入口 / 出口斜率与段内采样斜率 `≤ 0.2`；非 `3d` chunk 必须直线。
+5. **出入口净空**：障碍近端 `z − 占位半长 ≥ 3`（`entryClearance`），远端 `z + 占位半长 ≤ length − 1.5`（`exitClearance`）。
+   占位半长 = 厚度 / 2，摆锤锯另加摆动幅度。衔接处不放障碍，保证地面连续与换 chunk 后的反应时间。
 6. **路线可通行**（相邻障碍之间的净距 = 后一个近端 − 前一个远端）：
-   - 通过动作为「跳」的障碍（`pillar / iron_frame / guardrail / gap`）之后需要 `clearanceAfterJump = 8m`；
-   - 通过动作为「滑」的障碍（`low_bar`）之后需要 `clearanceAfterSlide = 6.5m`；
-   - `3d`：三条车道中**至少一条**的路线可通行（可借变道换道）；
+   - 通过动作为「跳」的障碍（`pillar / iron_frame / guardrail / gap / spike / crumble / phase_wall lower / moving_block low`）之后需要 `clearanceAfterJump = 8m`；
+   - 通过动作为「滑」的障碍（`low_bar / laser_gate / saw / phase_wall upper / moving_block high`）之后需要 `clearanceAfterSlide = 6.5m`；
+   - `jump_pad` 之后按 §2.3 的落地区规则；
+   - `3d`：三条车道中**至少一条**的路线可通行（可借变道换道；`moving_block` 同时占用 `lane` 与 `laneTo`）；
    - `2d`：投影后的中道路线必须可通行（跳 / 滑组合不能必死）。
+
+规则层只保证参数、几何与反应净距；**无伤路线的存在性**由 `ChunkSolver` 验证（§5）。
 
 ---
 
@@ -118,15 +158,30 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 
 ---
 
-## 5. 当前占位清单（P5 第一段，14 个）
+## 5. 无头求解（`ChunkSolver.ts`）
 
-**3d（9）**：`straight-weave` / `straight-slide` / `straight-gap` / `s-bend-right` / `s-bend-left` /
+- `solveChunk(definition, { entry, entryTime })`：在给定「进入状态 + 周期相位」下搜索一条**无伤**动作序列
+  （`none / jump / slide / left / right`，按 1/60s 逻辑步）。障碍的碰撞盒与动态行为直接复用运行时实例，
+  求解器只重写玩家的运动学（与 `PlayerController` 同一套积分与判定顺序）。
+- `verifyChunk(definition)`：所有进入车道 × 进入状态（落地 / 跳到一半 / 滑到一半）× 三个周期相位都必须有解。
+  进入状态取「落地 + 4 档腾空 + 3 档滑铲」：上一个 chunk 的最后一个障碍会让人跳着或滑着越过边界。
+- `replayPlan(definition, lane, plan, entryTime)`：把求解出的动作序列交给真实的 `PlayerController` + `ChunkWorld` 回放，
+  作为第二重验证（单测断言回放无受击、无失败）。
+- 周期障碍（激光 / 摆锤 / 移动块）本身都有与相位无关的解法（滑铲 / 二段跳 / 跳或滑）；
+  求解器验证的是它们与前后障碍的**组合**在各个相位下仍然成立。
+- 已知边界：求解器不建模跳跃缓冲（0.15s）与保护期；跨 chunk 的连续两个障碍由出入口净空（出口 1.5m + 入口 3m）
+  与「跳着 / 滑着进入」的进入状态共同覆盖。
+
+---
+
+## 6. 当前清单（P6 第一段，23 个）
+
+**3d（15）**：`straight-weave`（含高柱）/ `straight-slide` / `straight-gap` / `straight-laser` / `straight-saw` /
+`straight-crumble` / `straight-phase` / `straight-moving` / `straight-pad` / `s-bend-right` / `s-bend-left` /
 `arc-right` / `arc-left` / `drift-right` / `drift-left`
-（直线、S 弯、出口带斜率的弧、斜率进出；弯道按文档上限做温和缓弯）
 
-**2d（5）**：`hop` / `slide` / `mix` / `pillar` / `long-jump`（全部直线，障碍投影到中道）
+**2d（8）**：`hop` / `slide` / `mix` / `saw` / `crumble` / `phase` / `pad` / `moving`
 
-障碍数（2026-12-13 密度提高后）：3d 每 chunk **5** 个（车道错位，chunk 内相邻障碍间距约 7m），
-2d 每 chunk **4–5** 个（所有障碍投影到中道、无法错位，按 §3.6 的净距规则排到间距约 8–9m）；chunk 长度 36–40m。
-
-这批数据只用于验证管线、C1 衔接与换维安全窗；正式内容（主题化障碍组合、拾取物、路侧元素）在 P6 扩充。
+障碍数：3d 每 chunk 4–5 个（车道错位，每条车道仍满足净距规则），2d 每 chunk 4–5 个
+（所有障碍投影到中道、无法错位，按净距规则排布）；chunk 长度 36–40m。
+两个池覆盖全部 12 类障碍（高柱只在 3D）。

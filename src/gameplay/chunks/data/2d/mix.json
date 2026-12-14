@@ -4,10 +4,10 @@
   "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "low_bar", "lane": null, "z": 5 },
-    { "type": "guardrail", "lane": 1, "z": 13 },
-    { "type": "pillar", "lane": 0, "z": 22 },
-    { "type": "low_bar", "lane": null, "z": 31 },
-    { "type": "guardrail", "lane": 2, "z": 38.2 }
+    { "type": "pillar", "lane": 0, "z": 5 },
+    { "type": "iron_frame", "lane": 2, "z": 13.6 },
+    { "type": "laser_gate", "lane": 1, "z": 22, "period": 2.4, "phaseOffset": 0.5 },
+    { "type": "low_bar", "lane": null, "z": 30 },
+    { "type": "guardrail", "lane": 1, "z": 37.5 }
   ]
 }

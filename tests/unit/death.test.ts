@@ -15,6 +15,7 @@ const FLAT_WORLD: CollisionWorld = {
   solids: [],
   hazards: [],
   lethalHazards: [],
+  triggers: [],
 };
 
 const VOID_WORLD: CollisionWorld = {
@@ -22,6 +23,7 @@ const VOID_WORLD: CollisionWorld = {
   solids: [],
   hazards: [],
   lethalHazards: [],
+  triggers: [],
 };
 
 function tick(run: RunManager, player: PlayerController, world: CollisionWorld): void {
@@ -122,6 +124,7 @@ describe('撞上致命横梁后的镜头', () => {
     solids: [BEAM],
     hazards: [],
     lethalHazards: [BEAM],
+    triggers: [],
   };
 
   it('失败后角色停在原地，镜头按慢镜头前移到 maxLead，角色与横梁都落在镜头下方', () => {
@@ -174,6 +177,7 @@ describe('撞上立柱即失败', () => {
     solids: [PILLAR],
     hazards: [PILLAR],
     lethalHazards: [],
+    triggers: [],
   };
 
   it('接触立柱立即失败（被甩出画面），镜头按同样的慢镜头继续前移', () => {

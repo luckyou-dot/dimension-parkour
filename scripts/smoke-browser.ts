@@ -4,7 +4,7 @@
  *
  * 用法：
  *   node scripts/smoke-browser.ts [--url http://127.0.0.1:5173/] [--out <目录>] [--wait 3000]
- *                                 [--scenario basic|p3|p3-pillar|p4|p4-2d|p5]
+ *                                 [--scenario basic|p3|p3-pillar|p4|p4-2d|p5|p5-theme|p6|p6b]
  *
  * - basic（默认）：打开页面 → 收集控制台消息与异常 → 读取页面状态 → F1 调试面板 → 截图。
  * - p3 / p3-pillar / p4 / p4-2d：自动加 `?track=debug`，跑在 P3 固定调试轨道（P5 起默认轨道是 chunk 内容）。
@@ -71,7 +71,7 @@ interface PageState {
   debugHidden: boolean | null;
 }
 
-type Scenario = 'basic' | 'p3' | 'p3-pillar' | 'p4' | 'p4-2d' | 'p5' | 'p5-theme';
+type Scenario = 'basic' | 'p3' | 'p3-pillar' | 'p4' | 'p4-2d' | 'p5' | 'p5-theme' | 'p6' | 'p6b';
 
 interface P3Result {
   initial: string | null;
@@ -160,6 +160,37 @@ interface P5ThemeResult {
   screenshots: string[];
 }
 
+interface P6Result {
+  /** 采样到的 chunk 标识（去重，按首次出现顺序） */
+  chunkIds: string[];
+  /** 采样期间观察到的维度（去重） */
+  modes: string[];
+  /** 采样期间最大碰撞体数量 */
+  maxColliders: number;
+  checks: Record<string, boolean>;
+  screenshots: string[];
+}
+
+interface P6bResult {
+  /** 采样结束时的计分状态（F1 面板） */
+  score: number;
+  coins: number;
+  stars: number;
+  multiplier: number;
+  /** 飞行物在场时定格截到的图数（3D / 2D） */
+  projectileShots3d: number;
+  projectileShots2d: number;
+  /** HUD 上的文本 */
+  hudScore: string | null;
+  hudMultiplier: string | null;
+  hudCoins: string | null;
+  hudStars: string | null;
+  /** 每次定格截图时的 F1 面板文本（核对飞行物类型 / 距离 / 会合点） */
+  shotDebug: string[];
+  checks: Record<string, boolean>;
+  screenshots: string[];
+}
+
 /** 三角面数下限：路侧元素 + 远景剪影 + 路面细节叠加后应明显高于只有赛道与障碍的基线 */
 const MIN_THEME_TRIANGLES = 2000;
 
@@ -225,7 +256,9 @@ function readArgs(argv: string[]): {
         value === 'p4' ||
         value === 'p4-2d' ||
         value === 'p5' ||
-        value === 'p5-theme'
+        value === 'p5-theme' ||
+        value === 'p6' ||
+        value === 'p6b'
           ? value
           : 'basic';
     }
@@ -347,6 +380,12 @@ function trianglesOf(text: string): number {
   return match ? Number(match[1]) : 0;
 }
 
+/** 从 F1 调试面板中提取数值标签（如 `得分 123`、`飞行物 1`）；没有则 NaN */
+function numberOf(text: string, label: string): number {
+  const match = new RegExp(`${label} (-?\\d+(?:\\.\\d+)?)`).exec(text);
+  return match ? Number(match[1]) : Number.NaN;
+}
+
 async function main(): Promise<void> {
   const args = readArgs(process.argv.slice(2));
   const { outDir, waitMs, scenario, startDistance } = args;
@@ -368,7 +407,10 @@ async function main(): Promise<void> {
     url = `${url}${url.includes('?') ? '&' : '?'}track=debug`;
   }
   // P5：不操作角色就能走完 chunk 内容与换维，dev-only ?god=1 关闭障碍判定
-  if ((scenario === 'p5' || scenario === 'p5-theme') && !url.includes('god=')) {
+  if (
+    (scenario === 'p5' || scenario === 'p5-theme' || scenario === 'p6' || scenario === 'p6b') &&
+    !url.includes('god=')
+  ) {
     url = `${url}${url.includes('?') ? '&' : '?'}god=1`;
   }
   // P5 第二段主题：从主题边界前起跑（默认 700m：霓虹折纸 → 纸雕白昼）
@@ -982,6 +1024,148 @@ async function main(): Promise<void> {
     };
   }
 
+  /**
+   * P6 第一段（12 类障碍）：dev-only `?god=1` 不判定障碍，每进入一个新 chunk 截一张图，
+   * 用来人工核对各类障碍在 3D / 2D 下的外观与可读性；并确认控制台无异常。
+   */
+  async function runP6Scenario(): Promise<P6Result> {
+    const screenshots: string[] = [];
+    const chunkIds: string[] = [];
+    const modes: string[] = [];
+    let maxColliders = 0;
+
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
+      const text = await readDebug();
+      const id = chunkIdOf(text);
+      maxColliders = Math.max(maxColliders, collidersOf(text));
+      const mode = /维度 (2D|3D)/.exec(text)?.[1] ?? '';
+      if (mode !== '' && !modes.includes(mode)) modes.push(mode);
+      if (id !== '' && !chunkIds.includes(id)) {
+        chunkIds.push(id);
+        screenshots.push(await screenshot(`p6-${String(chunkIds.length).padStart(2, '0')}-${id}.png`));
+      }
+      if (chunkIds.length >= 12) break;
+      await sleep(80);
+    }
+
+    return {
+      chunkIds,
+      modes,
+      maxColliders,
+      checks: {
+        chunkIdsChange: chunkIds.length >= 6,
+        collidersPresent: maxColliders > 0,
+        bothDimensionsSeen: modes.includes('2D') && modes.includes('3D'),
+        noExceptions: exceptions.length === 0,
+      },
+      screenshots,
+    };
+  }
+
+  /**
+   * P6 第二段（飞行物 + 金币 / 星星 + 计分 + HUD）：dev-only `?god=1` 不判定障碍，角色直行收集拾取物。
+   * 飞行物在场时按 Esc 定格再截图（软件渲染下截图约 1s，而飞行物 1.2s 就到）；同时读 HUD 的总分 / 倍率 / 计数。
+   */
+  async function runP6bScenario(): Promise<P6bResult> {
+    const screenshots: string[] = [];
+    const shotDebug: string[] = [];
+    let shots3d = 0;
+    let shots2d = 0;
+    let coinShot = false;
+    let lastShotAt = 0;
+
+    const freezeShot = async (name: string): Promise<string> => {
+      await pressKey('Escape', 'Escape');
+      await releaseKey('Escape', 'Escape');
+      await sleep(120);
+      // 截图时临时藏起「已暂停」遮罩（它会压暗整个画面），再按 Esc 继续
+      await evaluate(`(() => { const el = document.querySelector('.pause-screen'); if (el) el.hidden = true; })()`);
+      shotDebug.push(await readDebug());
+      const path = await screenshot(name);
+      await pressKey('Escape', 'Escape');
+      await releaseKey('Escape', 'Escape');
+      lastShotAt = Date.now();
+      return path;
+    };
+
+    const deadline = Date.now() + 150000;
+    while (Date.now() < deadline) {
+      const text = await readDebug();
+      const stable = transitionPhaseOf(text) === '无';
+      const mode = /维度 (2D|3D)/.exec(text)?.[1] ?? '';
+      // 同一个飞行物只截一次：两次截图至少隔 3s
+      const canShoot = Date.now() - lastShotAt > 3000;
+      if (stable && canShoot && numberOf(text, '飞行物') > 0) {
+        const want3d = mode === '3D' && shots3d < 3;
+        const want2d = mode === '2D' && shots2d < 2;
+        if (want3d || want2d) {
+          // 等它飞近一点再定格（生成后 1.2s 会合；等 0.55s 时大约还有 0.5s、15–20m）
+          await sleep(550);
+          if (want3d) {
+            shots3d += 1;
+            screenshots.push(await freezeShot(`p6b-3d-projectile-${shots3d}.png`));
+          } else {
+            shots2d += 1;
+            screenshots.push(await freezeShot(`p6b-2d-projectile-${shots2d}.png`));
+          }
+        }
+      } else if (!coinShot && stable && distanceOf(text) > 30) {
+        coinShot = true;
+        screenshots.push(await freezeShot('p6b-coins.png'));
+      }
+      if (shots3d >= 3 && shots2d >= 1 && coinShot) break;
+      await sleep(50);
+    }
+
+    const final = await readDebug();
+    const hud = (await evaluate(`(() => {
+      const text = (selector) => document.querySelector(selector)?.textContent ?? null;
+      const pickups = [...document.querySelectorAll('.hud-pickup-value')].map((el) => el.textContent ?? null);
+      return {
+        score: text('.hud-score .hud-number'),
+        multiplier: text('.hud-multiplier .hud-number'),
+        coins: pickups[0] ?? null,
+        stars: pickups[1] ?? null,
+      };
+    })()`)) as {
+      score: string | null;
+      multiplier: string | null;
+      coins: string | null;
+      stars: string | null;
+    };
+
+    const score = numberOf(final, '得分');
+    const coins = numberOf(final, '金币');
+    const stars = numberOf(final, '星星');
+    const multiplier = numberOf(final, '倍率');
+
+    return {
+      score,
+      coins,
+      stars,
+      multiplier,
+      projectileShots3d: shots3d,
+      projectileShots2d: shots2d,
+      hudScore: hud.score,
+      hudMultiplier: hud.multiplier,
+      hudCoins: hud.coins,
+      hudStars: hud.stars,
+      shotDebug,
+      checks: {
+        scoreIncreased: score > 0,
+        coinsCollected: coins > 0,
+        // HUD 每 0.1s 刷新一次，与面板读数允许一个刷新周期的差
+        hudScoreMatches: hud.score !== null && Math.abs(Number(hud.score) - score) < 40,
+        hudMultiplierShown: hud.multiplier !== null && Number(hud.multiplier) >= 1,
+        hudPickupCountsShown: hud.coins !== null && hud.stars !== null,
+        projectileSeen3d: shots3d > 0,
+        noExceptions: exceptions.length === 0,
+      },
+      screenshots,
+    };
+  }
+
   await new Promise<void>((resolve) => {
     ws.addEventListener('open', () => {
       resolve();
@@ -1017,6 +1201,8 @@ async function main(): Promise<void> {
   const p4Preview = scenario === 'p4-2d' ? await runP4PreviewScenario() : null;
   const p5 = scenario === 'p5' ? await runP5Scenario() : null;
   const p5Theme = scenario === 'p5-theme' ? await runP5ThemeScenario() : null;
+  const p6 = scenario === 'p6' ? await runP6Scenario() : null;
+  const p6b = scenario === 'p6b' ? await runP6bScenario() : null;
   const scenarioShots =
     p3?.screenshots ??
     p3Pillar?.screenshots ??
@@ -1024,6 +1210,8 @@ async function main(): Promise<void> {
     p4Preview?.screenshots ??
     p5?.screenshots ??
     p5Theme?.screenshots ??
+    p6?.screenshots ??
+    p6b?.screenshots ??
     [];
 
   if (scenario === 'basic') await sleep(500);
@@ -1048,6 +1236,8 @@ async function main(): Promise<void> {
         p4Preview,
         p5,
         p5Theme,
+        p6,
+        p6b,
       },
       null,
       2,

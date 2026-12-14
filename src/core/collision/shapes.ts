@@ -1,6 +1,10 @@
 import { clamp, clamp01 } from '../math';
 
-/** 轴对齐包围盒（世界坐标，单位 m） */
+/**
+ * 轴对齐包围盒（世界坐标，单位 m）。
+ * `obstacleId` 是来源障碍的稳定标识：同一个障碍在连续逻辑步里可能生成位置不同的盒
+ * （摆锤锯、移动块、周期激光），「同一障碍只触发一次」按它判断，而不是按盒对象引用。
+ */
 export interface Aabb {
   readonly minX: number;
   readonly maxX: number;
@@ -8,6 +12,7 @@ export interface Aabb {
   readonly maxY: number;
   readonly minZ: number;
   readonly maxZ: number;
+  readonly obstacleId?: number;
 }
 
 /** 竖直胶囊：水平中心 (x, z)、半径 radius、竖直范围 [bottomY, topY] */

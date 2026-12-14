@@ -1,0 +1,548 @@
+import { describe, expect, it } from 'vitest';
+import { CONFIG } from '../../src/app/config';
+import type { DimensionMode } from '../../src/core/collision/layers';
+import { createRng, randomInt, randomRange } from '../../src/core/rng';
+import { createChunkRuntime, type ChunkRuntime } from '../../src/gameplay/chunks/ChunkRuntime';
+import { ChunkSpawner, type SwitchPlan } from '../../src/gameplay/chunks/ChunkSpawner';
+import type { ChunkDefinition, ChunkObstacleDef } from '../../src/gameplay/chunks/ChunkTypes';
+import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
+import { ChunkWorld } from '../../src/gameplay/chunks/ChunkWorld';
+import { obstacleLanes } from '../../src/gameplay/chunks/obstacles/ObstacleRegistry';
+import { jumpPadFlightDistance } from '../../src/gameplay/jumpMetrics';
+import { laneCenterAt } from '../../src/gameplay/LaneSystem';
+import { PlayerController, type PlayerDeathReason } from '../../src/gameplay/PlayerController';
+import { missileBand } from '../../src/gameplay/projectiles/Missile';
+import {
+  meteorTotalSpeed,
+  ProjectileSpawner,
+  resolveLaunch,
+  type Projectile,
+  type ProjectileKind,
+  type ProjectileLaunch,
+  type ProjectileSpawnContext,
+} from '../../src/gameplay/projectiles/ProjectileSpawner';
+import { RunManager } from '../../src/gameplay/RunManager';
+import { computeSwitchSafetyWindowLength } from '../../src/gameplay/switchSafety';
+
+const DT = CONFIG.loop.fixedDt;
+const SPEED = CONFIG.run.speed;
+const CENTER_X = laneCenterAt(1);
+
+/** 直接构造 chunk（不经校验器）：测试需要摆放校验器会拒绝的密集障碍 */
+function runtimeOf(
+  dimension: DimensionMode,
+  obstacles: readonly ChunkObstacleDef[],
+  startZ = 0,
+  index = 0,
+  length = 40,
+): ChunkRuntime {
+  const definition: ChunkDefinition = {
+    id: `test-${dimension}-${index}`,
+    dimension,
+    length,
+    curve: null,
+    obstacles,
+  };
+  return createChunkRuntime(definition, index, startZ, 0);
+}
+
+function contextOf(
+  playerZ: number,
+  playerSpeed: number,
+  mode: DimensionMode,
+  chunks: readonly ChunkRuntime[] = [],
+  overrides: Partial<ProjectileSpawnContext> = {},
+): ProjectileSpawnContext {
+  return {
+    playerZ,
+    playerSpeed,
+    mode,
+    chunks,
+    stable: true,
+    stumbling: false,
+    playerLane: 1,
+    upcomingSwitch: null,
+    ...overrides,
+  };
+}
+
+interface SimResult {
+  readonly stumbles: number;
+  readonly reason: PlayerDeathReason | null;
+  readonly z: number;
+  readonly maxY: number;
+}
+
+/**
+ * 真实控制器 + ChunkWorld + 飞行物生成器跑一段；act 在每个逻辑步开始时给输入。
+ * 生成器只推进测试里手动摆放的飞行物（stable = false 关闭自动生成）。
+ */
+function simulate(options: {
+  readonly mode?: DimensionMode;
+  readonly laneX?: number;
+  readonly chunks?: readonly ChunkRuntime[];
+  readonly steps?: number;
+  readonly spawner?: ProjectileSpawner;
+  readonly act?: (step: number, player: PlayerController, stumbles: number) => void;
+}): SimResult {
+  const mode = options.mode ?? '3d';
+  const laneX = options.laneX ?? CENTER_X;
+  const world = new ChunkWorld();
+  world.sync(options.chunks ?? []);
+  world.setMode(mode);
+  if (options.spawner !== undefined) world.attach(options.spawner);
+
+  const run = new RunManager();
+  let stumbles = 0;
+  const player = new PlayerController(run, {
+    onStumble: () => {
+      stumbles += 1;
+    },
+  });
+  let maxY = 0;
+  for (let step = 0; step < (options.steps ?? 240); step += 1) {
+    options.spawner?.update(
+      DT,
+      contextOf(player.z, player.forwardSpeed, mode, options.chunks, { stable: false }),
+    );
+    world.update(DT, { x: laneX, z: player.z, grounded: player.isGrounded, bottomY: player.y });
+    options.act?.(step, player, stumbles);
+    run.advance(DT);
+    player.update(DT, { laneX, laneChanging: false, world });
+    maxY = Math.max(maxY, player.y);
+    if (player.isDead) break;
+  }
+  return { stumbles, reason: player.deadReason, z: player.z, maxY };
+}
+
+const LAUNCH: ProjectileLaunch = resolveLaunch(SPEED, 0.5) as ProjectileLaunch;
+/** 玩家从 z = 0 起跑时的会合点 */
+const MEET_Z = SPEED * LAUNCH.leadTime;
+
+/** 摆一个指定类型 / 车道的飞行物，并让真实控制器从 z = 0 跑过去 */
+function runAt(
+  kind: ProjectileKind,
+  lane: number,
+  options: {
+    readonly mode?: DimensionMode;
+    readonly laneX?: number;
+    readonly steps?: number;
+    readonly act?: (step: number, player: PlayerController, stumbles: number) => void;
+  } = {},
+): SimResult {
+  const spawner = new ProjectileSpawner();
+  expect(spawner.spawn(kind, lane, LAUNCH, 0, MEET_Z)).not.toBeNull();
+  return simulate({
+    spawner,
+    mode: options.mode,
+    laneX: options.laneX,
+    steps: options.steps,
+    act: options.act,
+  });
+}
+
+describe('飞行物：生成距离、弹速与预警', () => {
+  it('弹速自适应：距离 ∈ [35, 45]m、弹速 ∈ [20, 28] m/s、预警 ≥ 1.2s', () => {
+    const { spawnMinDistance, spawnMaxDistance, speedMin, speedMax, warnLeadTime } =
+      CONFIG.projectiles;
+    for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+      const launch = resolveLaunch(SPEED, fraction);
+      expect(launch).not.toBeNull();
+      if (launch === null) continue;
+      expect(launch.distance).toBeGreaterThanOrEqual(spawnMinDistance);
+      expect(launch.distance).toBeLessThanOrEqual(spawnMaxDistance);
+      expect(launch.speed).toBeGreaterThanOrEqual(speedMin);
+      expect(launch.speed).toBeLessThanOrEqual(speedMax);
+      expect(launch.leadTime).toBeGreaterThanOrEqual(warnLeadTime - 1e-9);
+      // 距离 = (弹速 + 玩家速度) × 预警时长
+      expect(launch.distance).toBeCloseTo((launch.speed + SPEED) * launch.leadTime, 9);
+    }
+  });
+
+  it('陨石沿斜线下落的合速度也在 20–28 m/s 内', () => {
+    for (const fraction of [0, 0.5, 1]) {
+      const launch = resolveLaunch(SPEED, fraction);
+      expect(launch).not.toBeNull();
+      if (launch === null) continue;
+      const total = meteorTotalSpeed(launch.speed);
+      expect(total).toBeGreaterThanOrEqual(CONFIG.projectiles.speedMin);
+      expect(total).toBeLessThanOrEqual(CONFIG.projectiles.speedMax);
+    }
+  });
+
+  it('玩家速度异常（被挡 / 失败 / 过渡脚本速度）时区间为空，不生成', () => {
+    expect(resolveLaunch(0, 0.5)).toBeNull();
+    expect(resolveLaunch(30, 0.5)).toBeNull();
+  });
+
+  it('空旷世界里按间隔生成：起跑 60m 内不生成，三类都会出现，池不溢出', () => {
+    const spawned: Projectile[] = [];
+    const spawner = new ProjectileSpawner({
+      onSpawn: (projectile) => spawned.push({ ...projectile, warning: { ...projectile.warning } }),
+    });
+    let z = 0;
+    for (let step = 0; step < 120 * 60; step += 1) {
+      spawner.update(DT, contextOf(z, SPEED, '3d'));
+      z += SPEED * DT;
+      expect(spawner.activeCount).toBeLessThanOrEqual(CONFIG.projectiles.poolSize);
+    }
+    expect(spawned.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(spawned.map((projectile) => projectile.kind))).toEqual(
+      new Set(['missile_low', 'missile_high', 'meteor']),
+    );
+    for (const projectile of spawned) {
+      expect(projectile.leadTime).toBeGreaterThanOrEqual(CONFIG.projectiles.warnLeadTime);
+      expect(projectile.speed).toBeGreaterThanOrEqual(CONFIG.projectiles.speedMin);
+      expect(projectile.speed).toBeLessThanOrEqual(CONFIG.projectiles.speedMax);
+      // 起跑保护：生成时玩家已跑过 60m
+      const playerZ = projectile.spawnZ - (projectile.speed + SPEED) * projectile.leadTime;
+      expect(playerZ).toBeGreaterThanOrEqual(CONFIG.projectiles.startGraceDistance);
+      // 预警标在会合点
+      expect(projectile.warning.meetZ).toBeCloseTo(playerZ + SPEED * projectile.leadTime, 6);
+    }
+  });
+
+  it('生成的飞行物在预警时长内与玩家会合', () => {
+    const spawner = new ProjectileSpawner();
+    const projectile = spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z);
+    expect(projectile).not.toBeNull();
+    if (projectile === null) return;
+    let z = 0;
+    let metAt: number | null = null;
+    for (let step = 0; step < 200 && metAt === null; step += 1) {
+      spawner.update(DT, contextOf(z, SPEED, '3d'));
+      z += SPEED * DT;
+      if (projectile.z <= z) metAt = z;
+    }
+    expect(metAt).not.toBeNull();
+    // 会合发生在生成后 leadTime（≥ 1.2s），会合点与预警标的位置一致
+    expect(metAt ?? 0).toBeCloseTo(MEET_Z, 0);
+    expect(projectile.elapsed).toBeGreaterThanOrEqual(CONFIG.projectiles.warnLeadTime - DT);
+  });
+});
+
+describe('飞行物：会合区安全（不与固定障碍重叠成必死组合）', () => {
+  /** 把生成器直接推进到「冷却结束」并尝试一次，返回这次生成的飞行物（没有则 null） */
+  function attempt(
+    chunks: readonly ChunkRuntime[],
+    overrides: Partial<ProjectileSpawnContext> = {},
+  ): Projectile | null {
+    const spawned: Projectile[] = [];
+    const spawner = new ProjectileSpawner({ onSpawn: (projectile) => spawned.push(projectile) });
+    spawner.update(
+      CONFIG.projectiles.intervalMin + 0.1,
+      contextOf(100, SPEED, '3d', chunks, overrides),
+    );
+    return spawned[0] ?? null;
+  }
+
+  const MEET = 100 + SPEED * CONFIG.projectiles.warnLeadTime;
+  /** 从 100m 起的一段 chunk：z 写相对 chunk 起点的值 */
+  const around = (dimension: DimensionMode, obstacles: readonly ChunkObstacleDef[]): ChunkRuntime =>
+    runtimeOf(dimension, obstacles, 100);
+
+  it('会合区（前 before / 后 after）内同车道有固定障碍时不在该车道生成', () => {
+    // 障碍落在所有类型的最小区间 [MEET − 4.3, MEET + 4.7] 内：任何类型都不会选这条车道
+    const blocked = attempt([around('3d', [{ type: 'guardrail', lane: 1, z: MEET - 100 }])]);
+    expect(blocked).not.toBeNull();
+    expect(blocked?.lane).not.toBe(1);
+
+    // 障碍在所有类型的最大区间之外：优先在玩家所在车道生成
+    const free = attempt([around('3d', [{ type: 'guardrail', lane: 1, z: MEET - 100 - 8 }])]);
+    expect(free?.lane).toBe(1);
+  });
+
+  it('随机摆放障碍：每次生成的会合区里，同车道都没有固定障碍', () => {
+    for (let seed = 1; seed <= 30; seed += 1) {
+      const rng = createRng(seed);
+      const defs: ChunkObstacleDef[] = Array.from({ length: 8 }, () => ({
+        type: 'guardrail',
+        lane: randomInt(rng, 0, 2),
+        z: randomRange(rng, 4, 36),
+      }));
+      const chunks = [runtimeOf('3d', defs, 100, 0), runtimeOf('3d', defs, 140, 1)];
+      const spawned: Projectile[] = [];
+      const spawner = new ProjectileSpawner(
+        { onSpawn: (projectile) => spawned.push({ ...projectile }) },
+        seed,
+      );
+      let z = 100;
+      for (let step = 0; step < 6 * 60; step += 1) {
+        spawner.update(DT, contextOf(z, SPEED, '3d', chunks));
+        z += SPEED * DT;
+      }
+      expect(spawned.length, `seed ${seed}`).toBeGreaterThan(0);
+      for (const projectile of spawned) {
+        const { before, after } = CONFIG.projectiles.clearance[projectile.kind];
+        for (const chunk of chunks) {
+          for (const obstacle of chunk.obstacles) {
+            if (obstacle.lane !== projectile.lane) continue;
+            const overlaps =
+              obstacle.end + CONFIG.player.radius > projectile.meetZ - before &&
+              obstacle.start - CONFIG.player.radius < projectile.meetZ + after;
+            expect(overlaps, `seed ${seed} ${projectile.kind} lane ${projectile.lane}`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('全宽障碍让所有车道都不生成', () => {
+    expect(attempt([around('3d', [{ type: 'low_bar', lane: null, z: MEET - 100 }])])).toBeNull();
+  });
+
+  it('弹跳板的飞行区也算占位：会合点落在落地点之前不生成', () => {
+    const pad = around('3d', [{ type: 'jump_pad', lane: 1, z: MEET - 100 - 12 }]);
+    expect(attempt([pad])?.lane).not.toBe(1);
+  });
+
+  it('2D 下所有车道的障碍都投影到中道：任何车道的障碍都会阻止生成', () => {
+    const spawned = attempt([around('2d', [{ type: 'guardrail', lane: 0, z: MEET - 100 }])], {
+      mode: '2d',
+    });
+    expect(spawned).toBeNull();
+  });
+
+  it('密集障碍的 2D 轨道上始终不生成', () => {
+    let spawned = 0;
+    const spawner = new ProjectileSpawner({ onSpawn: () => (spawned += 1) });
+    const chunks: ChunkRuntime[] = [];
+    for (let i = 0; i < 20; i += 1) {
+      chunks.push(
+        runtimeOf(
+          '2d',
+          [3, 8, 13, 18, 23, 28, 33, 38].map((z) => ({ type: 'guardrail', lane: 1, z })),
+          i * 40,
+          i,
+        ),
+      );
+    }
+    let z = 0;
+    for (let step = 0; step < 60 * 60; step += 1) {
+      spawner.update(DT, contextOf(z, SPEED, '2d', chunks));
+      z += SPEED * DT;
+    }
+    expect(spawned).toBe(0);
+  });
+
+  it('换维切点到落地安全窗之间不生成', () => {
+    const plan: SwitchPlan = { distance: MEET - 8, mode: '2d', adjustment: 'normal' };
+    expect(attempt([], { upcomingSwitch: plan })).toBeNull();
+    const far: SwitchPlan = { distance: MEET + 60, mode: '2d', adjustment: 'normal' };
+    expect(attempt([], { upcomingSwitch: far })).not.toBeNull();
+  });
+
+  it('维度过渡中 / 受击恢复中不生成', () => {
+    expect(attempt([], { stable: false })).toBeNull();
+    expect(attempt([], { stumbling: true })).toBeNull();
+  });
+
+  it('对象池：池满不再生成，飞行物结束后槽位复用', () => {
+    const spawner = new ProjectileSpawner();
+    for (let i = 0; i < CONFIG.projectiles.poolSize; i += 1) {
+      expect(spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z)).not.toBeNull();
+    }
+    expect(spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z)).toBeNull();
+    expect(spawner.activeCount).toBe(CONFIG.projectiles.poolSize);
+
+    let z = 0;
+    for (let step = 0; step < 10 * 60; step += 1) {
+      spawner.update(DT, contextOf(z, SPEED, '3d', [], { stable: false }));
+      z += SPEED * DT;
+    }
+    expect(spawner.activeCount).toBe(0);
+    expect(spawner.spawn('meteor', 0, LAUNCH, z, z + MEET_Z)).not.toBeNull();
+  });
+
+  it('正式轨道（清单 + 换维排期）上生成的每个飞行物，会合区里同车道都没有固定障碍，也不落在切点禁区', () => {
+    for (const seed of [1, 2, 3]) {
+      const spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST, seed });
+      const violations: string[] = [];
+      let spawned = 0;
+      let mode: DimensionMode = '3d';
+      const radius = CONFIG.player.radius;
+      const projectiles = new ProjectileSpawner(
+        {
+          onSpawn: (projectile) => {
+            spawned += 1;
+            const { before, after } = CONFIG.projectiles.clearance[projectile.kind];
+            const zoneStart = projectile.meetZ - before;
+            const zoneEnd = projectile.meetZ + after;
+            for (const chunk of spawner.chunks) {
+              for (const obstacle of chunk.obstacles) {
+                const lanes = obstacleLanes(obstacle.def);
+                const inLane =
+                  mode === '2d' || lanes.includes(null) || lanes.includes(projectile.lane);
+                if (!inLane) continue;
+                const end =
+                  obstacle.kind === 'jump_pad'
+                    ? obstacle.end + radius + jumpPadFlightDistance()
+                    : obstacle.end;
+                if (end + radius > zoneStart && obstacle.start - radius < zoneEnd) {
+                  violations.push(
+                    `${projectile.kind}@${projectile.lane} 会合 ${projectile.meetZ.toFixed(1)} 与 ${chunk.definition.id} 的 ${obstacle.kind}@${obstacle.z.toFixed(1)} 重叠`,
+                  );
+                }
+              }
+            }
+            const plan = spawner.upcomingSwitch;
+            if (plan !== null) {
+              const windowEnd = plan.distance + computeSwitchSafetyWindowLength(SPEED, plan.mode);
+              if (
+                zoneEnd > plan.distance - CONFIG.projectiles.switchMargin &&
+                zoneStart < windowEnd
+              ) {
+                violations.push(
+                  `${projectile.kind} 会合 ${projectile.meetZ.toFixed(1)} 落在切点 ${plan.distance} 禁区`,
+                );
+              }
+            }
+          },
+        },
+        seed,
+      );
+
+      let z = 0;
+      for (let step = 0; step < 6000; step += 1) {
+        spawner.update(z);
+        const plan = spawner.upcomingSwitch;
+        const switched = spawner.consumeSwitch(z);
+        if (switched !== null) mode = switched;
+        projectiles.update(DT, contextOf(z, SPEED, mode, spawner.chunks, { upcomingSwitch: plan }));
+        z += SPEED * DT;
+      }
+      expect(spawned, `seed ${seed}`).toBeGreaterThan(5);
+      expect(violations, `seed ${seed}`).toEqual([]);
+    }
+  });
+});
+
+describe('飞行物：躲法', () => {
+  /** 会合点前 distance 米起跳 */
+  const jumpAt = (distance: number) => ({
+    act: (_step: number, player: PlayerController) => {
+      if (player.z >= MEET_Z - distance && player.isGrounded) player.requestJump();
+    },
+  });
+  /** 会合点前 distance 米按一次滑铲（0.6s ≈ 6.6m） */
+  const slideAt = (distance: number) => {
+    let pressed = false;
+    return {
+      act: (_step: number, player: PlayerController) => {
+        if (!pressed && player.z >= MEET_Z - distance) {
+          player.requestSlide();
+          pressed = true;
+        }
+      },
+    };
+  };
+
+  it('导弹：站着挨打（Stumble），滑铲或跳跃都能躲开（低空 / 高空都一样）', () => {
+    for (const kind of ['missile_low', 'missile_high'] as const) {
+      const standing = runAt(kind, 1);
+      expect(standing.stumbles, kind).toBe(1);
+      expect(standing.reason, kind).toBeNull();
+
+      const slid = runAt(kind, 1, slideAt(3));
+      expect(slid.stumbles, `${kind} 滑铲`).toBe(0);
+      expect(slid.reason, `${kind} 滑铲`).toBeNull();
+
+      const jumped = runAt(kind, 1, jumpAt(4));
+      expect(jumped.stumbles, `${kind} 跳跃`).toBe(0);
+      expect(jumped.reason, `${kind} 跳跃`).toBeNull();
+    }
+  });
+
+  it('导弹判定盒：都在滑铲高度之上、单跳能越过的高度之内', () => {
+    for (const kind of ['missile_low', 'missile_high'] as const) {
+      const band = missileBand(kind);
+      const top = band.bottom + band.height;
+      expect(band.bottom, kind).toBeGreaterThan(CONFIG.player.slideHeight);
+      // 首跳最高点 2.2m：起跳后脚底高于盒顶的时间窗口要够宽（≥ 0.3s）
+      const g = CONFIG.jump.gravity;
+      const v = CONFIG.jump.firstJumpSpeed;
+      const discriminant = v * v - 2 * g * top;
+      expect(discriminant, kind).toBeGreaterThan(0);
+      const airtime = (2 * Math.sqrt(discriminant)) / g;
+      expect(airtime, kind).toBeGreaterThanOrEqual(0.3);
+    }
+  });
+
+  it('陨石：落点圈内站着挨打；跳过或换到别的车道都无伤', () => {
+    const standing = runAt('meteor', 1);
+    expect(standing.stumbles).toBe(1);
+
+    const jumped = runAt('meteor', 1, {
+      act: (_step, player) => {
+        if (player.z >= MEET_Z - 5 && player.isGrounded) player.requestJump();
+      },
+    });
+    expect(jumped.stumbles).toBe(0);
+
+    const otherLane = runAt('meteor', 1, { laneX: laneCenterAt(0) });
+    expect(otherLane.stumbles).toBe(0);
+  });
+
+  it('陨石飞行途中没有判定，落地后冲击波持续 impactDuration', () => {
+    const spawner = new ProjectileSpawner();
+    const meteor = spawner.spawn('meteor', 1, LAUNCH, 0, MEET_Z);
+    expect(meteor).not.toBeNull();
+    if (meteor === null) return;
+    const world = new ChunkWorld();
+    world.setMode('3d');
+    world.attach(spawner);
+
+    let flyingSteps = 0;
+    let impactSteps = 0;
+    for (let step = 0; step < 200; step += 1) {
+      spawner.update(DT, contextOf(0, SPEED, '3d', [], { stable: false }));
+      world.update(DT, { x: CENTER_X, z: 0, grounded: true, bottomY: 0 });
+      const hazards = world.hazards.length;
+      if (meteor.phase === 'flying') {
+        expect(hazards).toBe(0);
+        flyingSteps += 1;
+      } else if (meteor.active) {
+        expect(hazards).toBe(1);
+        impactSteps += 1;
+      }
+    }
+    expect(flyingSteps * DT).toBeGreaterThanOrEqual(CONFIG.projectiles.warnLeadTime - DT);
+    expect(impactSteps * DT).toBeCloseTo(CONFIG.projectiles.meteor.impactDuration, 1);
+    expect(meteor.active).toBe(false);
+  });
+
+  it('2D 投影：侧车道的导弹在 2D 下收拢到中道，会命中中道的玩家', () => {
+    const hit = runAt('missile_low', 0, { mode: '2d', laneX: CENTER_X });
+    expect(hit.stumbles).toBe(1);
+    // 3D 下侧车道的导弹碰不到中道的玩家
+    const miss = runAt('missile_low', 0, { mode: '3d', laneX: CENTER_X });
+    expect(miss.stumbles).toBe(0);
+  });
+
+  it('同一个飞行物只触发一次；恢复期再被另一个命中判「连续受击」失败', () => {
+    const once = runAt('missile_low', 1, { steps: 360 });
+    expect(once.stumbles).toBe(1);
+    expect(once.reason).toBeNull();
+
+    const spawner = new ProjectileSpawner();
+    spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z);
+    let second = false;
+    const twice = simulate({
+      spawner,
+      act: (_step, player, stumbles) => {
+        if (stumbles === 1 && !second) {
+          second = true;
+          // 受击恢复中（速度很低）：6m 外再来一枚
+          spawner.spawn(
+            'missile_low',
+            1,
+            { distance: 6, speed: 20, leadTime: 0.2 },
+            player.z,
+            player.z + 2,
+          );
+        }
+      },
+    });
+    expect(twice.reason).toBe('secondHit');
+  });
+});

@@ -145,7 +145,10 @@ describe('2D 侧视速度线布局（SideSpeedLines，纯函数）', () => {
   it('全部落在画面上部高度带：高于任何障碍与角色二段跳的最高头顶，且在画面顶边以内', () => {
     const obstacleTop = Math.max(
       CONFIG.obstacle.ironFrameHeight,
-      CONFIG.obstacle.pillarHeight,
+      CONFIG.obstacle.pillarShortHeight,
+      CONFIG.obstacle.pillarTallHeight,
+      CONFIG.obstacle.phaseWall.upperTop,
+      CONFIG.obstacle.saw.pivotHeight,
       CONFIG.obstacle.lowBarBottom + CONFIG.obstacle.lowBarHeight,
       CONFIG.obstacle.guardrailBottom + CONFIG.obstacle.guardrailHeight,
     );

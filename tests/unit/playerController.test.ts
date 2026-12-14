@@ -15,6 +15,7 @@ const FLAT_WORLD: CollisionWorld = {
   solids: [],
   hazards: [],
   lethalHazards: [],
+  triggers: [],
 };
 
 function createRig(): { run: RunManager; player: PlayerController } {
@@ -105,6 +106,7 @@ describe('滑铲（一次性动作）', () => {
       },
       hazards: [],
       lethalHazards: [],
+      triggers: [],
     };
 
     const { run, player } = createRig();
@@ -130,6 +132,7 @@ describe('滑铲（一次性动作）', () => {
       solids: [bar],
       hazards: [],
       lethalHazards: [bar],
+      triggers: [],
     };
 
     let hits = 0;
@@ -166,6 +169,7 @@ describe('滑铲（一次性动作）', () => {
       solids: [],
       hazards: [lowHazard],
       lethalHazards: [],
+      triggers: [],
     };
 
     let slidingStumbles = 0;
@@ -199,6 +203,7 @@ describe('滑铲（一次性动作）', () => {
       solids: [],
       hazards: [frame],
       lethalHazards: [],
+      triggers: [],
     };
 
     let frameStumbles = 0;
@@ -220,6 +225,7 @@ describe('滑铲（一次性动作）', () => {
       solids: [],
       hazards: [rail],
       lethalHazards: [],
+      triggers: [],
     };
 
     let railStumbles = 0;
@@ -244,6 +250,7 @@ describe('实体阻挡', () => {
     solids: [pillar],
     hazards: [],
     lethalHazards: [],
+    triggers: [],
   };
 
   it('实体挡住后玩家 z 停住、前进速度为 0；变道后恢复前进', () => {
@@ -272,6 +279,7 @@ describe('实体阻挡', () => {
       solids: [pillar],
       hazards: [pillar],
       lethalHazards: [],
+      triggers: [],
     };
 
     const { run, player } = createRig();
@@ -317,6 +325,7 @@ describe('变道与操作叠加', () => {
       solids: [],
       hazards: [hazard],
       lethalHazards: [],
+      triggers: [],
     };
 
     const run = new RunManager();
@@ -361,6 +370,7 @@ describe('扫掠碰撞', () => {
       solids: [],
       hazards: [thinHazard],
       lethalHazards: [],
+      triggers: [],
     };
 
     const run = new RunManager();
@@ -387,6 +397,7 @@ describe('扫掠碰撞', () => {
       solids: [sideObstacle],
       hazards: [sideObstacle],
       lethalHazards: [],
+      triggers: [],
     };
 
     const { run, player } = createRig();
@@ -404,6 +415,7 @@ describe('过渡保护期物理语义（坠落仍结算）', () => {
       solids: [],
       hazards: [],
       lethalHazards: [],
+      triggers: [],
     };
     const run = new RunManager();
     const player = new PlayerController(run);
@@ -422,6 +434,7 @@ describe('过渡保护期物理语义（坠落仍结算）', () => {
       solids: [pillar],
       hazards: [],
       lethalHazards: [],
+      triggers: [],
     };
     const run = new RunManager();
     const player = new PlayerController(run);

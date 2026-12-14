@@ -1,7 +1,7 @@
 # 技术设计（TECH_DESIGN）
 
 > 《折界跑酷 / Dimension Dash》的架构说明与关键实现取舍。
-> P5 第一段已落码（chunk 数据管线 + 中心线缓弯，占位外观）；主题外观、计分、UI、音效在本文件增量补充。
+> P5 第一段与第二段均已落码并提交（`138f29b` / `6f63431`）；计分、UI、音效在本文件增量补充。
 > 阶段定义见 `docs/PHASES.md`，文件规范见 `docs/FILE_STRUCTURE.md`，数值依据见 `docs/BALANCE.md`，
 > chunk JSON 格式见 `docs/CHUNK_FORMAT.md`。
 
@@ -95,17 +95,21 @@ P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与
 | 层        | 2D  | 3D  | 语义                                 |
 | --------- | --- | --- | ------------------------------------ |
 | `world`   | ✓   | ✓   | 实体阻挡：地面、天花板、低梁、立柱   |
-| `hazard`  | ✓   | ✓   | 命中触发 Stumble（立柱则接触即失败） |
-| `trigger` | ✓   | ✓   | 触发区域（P6 起）                    |
-| `pickup`  | ✓   | ✓   | 金币 / 星星（P6）                    |
+| `hazard`  | ✓   | ✓   | 命中触发 Stumble（实体 + hazard 则接触即失败） |
+| `trigger` | ✓   | ✓   | 触发区域：弹跳板（P6）               |
+| `pickup`  | ✓   | ✓   | 金币 / 星星（P6 第二段）             |
 | `phase2d` | ✓   | —   | 2D 相位墙（P6，下带 / 上带）         |
 | `phase3d` | —   | ✓   | 3D 相位墙（P6）                      |
 
-矩阵不是「层 × 层」互斥表，而是「该层在哪个维度激活、命中后的语义」。
-`solid / hazard / lethal` 三个列表由 chunk 运行时（`ChunkRuntime` 预计算、`ChunkWorld` 按当前模式合并）按层规则拆出；
-`?track=debug` 时仍由 P3 的临时调试轨道提供。
-**碰撞层与维度切换解耦**：P4 切换维度时只切输入与相机，不改碰撞层的激活集合；
-`phase2d / phase3d` 的激活在 P6 实现。
+矩阵不是「层 × 层」互斥表，而是「该层在哪个维度激活、命中后的语义」（`blocking / hazard / pickup / trigger` 四个标志）。
+`solids / hazards / lethalHazards / triggers` 四个列表由 `ChunkWorld` 每步从激活 chunk 的障碍实例收集
+（静态障碍的盒创建时算好，动态障碍每步按世界时间 / 玩家探针推进）；
+`?track=debug` 时仍由 P3 的临时调试轨道提供（同一套障碍实例，只是来源不同）。
+**碰撞层与维度切换解耦**：切换维度时只切输入与相机，不改碰撞层的激活集合；
+`phase2d / phase3d` 的激活由 `ChunkWorld.setMode(mode)` 按 `isLayerActiveInDimension` 过滤。
+
+盒可以带 `obstacleId`（来源障碍的稳定标识 = `chunk.index × 64 + chunk 内序号`）：动态障碍每步生成的新盒
+靠它被认成「同一个障碍」，见 §6.1。
 
 ---
 
@@ -239,7 +243,7 @@ P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与
 
 P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完全由 chunk 驱动：`ChunkView` 按
 `chunk.index % 16` 复用槽位，每个槽位是一段沿中心线铺设的路面 ribbon 加实例化装饰，障碍由
-`ObstacleVisualFactory` 创建；主题化外观（调色板 / 路侧 / 远景 / 路面细节）由 `ThemeManager` +
+`ObstacleViewFactory` 创建；主题化外观（调色板 / 路侧 / 远景 / 路面细节）由 `ThemeManager` +
 `src/render/themes/` 提供。
 
 | 元素     | 做法                                                                                           |
@@ -253,7 +257,7 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
 | 路面细节 | 贴地 overlay ribbon（`y = groundY + 0.006`，材质 `polygonOffset -1`，虚线 / 速度带为 `-2` 保持最高对比度）；纹理是纯代码生成的 `DataTexture`（512² RGBA、Repeat、mipmap、sRGB，不依赖 canvas / DOM），UV 的 `u` 跨地板宽 0→1、`v = z / 30` 取**绝对 z** → 相邻 chunk 无缝 |
 | 路侧元素 | 绝对 z 每 10m 一个槽位、左右各一个，`|offset| ∈ [10, 13]` 沿中心线法向摆放（10m 起保证 3D 下不贴脸），缩放 0.8–1.25；由 chunk 序号 + 槽位序号派生的确定性随机数决定是否摆放（25% 留空）与类型；每类元素一个 `InstancedMesh`，几何 / 材质随 chunk 所属主题切换 |
 | 远景层   | 每主题 2–3 层剪影（YZ 平面几何），每层 4 个 mesh（±X 两侧各两份副本）；`wrap = (parallax·cameraZ) mod L`、`z0 = cameraZ − L/2 − wrap`（`L = 240`），x = `centerline(cameraZ) ± offset`；不进雾（颜色已按主题背景预混），靠透明度做主题交叉淡入；2D 下纵向缩放 `BACKDROP_SCALE_2D = 0.3`（正交画面只有约 12.4m 高，不缩放会占满整屏、看不到天际线） |
-| 障碍     | `ObstacleVisualFactory`：共享单位盒 / 单位平面与材质，创建只分配 `Object3D`；根节点放在「中心线 x + 车道偏移」并绕 Y 旋转中心线切线角，碰撞中心与显示严格对齐 |
+| 障碍     | `ObstacleViewFactory`（P6 第一段起，取代 `ObstacleVisual`）：共享单位盒 / 单位平面 / 圆锥 / 圆盘与材质，创建只分配 `Object3D`；根节点放在「中心线 x + 车道偏移」并绕 Y 旋转中心线切线角，碰撞中心与显示严格对齐；动态障碍（激光 / 摆锤 / 移动块 / 崩塌平台）每帧 `update(worldTime)` 同步 |
 
 **主题循环与归属**（`src/render/themes/themeCycle.ts`，纯函数、有单测）：
 
@@ -273,13 +277,19 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
   由 `tests/unit/themeCycle.test.ts` 锁定「每个主题的 2D 天空色都不比 3D 背景暗」。
 - **路侧只属于表现层**：不进碰撞层、不挂裁剪平面、不占用 `|x| < 2` 的中央切片，2D 切片视图下整体隐藏
   （`ChunkView.setView2d`）；2D 相机在 -X 侧，因此 2D 下只看得到 +X 侧远景。
-- **障碍双风格**（`obstaclePalette.ts` + `ObstacleVisual`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光；
+- **障碍双风格**（`obstaclePalette.ts` + `ObstacleView`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光；
   2D 维度 = `MeshBasicMaterial` 扁平纸片 + 白色描边（`EdgesGeometry` 的 `LineSegments` 作为盒体子节点）+ 另一套调色板
-  （致命色仍最醒目）。由 `tests/unit/obstacleDimension.test.ts` 锁定。
-  轻障碍（`iron_frame` / `guardrail`）在 2D **不看车道**：真实几何只有 0.14–0.18m 厚，侧视会退化成细线，
-  而 2D 锁中道后三条车道都会撞上 → 真实几何只在 3D 显示，2D 一律用代理。
-  代理填充材质（`slowFill`）必须写深度：远景层是 `transparent: true`、最后绘制，不写深度会被远景覆盖，
-  只剩白色描边、看不见填充。
+  （致命色仍最醒目：低梁 / 立柱 / 移动块 / 相位墙 / 激光束 / 断崖警示边；轻障碍用黄 / 青绿；弹跳板与崩塌平台用与危险色明显不同的颜色）。
+  由 `tests/unit/obstacleDimension.test.ts` 锁定。
+  **2D 下所有障碍都用切片内侧面的扁平代理**（`userData.part = 'proxy'`，位于 `x = sliceHalfWidth − 0.05`、朝 −X、**一律带白色描边**），
+  真实几何只在 3D 显示：2D 锁中道后三条车道都会撞上，而轻障碍的真实厚度只有 0.14–0.18m，侧视会退化成细线。
+  代理的填充用深色、描边用白色：2D 背景可能是深色远景（霓虹）或浅色纸面（纸雕 / 水墨），只有「深色填充 + 白描边」在两者上都读得出来
+  （2026-12-14 修复：摆锤锯与地刺的代理此前没有描边，在深蓝远景上等于隐身却照样触发 Stumble；由 `obstacleDimension.test.ts` 锁定每个代理都有描边）。
+  相位墙只在自身维度显示（另一个维度下既不阻挡也不显示）。
+  **切点之后 2D 段的障碍在 3D 视图里一律居中显示**（`ObstacleViewFactory.create(..., centered)`：不按车道摆放、移动块不横移），
+  作为「切过去之后的样子」的预告——2D 段在切点前约 190m 就生成好了，若在 3D 里按车道画，玩家会把它当成可以变道躲的 3D 障碍
+  （2026-12-14 用户反馈「左右移动的柱子还没闯过去就转 2D」）。切到 2D 后与碰撞完全一致。
+  断崖 / 崩塌平台在 2D 额外有一块贴在近侧地板侧壁的断面（朝 −X 的单面黑色面 + 警示边）。
 
 **2D 投影与材质级 localClipping**：`renderer.localClippingEnabled = true`，
 `CameraRig` 持有两个法线 ±X 的 Plane，但只赋给**边柱与障碍**材质（`track.post`，以及障碍的 `clipped(...)` 材质：
@@ -292,10 +302,10 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
   `clipKeepMinX = Plane((1, 0, 0), limit - centerX)` 保留 `x >= centerX - limit`，
   合起来只保留 `x ∈ [centerX − limit, centerX + limit]`。法线写反就会保留切片外、裁掉切片内
   （表现为「2D 下没显示的障碍照样撞上」），保留侧由 `tests/unit/cameraRig.test.ts` 锁定。
-- 碰撞投影在数据侧完成：`projectBox2d` 把车道障碍的 x 收到中央车道宽（全宽障碍保持原样），
-  `ChunkRuntime` 同时预计算 3D / 2D 两套盒，`ChunkWorld.setProjected2d(true)` 只切换取哪一套。
-- 显示由 `ObstacleVisual.setView2d` 切换：全宽横梁 / 侧车道立柱 / 轻障碍在 2D 隐藏真实网格、显示全亮扁平面代理
-  （轻障碍拼出「低栏 / 细高框」轮廓并加白色描边，最小可视 z 厚度 0.5m）；中央道立柱直接用真实几何。
+- 碰撞投影在数据侧完成：`projectBox2d` 把车道障碍的 x 收到中央车道宽（全宽障碍保持原样）；
+  `ChunkWorld` 作为 `CollisionSink` 在收集盒时按当前模式投影（`setMode('2d')`），不再预计算两套盒。
+- 显示由 `ObstacleView.setView2d` 切换：2D 隐藏全部真实几何、显示切片内侧面的扁平面代理
+  （轻障碍拼出「低栏 / 细高框」轮廓并加白色描边，最小可视 z 厚度 0.5m）。
 - 裁剪中心跟随中心线（`setClipLimit(halfWidth, centerline(cameraZ))`）：`limit >= clipOpenHalfWidth`（4.5m）时
   两个常数都取 `CLIP_DISABLED = 1e6`（等价不裁剪，3D），2D 下为 `sliceHalfWidth = 2m`；
   平面数量始终为 2，切换不触发 shader 重编译。边柱在 `postOffset = 4.06m`，位于 2D 切片之外，2D 下被裁掉。
@@ -331,11 +341,11 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
 - **2D 速度参照**：车道虚线（3m）+ 速度带（4m）+ 近侧地板侧壁 + +X 侧远景剪影 + 2D 侧视速度线；
   边柱在切片外被裁掉、路侧元素在 2D 整体隐藏；2D 视差仍留到 P8。
 - **2D 投影与可读性代理**：A/B/C 三车道的横向障碍在 2D 下都投影到中央道：
-  `ChunkWorld.setProjected2d` 在 3D / 2D 两套预计算盒之间切换，碰撞数组与显示代理共用同一份投影。
-  全宽横梁 / 侧车道立柱 / 轻障碍在 2D 隐藏真实网格，显示全亮扁平面代理；中央道立柱直接用真实几何。
-  **凡是 2D 下会参与碰撞的障碍都必须有可见代理**（轻障碍不看车道，一律代理），否则会出现「没显示却撞上」。
-  断崖是地面顶面上的洞，2D 正交侧视下顶面收成一条边，洞与红色前后沿都不可见，因此在近侧
-  地板侧壁加一块朝 -X 的单面黑色断面 + 红色上沿 / 竖边。P6 的 ObstacleView 沿用这套规则。
+  `ChunkWorld.setMode` 决定收集盒时是否投影，碰撞数组与显示代理共用同一份投影规则。
+  2D 下所有障碍都显示切片内侧面的扁平面代理，真实几何全部隐藏。
+  **凡是 2D 下会参与碰撞的障碍都必须有可见代理**，否则会出现「没显示却撞上」。
+  断崖 / 崩塌平台是地面顶面上的洞，2D 正交侧视下顶面收成一条边，洞与红色前后沿都不可见，因此在近侧
+  地板侧壁加一块朝 -X 的单面黑色断面 + 红色上沿 / 竖边。
 - 侧车道装饰与障碍在 P5 / P6 继续走同一套投影约定。
 
 ### 5.6 HUD 与预警
@@ -352,8 +362,8 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
 
 ## 6. Chunk 系统（P5 第一段已落码）
 
-数据流：`data/index.ts` 清单 → `validateChunk`（构造时校验一次）→ `ChunkRuntime`（中心线 + 3D/2D 两套碰撞盒）
-→ `ChunkWorld`（按当前模式合并成 `CollisionWorld`）→ `PlayerController` / `ChunkView` 只读。
+数据流：`data/index.ts` 清单 → `validateChunk`（构造时做规则校验）→ `ChunkRuntime`（中心线 + 障碍运行时实例）
+→ `ChunkWorld`（每步推进动态障碍、按当前模式收集成 `CollisionWorld`）→ `PlayerController` / `ChunkView` 只读。
 
 - **生成**：`ChunkSpawner` 维持玩家前方约 190m（`chunk.lookAheadDistance`，约 5–9 个 chunk）、
   身后 40m 回收（`recycleBehindDistance`，至少留 1 个 chunk）。选池规则：同模式、不重复上一个 id、
@@ -362,17 +372,82 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
   端点切线斜率取 `entrySlope / exitSlope`。`centerlineX(z)` 在 chunk 边界处连续、斜率连续；
   渲染、相机、裁剪、风线与碰撞全部走同一条中心线：`worldX = centerlineX(z) + laneOffset`。
   斜率上限 `maxSlope = 0.2`（约 11.3°）、单段横移上限 `maxShift = 6m`；**2D / safe chunk 禁止带 `curve`**。
-- **碰撞**：障碍坐标是「相对中心线的车道偏移 + 世界前进轴 z」，`obstacleGeometry` 一次算出 3D 与 2D 两套盒
-  （2D 把车道障碍收到中央车道宽），玩家碰撞只读 `ChunkWorld` 的 `groundHeightAt / solids / hazards / lethalHazards`。
-  断崖（`gap`）表现为 `groundHeightAt` 的空窗，不进碰撞列表。
+- **碰撞**：障碍坐标是「相对中心线的车道偏移 + 世界前进轴 z」。`ChunkWorld` 实现 `CollisionSink`：
+  每个逻辑步先 `update(dt, probe)`（推进世界时间与动态障碍），再在访问 `solids / hazards / lethalHazards / triggers`
+  时从激活 chunk 的障碍实例收集盒（2D 模式下车道障碍投影到中央车道宽；相位层按模式过滤）。
+  断崖（`gap`）与崩塌平台（`crumble`）表现为 `groundHeightAt` 的空窗，不进碰撞列表。
 - **换维**：切点吸附到真实 chunk 边界，且必须落在出口斜率为 0 的直线边界（否则先补衔接 chunk）；
   切点前净空靠追加 6.6m 无障碍进场段、切点后净空靠剔除落地窗内障碍，**由构造保证**而非选点扫描。详见 §5.1。
 - **可复现**：固定种子；同一种子 `reset(startDistance)` 后 chunk 序列与切点完全可复现（无 `Math.random()`），重开回到同一条轨道。
 - **空轨模式**：`new ChunkSpawner({ manifest, empty: true })` 只生成 20m 无障碍直线 chunk（`?track=debug` 用）。
-- 第二段（已落码）：三种主题外观、路侧元素、远景与路面细节见 §5.4；对象复用上，当前每个 chunk 新建运行时，
+- 第二段（已提交并推送 `6f63431`）：三种主题外观、路侧元素、远景与路面细节见 §5.4；对象复用上，当前每个 chunk 新建运行时，
   回收靠数组移出，`ChunkView` 槽位复用几何体，路侧用每槽位实例化网格。
 
 JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
+
+### 6.1 障碍运行时与无头求解（P6 第一段）
+
+**每类障碍一个文件**（`src/gameplay/chunks/obstacles/`）：字段校验（`parseParams`）、判定体、行为与路线属性
+（占位半长 / 通过动作 / 占用车道）都在类型文件里，`ObstacleRegistry` 做类型 → 实现的映射。
+类型专属字段的缺省值来自 `CONFIG.obstacle`；`ObstacleDefinition.create` 产出 `ObstacleRuntime`：
+
+| 成员                         | 作用                                                                                                     |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `id` / `def` / `kind` / `lane` / `z` / `depth` | 稳定标识、原始定义与摆放；`def` 供表现层与求解器取类型专属参数                         |
+| `start` / `end`              | 沿 z 的占位区间（摆锤锯含摆动幅度）：换维安全窗与校验器的出入口净空都用它                               |
+| `step(dt, time, probe)`      | 推进内部状态：周期量（激光 / 摆锤 / 移动块）是 `time` 的纯函数；崩塌平台按玩家探针触发                   |
+| `collect(sink, mode)`        | 把当前碰撞盒写入收集器（带层与 `obstacleId`）；相位墙自己按 `mode` 决定是否写入                         |
+| `isGroundMissing(z)`         | `gap` 恒无地面；`crumble` 塌陷后无地面                                                                   |
+
+- **动态障碍**：
+  - `laser_gate`：`period` 缺省常亮；周期激光按 `onRatio` 点亮，点亮前 0.4s 进入预警（表现层闪烁），熄灭时没有盒；
+  - `saw`：摆角 `A·sin(2π(t/period + phase))`，锯片中心 `(支点高 − 臂长·cosθ, z + 臂长·sinθ)`，判定盒是圆盘的内接正方形；
+    3D 追尾相机在正后方、锯片法线沿 x，从正后方看是它的侧面，所以 3D 外观做成有厚度的鼓形（厚 0.5m，黄面 + 红边 + 红轴心）
+    并在地面铺红色警示带（长度 = 摆动占位、宽度 = 锯片厚 + 玩家直径），2D 侧视用切片内的摆臂 + 圆盘代理；
+  - `moving_block`：在 `lane` ↔ `laneTo` 之间按余弦缓动横移，盒随 x 更新；
+  - `crumble`：玩家站在平台上 → `shaking`（0.6s）→ `fallen`（3s 无地面）→ `idle`。
+- **「同一障碍只触发一次」**：`PlayerController` 记住上一次命中的盒与 `obstacleId`；同一个障碍只要上一帧或当前帧的胶囊
+  还贴着它（命中时的盒或它当前的盒，各加 0.02m 容差）就不重复触发，离开后 latch 解除。
+  「上一步就已经在这个障碍里」用**上一步的胶囊 × 上一步该障碍的盒**判断（每步快照 hazard 列表）：
+  动态障碍这一步的盒已经移走或移来，用它当前的位置会把「刚被扫到」误判成「早就在里面」而漏掉首次命中。
+- **弹跳板**：`trigger` 层；玩家站在触发盒上即按 `jumpPadLaunchSpeed()` 弹起（`jumpsUsed = 1`，仍可二段跳）。
+- **规则校验 vs 无头求解**：`ChunkValidator` 只做规则层（参数范围、几何自洽、反应净距、弹跳板落地区）；
+  `ChunkSolver` 在一组「进入车道 × 进入状态（落地 / 跳到一半 / 滑到一半）× 三个周期相位」下搜索无伤动作序列
+  （深度优先 + 状态记忆），并把求得的序列交给真实的 `PlayerController` + `ChunkWorld` 回放作为第二重验证。
+  求解器复用运行时障碍实例（碰撞盒与动态行为完全一致），只重写玩家运动学。
+  23 个 chunk 的完整验证约 1.5s，因此只在单测里跑，不在运行时做。
+
+### 6.2 飞行物、拾取物与计分（P6 第二段）
+
+**飞行物**（`src/gameplay/projectiles/`）：
+
+- `ProjectileSpawner`：固定 4 个槽位的对象池。每步先推进在飞的飞行物，再在冷却结束后尝试生成（条件不满足则每 0.2s 重试）。
+  生成参数由 `resolveLaunch(playerSpeed, fraction)` 给出：距离 =（弹速 + 玩家速度）× 1.2s，弹速收窄到 20–26.5 m/s，预警恒为 1.2s。
+- **会合区安全**：会合点前 `clearance.before`、后 `clearance.after` 米内，飞行物所在车道不能有固定障碍
+  （2D 下一律算所有车道；弹跳板算到落地点），也不能落在换维切点前 2m 到落地安全窗结束之间；
+  维度过渡中、受击恢复中、起跑 60m 内不生成。候选顺序：类型随机，车道先试玩家所在车道。数值推导见 `docs/BALANCE.md` §10。
+- **接入碰撞**：`ChunkWorld.attach(source)` 追加与 chunk 无关的碰撞源，重建时与 chunk 障碍一并收集——
+  2D 投影、层激活、`obstacleId` 规则完全一致。飞行物只推 `hazard` 盒，`obstacleId` 从 `PROJECTILE_ID_BASE`（1_000_000）起，
+  与 chunk 障碍 id 不重叠；因此「同一障碍只触发一次」「恢复期再命中判连续受击」自动适用（用户 2026-12-14 确认）。
+- `Missile.ts` / `Meteor.ts`：判定盒的纯函数。陨石飞行途中没有判定，落地后 0.5s 内冲击波有判定。
+- `Warning.ts`：预警数据（轨迹带 / 落点圈）与进度。表现层 `ProjectileView` 按槽位一一对应绘制：
+  3D 下导弹是贴地的红色轨迹带（按中心线采样，弯道上贴着车道）、陨石是落点圈；
+  2D 下飞行物收拢到中道、预警换成切片内侧面的扁平代理（半透明红 + 白色描边）。
+  导弹尾翼高度 = 判定盒高度（低空 / 高空都是 0.45m），「画出来的就是判定的」。
+
+**拾取物**（`src/gameplay/pickups/PickupManager.ts`）：
+
+- 程序化生成（用户 2026-12-14 选择，不写进 chunk JSON）：`generatePickups(chunk)` 按 chunk 序号播种，
+  从障碍的通过动作推出四类排法——跳越弧线（沿首跳抛物线；全宽障碍最高点放星星）、弹跳板弧线（最高点放星星）、
+  滑铲引导线（低梁 / 激光门 / 上带相位墙 / 悬空移动块下方 0.45m）、变道引导线（高柱前斜向相邻车道），再在最长空地放一条直线。
+- 2D chunk 一律生成在中道；最后剔除落在障碍碰撞盒内、彼此小于 1.2m、超出 chunk 的拾取物。
+- `PickupManager.sync(chunks)` 随 chunk 出现 / 回收增删；`update(capsule, mode)` 做收集判定（2D 下 x 投影到中道），只收一次。
+  `PickupView` 用两个实例化网格每帧重写实例矩阵。
+
+**计分**（`src/gameplay/ScoreManager.ts`，纯类）：距离分按玩家实际前进的米数 × 当前倍率累加；金币 / 星星按收集瞬间的倍率计分；
+每 5 颗星倍率 +0.5，封顶 5.0×；总分只增不减。HUD 增加顶部中央总分、右上倍率、左下金币 / 星星计数。
+
+**事件**：`pickup.collected`、`projectile.spawned`。
 
 ---
 
@@ -383,7 +458,14 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 | 过渡实现             | 单台透视相机：转镜沿绕角色圆弧移动，yaw / pitch / projectionMatrix 同时插值；登场只调目标构图 | 参考视频的追尾/侧视机位与「汽车从左侧边缘出场」；3D→2D 0.85s + 1.30s、2D→3D 无转镜 + 1.10s，切点原子切换，避免投影中途登场与角色飞出画面 |
 | 视角关系             | 3D 追尾 ↔ 2D 正交侧视，相差约 90°                                                                      | 同一关卡两个正交视角；2D 是真正的平面                                                                  |
 | 裁剪平面             | 材质级 localClipping，只裁边柱 / 障碍；保留 `normal·p + constant >= 0` 一侧、两平面取交集；平面对象始终复用；3D 关闭裁剪          | 地面厚度与路侧在 2D 必须保留；避免切换时 shader 重编译；保留侧写反会让 2D 障碍「没显示却撞上」                                           |
-| 2D 障碍可见性         | 2D 下会碰撞的障碍必须有可见代理（轻障碍不看车道、一律代理）；代理填充材质写深度          | 2D 锁中道后三条车道都会撞上；远景层 `transparent` 最后绘制，不写深度会只剩描边                                           |
+| 2D 障碍可见性         | 2D 下会碰撞的障碍必须有可见代理（P6 第一段起所有障碍在 2D 都走代理）；代理填充材质写深度          | 2D 锁中道后三条车道都会撞上；远景层 `transparent` 最后绘制，不写深度会只剩描边                                           |
+| 实体类障碍撞上即失败  | 相位墙 / 移动块与立柱一样是 `world` 实体 + `hazard`，接触即「被甩出画面」                         | 实体阻挡 + 只 Stumble 会卡死；与 P3 立柱的规则一致（用户 2026-12-13 确认）                                               |
+| 动态障碍的「同一个障碍」| 按 `obstacleId` 判断；「上一步已在里面」用上一步的盒快照                                       | 动态障碍每步生成新盒，按对象引用判断会重复触发或漏掉首次命中                                                             |
+| 摆锤锯判定盒          | 圆盘的内接正方形（z 半宽 = 半径 / √2）                                                             | 外接正方形会在圆盘四角产生「没碰到却受击」                                                                               |
+| 必死组合的验证        | 规则校验在运行时做；无头求解 + 真实控制器回放只在单测里做                                        | 求解 23 个 chunk 约 1.5s，不适合放进启动路径；清单改动由单测把关                                                         |
+| 飞行物接入碰撞        | 作为 `ChunkWorld` 的附加碰撞源，只推 `hazard` 盒                                                  | 2D 投影、层激活、「同一障碍只触发一次」与固定障碍完全一致，不新增判定路径                                               |
+| 飞行物 2D 显示        | 2D 下收拢到中道，预警换成切片内侧面的代理                                                       | 用户 2026-12-14 选择；与固定障碍的 2D 规则一致，避免「看不见却会受击」                                                     |
+| 拾取物来源            | 程序化生成（按 chunk 障碍推导），不写进 chunk JSON                                               | 用户 2026-12-14 选择；障碍参数在第三段被难度导演 / 主题变体改动时不会失效；剔除规则 + 单测保证不落在障碍里                |
 | 弯道                 | 中心线用三次 Hermite，斜率 ≤ 0.2、单段横移 ≤ 6m；2D / safe 段必须直线                      | 缓弯只做「温和横移」，不引入分叉 / 岔路；渲染、相机、裁剪、碰撞共用一条中心线                    |
 | 2D 锁中道的 x 所有权 | `DimensionManager` 管插值，`LaneSystem` 立即归中                                                       | 切回 3D 不弹回旧车道；收束可单测，不依赖渲染                                                           |
 | 过渡保护             | 只跳过障碍判定，不跳过坠落 / 实体                                                                      | 「过渡保护」不是无敌；3D→2D 2.30s / 2D→3D 1.25s 覆盖转镜 + 登场 + 0.15s 余量                                       |
@@ -404,12 +486,12 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 
 | 入口                        | 说明                                                                                               |
 | --------------------------- | -------------------------------------------------------------------------------------------------- |
-| F1                          | 调试面板：FPS、绘制调用、FOV、yaw / pitch、距离 / 速度 / 车道、x、维度 / 混合、切换点、预警 / 保护、当前 `chunk <id>` / 碰撞体数、当前主题 / 主题过渡进度 |
+| F1                          | 调试面板：FPS、绘制调用、FOV、yaw / pitch、距离 / 速度 / 车道、x、维度 / 混合、切换点、预警 / 保护、当前 `chunk <id>` / 碰撞体数、当前主题 / 主题过渡进度、得分 / 金币 / 星星 / 拾取物数、飞行物数量与明细（类型@车道、距玩家多远、会合点距玩家多远） |
 | `?startDistance=240`        | **仅 dev**：从指定距离起跑，用于验证下一次维度切换；发布构建忽略                                 |
 | `?track=debug`              | 仅 dev：改用 P3 的 22 个调试障碍固定轨道（`ChunkSpawner` 空轨模式）；默认是 chunk 内容            |
 | `?god=1`                    | 仅 dev：不判定障碍（空碰撞世界），用于在浏览器里跑完整条 chunk 轨道；P6 随调试轨道一起删除       |
 | `?forceNoWebGL2=1`          | 仅 dev：WebGL2 兜底页                                                                              |
-| `scripts/smoke-browser.ts`  | `--scenario p3 / p3-pillar / p4 / p4-2d`（自动加 `?track=debug`）；`--scenario p5`（自动加 `?god=1`）校验 chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`--scenario p5-theme`（自动加 `?god=1&startDistance=700`，可用 `--startDistance` 覆盖）校验主题切换 / 过渡中间值 / 三角面数 / 无异常 |
+| `scripts/smoke-browser.ts`  | `--scenario p3 / p3-pillar / p4 / p4-2d`（自动加 `?track=debug`）；`--scenario p5`（自动加 `?god=1`）校验 chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`--scenario p5-theme`（自动加 `?god=1&startDistance=700`，可用 `--startDistance` 覆盖）校验主题切换 / 过渡中间值 / 三角面数 / 无异常；`--scenario p6`（自动加 `?god=1`）每进入一个新 chunk 截一张图，供人工核对 12 类障碍的外观；`--scenario p6b`（自动加 `?god=1`）校验计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图 |
 | `scripts/smoke-throttle.ts` | CPU 降速 6×，验证固定步长钳制                                                                      |
 
 浏览器冒烟测试用无头 Chrome + DevTools 协议（零依赖）；无头环境是软件渲染，FPS 不具参考性。

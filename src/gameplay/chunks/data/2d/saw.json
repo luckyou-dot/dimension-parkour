@@ -1,0 +1,12 @@
+{
+  "id": "2d-saw",
+  "dimension": "2d",
+  "length": 40,
+  "curve": null,
+  "obstacles": [
+    { "type": "saw", "lane": 1, "z": 6 },
+    { "type": "pillar", "lane": 1, "z": 17.5 },
+    { "type": "low_bar", "lane": null, "z": 26.5 },
+    { "type": "guardrail", "lane": 0, "z": 35.5 }
+  ]
+}

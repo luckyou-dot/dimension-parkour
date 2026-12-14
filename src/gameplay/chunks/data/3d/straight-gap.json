@@ -7,7 +7,7 @@
     { "type": "gap", "lane": null, "z": 6 },
     { "type": "pillar", "lane": 0, "z": 16.5 },
     { "type": "pillar", "lane": 2, "z": 16.5 },
-    { "type": "gap", "lane": null, "z": 28 },
-    { "type": "iron_frame", "lane": 1, "z": 38 }
+    { "type": "guardrail", "lane": 1, "z": 23 },
+    { "type": "gap", "lane": null, "z": 33 }
   ]
 }

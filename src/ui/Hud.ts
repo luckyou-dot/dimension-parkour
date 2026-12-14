@@ -21,6 +21,13 @@ export interface HudState {
   readonly dimensionWarning: '3d' | '2d' | null;
   /** 换维预警的调整态：normal 普通 / deferred 已自动避让 */
   readonly dimensionWarningAdjustment: 'normal' | 'deferred';
+  /** 总分（显示时向下取整） */
+  readonly score: number;
+  /** 当前倍率 */
+  readonly multiplier: number;
+  /** 已收集的金币 / 星星数 */
+  readonly coins: number;
+  readonly stars: number;
 }
 
 /** DOM 文本刷新节流：10Hz 足够，避免每帧写 DOM */
@@ -34,6 +41,10 @@ export class Hud {
   private readonly element: HTMLDivElement;
   private readonly distanceValue: HTMLSpanElement;
   private readonly speedValue: HTMLSpanElement;
+  private readonly scoreValue: HTMLSpanElement;
+  private readonly multiplierValue: HTMLSpanElement;
+  private readonly coinValue: HTMLSpanElement;
+  private readonly starValue: HTMLSpanElement;
   private readonly lanePills: HTMLSpanElement[] = [];
   private readonly laneName: HTMLSpanElement;
   private readonly dimensionBadge: HTMLDivElement;
@@ -56,6 +67,21 @@ export class Hud {
     const speedBlock = this.createBlock(TEXTS.hud.speed, TEXTS.hud.units.speed);
     speedBlock.root.classList.add('hud-corner', 'hud-corner-right');
     this.speedValue = speedBlock.value;
+
+    // P6 第二段：顶部中央总分、右上倍率（排在速度下方）、左下金币 / 星星计数
+    const scoreBlock = this.createBlock(TEXTS.hud.score, '');
+    scoreBlock.root.classList.add('hud-score');
+    this.scoreValue = scoreBlock.value;
+
+    const multiplierBlock = this.createBlock(TEXTS.hud.multiplier, TEXTS.hud.units.times);
+    multiplierBlock.root.classList.add('hud-multiplier');
+    this.multiplierValue = multiplierBlock.value;
+    speedBlock.root.append(multiplierBlock.root);
+
+    const pickupBlock = document.createElement('div');
+    pickupBlock.className = 'hud-pickups';
+    this.coinValue = this.createPickupItem(pickupBlock, 'is-coin', TEXTS.hud.coins);
+    this.starValue = this.createPickupItem(pickupBlock, 'is-star', TEXTS.hud.stars);
 
     const laneBlock = document.createElement('div');
     laneBlock.className = 'hud-lane';
@@ -110,7 +136,15 @@ export class Hud {
     this.dimensionFlashText.className = 'hud-dimension-flash-text';
     this.dimensionFlash.append(this.dimensionFlashText);
 
-    this.element.append(distanceBlock.root, speedBlock.root, laneBlock, hint, this.dimensionBadge);
+    this.element.append(
+      distanceBlock.root,
+      speedBlock.root,
+      scoreBlock.root,
+      pickupBlock,
+      laneBlock,
+      hint,
+      this.dimensionBadge,
+    );
     parent.append(this.element, this.dimensionFlash);
   }
 
@@ -137,6 +171,11 @@ export class Hud {
     this.speedValue.textContent = state.speed.toFixed(1);
     this.speedValue.classList.toggle('is-blocked', state.blocked);
     this.speedValue.classList.toggle('is-stumbling', state.stumbling && !state.blocked);
+
+    this.scoreValue.textContent = Math.floor(state.score).toString();
+    this.multiplierValue.textContent = state.multiplier.toFixed(1);
+    this.coinValue.textContent = state.coins.toString();
+    this.starValue.textContent = state.stars.toString();
 
     for (let i = 0; i < this.lanePills.length; i += 1) {
       this.lanePills[i]?.classList.toggle('is-active', i === state.lane);
@@ -184,5 +223,30 @@ export class Hud {
 
     root.append(label, valueLine);
     return { root, value };
+  }
+
+  /** 金币 / 星星计数项：色点 + 名称 + 数量 */
+  private createPickupItem(
+    parent: HTMLElement,
+    iconClass: string,
+    labelText: string,
+  ): HTMLSpanElement {
+    const item = document.createElement('span');
+    item.className = 'hud-pickup';
+
+    const icon = document.createElement('i');
+    icon.className = `hud-pickup-icon ${iconClass}`;
+
+    const label = document.createElement('span');
+    label.className = 'hud-label';
+    label.textContent = labelText;
+
+    const value = document.createElement('span');
+    value.className = 'hud-pickup-value';
+    value.textContent = '0';
+
+    item.append(icon, label, value);
+    parent.append(item);
+    return value;
   }
 }

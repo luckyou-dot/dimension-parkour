@@ -6,8 +6,8 @@
   "obstacles": [
     { "type": "low_bar", "lane": null, "z": 5 },
     { "type": "pillar", "lane": 0, "z": 13 },
-    { "type": "guardrail", "lane": 2, "z": 22 },
-    { "type": "low_bar", "lane": null, "z": 31 },
-    { "type": "iron_frame", "lane": 1, "z": 38.2 }
+    { "type": "guardrail", "lane": 2, "z": 20.5 },
+    { "type": "moving_block", "lane": 1, "z": 29, "laneTo": 0 },
+    { "type": "spike", "lane": 2, "z": 37 }
   ]
 }

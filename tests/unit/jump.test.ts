@@ -10,14 +10,15 @@ const FLAT_WORLD: CollisionWorld = {
   solids: [],
   hazards: [],
   lethalHazards: [],
+  triggers: [],
 };
 
 function createRig(): {
   run: RunManager;
   player: PlayerController;
-  jumps: Array<'first' | 'double'>;
+  jumps: Array<'first' | 'double' | 'pad'>;
 } {
-  const jumps: Array<'first' | 'double'> = [];
+  const jumps: Array<'first' | 'double' | 'pad'> = [];
   const run = new RunManager();
   const player = new PlayerController(run, {
     onJump: (kind) => jumps.push(kind),
@@ -115,6 +116,7 @@ describe('跳跃', () => {
       solids: [],
       hazards: [],
       lethalHazards: [],
+      triggers: [],
     };
     const run = new RunManager();
     const player = new PlayerController(run);
@@ -141,6 +143,7 @@ describe('跳跃', () => {
       solids: [],
       hazards: [],
       lethalHazards: [],
+      triggers: [],
     };
     const run = new RunManager();
     const player = new PlayerController(run);

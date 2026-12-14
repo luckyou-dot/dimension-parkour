@@ -3,14 +3,19 @@ import { lerp } from '../core/math';
 import type { DimensionMode } from '../core/collision/layers';
 import { DimensionManager, type DimensionPhase } from '../gameplay/DimensionManager';
 import { LaneSystem } from '../gameplay/LaneSystem';
+import { PickupManager } from '../gameplay/pickups/PickupManager';
 import { PlayerController, type CollisionWorld } from '../gameplay/PlayerController';
+import { ProjectileSpawner } from '../gameplay/projectiles/ProjectileSpawner';
 import { RunManager, speedRatioAt } from '../gameplay/RunManager';
+import { ScoreManager } from '../gameplay/ScoreManager';
 import { ChunkSpawner, type SwitchAdjustment } from '../gameplay/chunks/ChunkSpawner';
 import { CHUNK_MANIFEST } from '../gameplay/chunks/data';
 import { CameraRig } from '../render/CameraRig';
 import { ChunkView } from '../render/ChunkView';
 import { DebugTrackView } from '../render/DebugTrackView';
+import { PickupView } from '../render/PickupView';
 import { PlayerView } from '../render/PlayerView';
+import { ProjectileView } from '../render/ProjectileView';
 import { Renderer } from '../render/Renderer';
 import { GameScene } from '../render/SceneBuilder';
 import { SideSpeedLines } from '../render/SideSpeedLines';
@@ -70,6 +75,7 @@ const EMPTY_WORLD: CollisionWorld = {
   solids: [],
   hazards: [],
   lethalHazards: [],
+  triggers: [],
 };
 
 /**
@@ -103,6 +109,24 @@ export class App {
     onStumble: () => this.events.emit('player.stumble', { speed: this.run.speed }),
     onDeath: (reason) => this.events.emit('player.death', { distance: this.player.z, reason }),
   });
+  private readonly score = new ScoreManager();
+  private readonly pickups = new PickupManager({
+    onCollect: (pickup) => {
+      if (pickup.kind === 'star') this.score.addStar();
+      else this.score.addCoin();
+      this.events.emit('pickup.collected', {
+        kind: pickup.kind,
+        score: this.score.score,
+        multiplier: this.score.multiplier,
+      });
+    },
+  });
+  private readonly projectiles = new ProjectileSpawner({
+    onSpawn: (projectile) =>
+      this.events.emit('projectile.spawned', { kind: projectile.kind, lane: projectile.lane }),
+  });
+  private readonly projectileView: ProjectileView;
+  private readonly pickupView: PickupView;
   private readonly debugTrack = new DebugTrack();
   private readonly loop: GameLoop;
   private readonly debug: DebugPanel | null;
@@ -136,6 +160,8 @@ export class App {
   private currentDimension: DimensionRenderState = stable3dDimension();
   /** 当前渲染视图是否为 2D 切片视图：在切点原子翻转（不做连续插值） */
   private view2d = false;
+  /** 表现用累计时间（s）：飞行物预警闪烁 / 拾取物自转；不参与判定 */
+  private viewTime = 0;
 
   constructor(appRoot: HTMLElement, uiRoot: HTMLElement) {
     this.ui = new UIRoot(uiRoot);
@@ -148,13 +174,13 @@ export class App {
     this.chunkView = new ChunkView(this.scene.scene, this.cameraRig.clippingPlanes, this.theme.track);
     // 临时调试轨道只渲染一次；仅 `?track=debug` 下创建
     this.debugTrackView = this.useDebugTrack
-      ? new DebugTrackView(
-          this.scene.scene,
-          this.debugTrack.visuals,
-          this.cameraRig.clippingPlanes,
-        )
+      ? new DebugTrackView(this.scene.scene, this.debugTrack.obstacles, this.cameraRig.clippingPlanes)
       : null;
     this.playerView = new PlayerView(this.scene.scene);
+    // P6 第二段：飞行物 / 拾取物外观；飞行物生成器作为碰撞源挂进 chunk 世界（2D 投影规则相同）
+    this.projectileView = new ProjectileView(this.scene.scene, this.cameraRig.clippingPlanes);
+    this.pickupView = new PickupView(this.scene.scene, this.cameraRig.clippingPlanes);
+    this.spawner.world.attach(this.projectiles);
     this.speedLines = new SpeedLines(this.scene.scene);
     this.sideSpeedLines = new SideSpeedLines(this.scene.scene);
     this.input = new Input();
@@ -164,6 +190,7 @@ export class App {
     if (this.startDistance > 0) {
       this.run.warp(this.startDistance);
       this.player.warp(this.startDistance);
+      this.score.warp(this.startDistance);
       this.previousZ = this.startDistance;
       this.currentZ = this.startDistance;
       // 从起跑距离重新生成：保持当前 3D，下一次切 2D 取起跑距离起的正常间隔
@@ -216,9 +243,8 @@ export class App {
       flash: this.dimension.flash,
     };
     // 2D：A/B/C 三车道的横向障碍全部投影到中央 2D 道，碰撞与视觉代理共用同一套投影
-    const projected2d = this.dimension.mode === '2d';
-    this.debugTrack.setProjected2d(projected2d);
-    this.spawner.world.setProjected2d(projected2d);
+    this.debugTrack.setProjected2d(this.dimension.mode === '2d');
+    this.spawner.world.setMode(this.dimension.mode);
 
     // 速度钟始终按速度曲线前进；玩家 z 由 PlayerController 推进。
     // 撞上横梁 / 立柱后由失败慢镜头增长 cameraLead，把角色与障碍甩出画面。
@@ -229,6 +255,28 @@ export class App {
 
     // 2D 锁中道：x 按 0.15s 收束到 0；3D 原样使用 LaneSystem
     const laneX = this.dimension.constrainLaneX(this.lanes.x);
+    // 动态障碍（周期激光 / 摆锤 / 移动块 / 崩塌平台）先于玩家更新；崩塌平台据此判断是否被踩
+    this.world.update?.(dt, {
+      x: laneX,
+      z: this.player.z,
+      grounded: this.player.isGrounded,
+      bottomY: this.player.y,
+    });
+    // 飞行物（P6 第二段）：生成 / 推进后把 hazard 盒交给碰撞世界；
+    // 维度过渡中、受击恢复中、换维切点附近都不生成（见 ProjectileSpawner）
+    if (!this.useDebugTrack) {
+      this.projectiles.update(dt, {
+        playerZ: this.player.z,
+        playerSpeed: this.player.forwardSpeed,
+        mode: this.dimension.mode,
+        chunks: this.spawner.chunks,
+        stable:
+          this.dimension.phase === 'stable' && !this.player.isDead && !this.player.blockedBySolid,
+        stumbling: this.run.isStumbling,
+        playerLane: this.lanes.index,
+        upcomingSwitch: this.spawner.upcomingSwitch,
+      });
+    }
     // 缓拍登场：镜头 / 跑道按缓入缓出曲线（中段 30%、两端回到 100%）推进，角色按脚本速度跑；
     // 角色比镜头多走的距离正好补足「切点构图 → 稳定构图」的相对位移。
     let forwardSpeedOverride: number | undefined;
@@ -249,6 +297,22 @@ export class App {
     this.currentY = this.player.y;
     this.currentZ = this.player.z;
     this.currentLead = this.player.lead;
+
+    // 拾取与计分（P6 第二段）：失败后不再收集、也不再得分；调试轨道（?track=debug）不出拾取物
+    if (!this.useDebugTrack && !this.player.isDead) {
+      this.pickups.sync(this.spawner.chunks);
+      this.pickups.update(
+        {
+          x: laneX,
+          z: this.player.z,
+          radius: CONFIG.player.radius,
+          bottomY: this.player.y,
+          topY: this.player.y + this.player.height,
+        },
+        this.dimension.mode,
+      );
+      this.score.advanceTo(this.player.z);
+    }
 
     // HUD 预警：提前 1.5s，按当前速度把剩余距离换算成时间
     const plan = this.spawner.upcomingSwitch;
@@ -355,6 +419,16 @@ export class App {
     // 相机 / chunk 场景 / 风线跟随「角色 z + lead」；角色本体仍画在玩家 z
     this.chunkView.sync(this.spawner.chunks, this.spawner.revision);
     this.chunkView.setView2d(this.view2d);
+    this.chunkView.update(this.spawner.world.time);
+    // 飞行物 / 拾取物外观（P6 第二段）：2D 下飞行物收拢到中道，预警换成切片内侧面的代理
+    this.viewTime += frameDelta;
+    this.projectileView.update(this.projectiles.slots, {
+      view2d: this.view2d,
+      centerline: this.centerline,
+      slopeAt: (z) => this.spawner.slopeAt(z),
+      time: this.viewTime,
+    });
+    this.pickupView.update(this.pickups.pickups, this.centerline, this.viewTime);
     // 主题边界吸附到玩家所在 chunk 的起点；远景层跟随相机做视差平移；
     // 2D 程度按转镜进度连续过渡（背景提亮 + 远景压低），不在切点硬跳
     this.theme.update(
@@ -392,6 +466,10 @@ export class App {
         dimensionTarget: this.dimension.mode,
         dimensionWarning: this.dimensionWarning,
         dimensionWarningAdjustment: this.dimensionWarningAdjustment,
+        score: this.score.score,
+        multiplier: this.score.multiplier,
+        coins: this.score.coins,
+        stars: this.score.stars,
       },
       frameDelta,
     );
@@ -464,6 +542,9 @@ export class App {
     this.run.reset();
     this.lanes.reset();
     this.player.reset();
+    this.score.reset();
+    this.pickups.reset();
+    this.projectiles.reset();
     this.cameraRig.reset();
     this.dimension.reset();
     this.spawner.reset(this.startDistance);
@@ -472,6 +553,7 @@ export class App {
     if (this.startDistance > 0) {
       this.run.warp(this.startDistance);
       this.player.warp(this.startDistance);
+      this.score.warp(this.startDistance);
     }
     this.resultsShown = false;
     this.dimensionWarning = null;
@@ -530,6 +612,22 @@ export class App {
       nextDimensionMode: plan === null ? undefined : plan.mode === '2d' ? '2D' : '3D',
       dimensionWarning: this.dimensionWarning !== null,
       protection: this.dimension.isProtected,
+      score: this.score.score,
+      multiplier: this.score.multiplier,
+      coins: this.score.coins,
+      stars: this.score.stars,
+      projectiles: this.projectiles.activeCount,
+      projectileInfo: this.projectiles.slots
+        .filter((projectile) => projectile.active)
+        .map(
+          (projectile) =>
+            `${projectile.kind}@${projectile.lane} 距+${(projectile.z - this.player.z).toFixed(1)} 会合+${(projectile.meetZ - this.player.z).toFixed(1)}`,
+        )
+        .join('，'),
+      pickups: this.pickups.pickups.reduce(
+        (count, pickup) => count + (pickup.collected ? 0 : 1),
+        0,
+      ),
       chunk: chunk?.definition.id,
       theme: this.theme.label,
       themeBlend: this.theme.blend,

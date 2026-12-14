@@ -4,10 +4,10 @@
   "length": 36,
   "curve": null,
   "obstacles": [
-    { "type": "pillar", "lane": 0, "z": 5 },
+    { "type": "pillar", "lane": 0, "z": 5, "variant": "tall" },
     { "type": "guardrail", "lane": 1, "z": 12 },
     { "type": "pillar", "lane": 2, "z": 19 },
-    { "type": "iron_frame", "lane": 1, "z": 26 },
-    { "type": "guardrail", "lane": 0, "z": 33 }
+    { "type": "iron_frame", "lane": 0, "z": 26 },
+    { "type": "spike", "lane": 1, "z": 33 }
   ]
 }

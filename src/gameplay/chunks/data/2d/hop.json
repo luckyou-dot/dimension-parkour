@@ -5,8 +5,8 @@
   "curve": null,
   "obstacles": [
     { "type": "guardrail", "lane": 1, "z": 5 },
-    { "type": "gap", "lane": null, "z": 15 },
-    { "type": "guardrail", "lane": 2, "z": 25 },
-    { "type": "gap", "lane": null, "z": 35 }
+    { "type": "spike", "lane": 1, "z": 13.5 },
+    { "type": "gap", "lane": null, "z": 24 },
+    { "type": "pillar", "lane": 0, "z": 34 }
   ]
 }

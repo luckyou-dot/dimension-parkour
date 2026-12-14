@@ -1,33 +1,38 @@
 import { CONFIG } from '../../app/config';
+import { jumpPadFlightDistance } from '../jumpMetrics';
 import { hermiteSlope, isStraightCurve } from './centerline';
+import { OBSTACLE_ID_STRIDE } from './ChunkRuntime';
 import {
   OBSTACLE_KINDS,
   type ChunkCurve,
   type ChunkDefinition,
+  type ChunkDimension,
   type ChunkObstacleDef,
   type ObstacleKind,
   type RawChunk,
 } from './ChunkTypes';
-import { obstacleDepth } from './obstacleGeometry';
+import {
+  OBSTACLE_REGISTRY,
+  obstacleHalfSpan,
+  obstacleLanes,
+  obstaclePassAction,
+} from './obstacles/ObstacleRegistry';
+import type { PassAction } from './obstacles/ObstacleTypes';
 
 export type ChunkValidation =
   | { readonly ok: true; readonly chunk: ChunkDefinition }
   | { readonly ok: false; readonly errors: readonly string[] };
 
-/** 通过障碍所需的动作：决定同一路线上连续障碍之间需要的净距 */
-const PASS_ACTION: Readonly<Record<ObstacleKind, 'slide' | 'jump'>> = {
-  low_bar: 'slide',
-  pillar: 'jump',
-  iron_frame: 'jump',
-  guardrail: 'jump',
-  gap: 'jump',
-};
-
 const SLOPE_TOLERANCE = 1e-9;
+/** 每个障碍都有的通用字段；其余键必须属于该类型的专属字段 */
+const COMMON_FIELDS = ['type', 'lane', 'z', 'depth'] as const;
 
 /**
- * chunk 校验：结构、取值范围、中心线斜率、障碍净空、路线可通行性。
+ * chunk 校验：结构、取值范围、类型专属参数、中心线斜率、障碍净空、路线可通行性。
  * 失败时返回带字段路径的具体错误（如 `obstacles[2].type`），生成器据此回退到内置安全 chunk。
+ *
+ * 这里只做**规则层**校验（参数范围、几何自洽、反应净距）；「有没有一条无伤路线」
+ * 由 `ChunkSolver` 的无头求解给出（单测与 `scripts/validate-chunks.ts` 对清单逐个求解）。
  */
 export function validateChunk(raw: RawChunk): ChunkValidation {
   const errors: string[] = [];
@@ -42,7 +47,8 @@ export function validateChunk(raw: RawChunk): ChunkValidation {
   }
 
   const dimension = data.dimension;
-  if (dimension !== '3d' && dimension !== '2d' && dimension !== 'safe') {
+  const dimensionOk = dimension === '3d' || dimension === '2d' || dimension === 'safe';
+  if (!dimensionOk) {
     errors.push('dimension 必须是 "3d" / "2d" / "safe"');
   }
 
@@ -71,14 +77,17 @@ export function validateChunk(raw: RawChunk): ChunkValidation {
     }
   }
 
-  const obstacles = parseObstacles(data.obstacles, errors);
+  const obstacles = parseObstacles(data.obstacles, dimensionOk ? dimension : 'safe', errors);
+  if (obstacles.length > OBSTACLE_ID_STRIDE) {
+    errors.push(`obstacles 最多 ${OBSTACLE_ID_STRIDE} 个，当前为 ${obstacles.length}`);
+  }
   if (lengthOk) {
     for (let i = 0; i < obstacles.length; i++) {
       const obstacle = obstacles[i];
       if (obstacle === undefined) continue;
-      const depth = obstacleDepth(obstacle);
-      const near = obstacle.z - depth / 2;
-      const far = obstacle.z + depth / 2;
+      const half = obstacleHalfSpan(obstacle);
+      const near = obstacle.z - half;
+      const far = obstacle.z + half;
       if (near < CONFIG.chunk.entryClearance) {
         errors.push(
           `obstacles[${i}].z 距 chunk 入口不足 ${CONFIG.chunk.entryClearance}m（近端 ${near.toFixed(2)}m）`,
@@ -125,7 +134,10 @@ export function validateChunk(raw: RawChunk): ChunkValidation {
 /** 至少一条车道的路线可通过（3D：可以靠变道换到该车道） */
 function hasPassableLane(obstacles: readonly ChunkObstacleDef[], lanes: number): boolean {
   for (let lane = 0; lane < lanes; lane++) {
-    const onLane = obstacles.filter((obstacle) => obstacle.lane === null || obstacle.lane === lane);
+    const onLane = obstacles.filter((obstacle) => {
+      const occupied = obstacleLanes(obstacle);
+      return occupied.includes(null) || occupied.includes(lane);
+    });
     if (isRoutePassable(onLane)) return true;
   }
   return false;
@@ -134,16 +146,59 @@ function hasPassableLane(obstacles: readonly ChunkObstacleDef[], lanes: number):
 /** 路线上每个障碍都能靠跳 / 滑通过，且相邻障碍之间留足落地 / 起身净距 */
 function isRoutePassable(obstacles: readonly ChunkObstacleDef[]): boolean {
   const sorted = [...obstacles].sort((a, b) => a.z - b.z);
-  for (let i = 1; i < sorted.length; i++) {
-    const previous = sorted[i - 1];
-    const next = sorted[i];
-    if (previous === undefined || next === undefined) continue;
-    const spacing = next.z - obstacleDepth(next) / 2 - (previous.z + obstacleDepth(previous) / 2);
-    const required =
-      PASS_ACTION[previous.type] === 'jump'
-        ? CONFIG.chunk.clearanceAfterJump
-        : CONFIG.chunk.clearanceAfterSlide;
-    if (spacing < required) return false;
+  let previousFar = 0;
+  let previousAction: PassAction | null = null;
+  for (let i = 0; i < sorted.length; i++) {
+    const obstacle = sorted[i];
+    if (obstacle === undefined) continue;
+    const half = obstacleHalfSpan(obstacle);
+    const near = obstacle.z - half;
+    const far = obstacle.z + half;
+    const action = obstaclePassAction(obstacle);
+
+    if (previousAction === 'jump' || previousAction === 'slide') {
+      const required =
+        previousAction === 'jump'
+          ? CONFIG.chunk.clearanceAfterJump
+          : CONFIG.chunk.clearanceAfterSlide;
+      if (near - previousFar < required) return false;
+    }
+    if (action === 'pad' && !padFollowUpClear(sorted, i)) return false;
+
+    previousFar = far;
+    previousAction = action;
+  }
+  return true;
+}
+
+/**
+ * 弹跳板之后的要求：飞行区与落地点之后 `jumpPad.landingClearance` 内不能有障碍
+ * （会撞上或落地即受击）；坑（gap / crumble）可以飞过去，但落地点附近不能是坑。
+ */
+function padFollowUpClear(sorted: readonly ChunkObstacleDef[], padIndex: number): boolean {
+  const pad = sorted[padIndex];
+  if (pad === undefined) return true;
+  const padHalf = obstacleHalfSpan(pad);
+  const padNear = pad.z - padHalf;
+  const padFar = pad.z + padHalf;
+  const radius = CONFIG.player.radius;
+  const flight = jumpPadFlightDistance();
+  const landStart = padNear - radius + flight;
+  const landEnd = padFar + radius + flight;
+  const keepOut = landEnd + CONFIG.obstacle.jumpPad.landingClearance;
+
+  for (let j = padIndex + 1; j < sorted.length; j++) {
+    const next = sorted[j];
+    if (next === undefined) continue;
+    const half = obstacleHalfSpan(next);
+    const near = next.z - half;
+    const far = next.z + half;
+    if (near >= keepOut) break;
+    if (next.type === 'gap' || next.type === 'crumble') {
+      if (far > landStart - 0.5 && near < landEnd + 0.5) return false;
+    } else if (far > padNear) {
+      return false;
+    }
   }
   return true;
 }
@@ -191,7 +246,11 @@ function parseCurve(value: unknown, errors: string[]): ChunkCurve | null {
   return curve;
 }
 
-function parseObstacles(value: unknown, errors: string[]): ChunkObstacleDef[] {
+function parseObstacles(
+  value: unknown,
+  dimension: ChunkDimension,
+  errors: string[],
+): ChunkObstacleDef[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) {
     errors.push('obstacles 必须是数组');
@@ -214,17 +273,21 @@ function parseObstacles(value: unknown, errors: string[]): ChunkObstacleDef[] {
       errors.push(`${field}.type 未知障碍类型 ${JSON.stringify(type)}`);
       continue;
     }
+    const definition = OBSTACLE_REGISTRY[type];
 
     const lane = entry.lane ?? null;
-    if (
-      lane !== null &&
-      (typeof lane !== 'number' || !Number.isInteger(lane) || lane < 0 || lane >= laneCount)
-    ) {
+    const laneIsIndex =
+      typeof lane === 'number' && Number.isInteger(lane) && lane >= 0 && lane < laneCount;
+    if (definition.laneMode === 'null') {
+      if (lane !== null) {
+        errors.push(`${field}.lane ${type} 横跨整条赛道，lane 必须为 null`);
+        continue;
+      }
+    } else if (lane !== null && !laneIsIndex) {
       errors.push(`${field}.lane 必须是 null 或 0–${laneCount - 1} 的整数`);
       continue;
-    }
-    if (lane !== null && (type === 'low_bar' || type === 'gap')) {
-      errors.push(`${field}.lane ${type} 横跨整条赛道，lane 必须为 null`);
+    } else if (definition.laneMode === 'required' && lane === null) {
+      errors.push(`${field}.lane ${type} 必须指定车道 0–${laneCount - 1}`);
       continue;
     }
 
@@ -246,7 +309,20 @@ function parseObstacles(value: unknown, errors: string[]): ChunkObstacleDef[] {
       continue;
     }
 
-    obstacles.push(depth === undefined ? { type, lane, z } : { type, lane, z, depth });
+    for (const key of Object.keys(entry)) {
+      if (COMMON_FIELDS.includes(key as (typeof COMMON_FIELDS)[number])) continue;
+      if ((definition.params as readonly string[]).includes(key)) continue;
+      errors.push(`${field}.${key} 不是 ${type} 的字段`);
+    }
+
+    const base = {
+      type,
+      lane,
+      z,
+      ...(depth === undefined ? {} : { depth }),
+    };
+    const parsed = definition.parseParams(entry, base, { field, dimension, errors });
+    if (parsed !== null) obstacles.push(parsed);
   }
   return obstacles;
 }

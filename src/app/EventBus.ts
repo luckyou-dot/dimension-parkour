@@ -3,6 +3,7 @@
  * 事件名与载荷在 GameEventMap 中集中声明，后续阶段在此追加。
  */
 import type { PlayerDeathReason } from '../gameplay/PlayerController';
+import type { ProjectileKind } from '../gameplay/projectiles/ProjectileSpawner';
 
 export interface GameEventMap {
   'app:ready': { readonly timestampMs: number };
@@ -14,6 +15,14 @@ export interface GameEventMap {
   'dimension.warn': { readonly mode: '2d' | '3d' };
   /** 维度过渡开始（0.35s 换维动画） */
   'dimension.switch': { readonly mode: '2d' | '3d' };
+  /** 拾取金币 / 星星：score 为拾取后的总分，multiplier 为拾取后的倍率 */
+  'pickup.collected': {
+    readonly kind: 'coin' | 'star';
+    readonly score: number;
+    readonly multiplier: number;
+  };
+  /** 飞行物生成（预警开始）：lane 为生成车道（2D 下恒为中道） */
+  'projectile.spawned': { readonly kind: ProjectileKind; readonly lane: number };
 }
 
 type Handler<TPayload> = (payload: TPayload) => void;

@@ -151,20 +151,28 @@ export const CONFIG = {
   },
 
   obstacle: {
-    /** 各类型沿 z 的默认厚度（m）；gap 时表示断崖长度 */
+    /** 各类型沿 z 的默认厚度（m）；gap 时表示断崖长度，crumble 时表示平台长度，saw 时表示锯片直径 */
     depth: {
       low_bar: 0.8,
       pillar: 1,
       iron_frame: 0.18,
       guardrail: 0.14,
       gap: 3,
+      spike: 0.6,
+      laser_gate: 0.2,
+      saw: 0.7,
+      crumble: 7.5,
+      phase_wall: 0.4,
+      jump_pad: 1.4,
+      moving_block: 1,
     },
     /** 三车道低梁：致命，只能滑铲通过 */
     lowBarBottom: 1.0,
     lowBarHeight: 0.35,
-    /** 立柱：致命，接触前变道或跳过可避开 */
+    /** 立柱：致命，接触前变道或跳过可避开；short 可跳，tall 只能变道（2D 禁止） */
     pillarWidth: 1.2,
-    pillarHeight: 1.4,
+    pillarShortHeight: 1.2,
+    pillarTallHeight: 4.5,
     /** 细铁架：窄而高，碰到即 Stumble，不阻挡 */
     ironFrameWidth: 0.18,
     ironFrameHeight: 1.7,
@@ -172,6 +180,59 @@ export const CONFIG = {
     guardrailWidth: 1.9,
     guardrailHeight: 0.16,
     guardrailBottom: 0.55,
+    /** 地刺：贴地矮刺，碰到即 Stumble；可跳过或变道 */
+    spikeHeight: 0.45,
+    /** 激光门：光束位于 y ∈ [bottom, bottom + height]，滑铲（0.9m）可通过；period 缺省 = 常亮 */
+    laser: {
+      bottom: 1.0,
+      height: 0.2,
+      period: 2.4,
+      onRatio: 0.5,
+      /** 点亮前多久开始闪烁预警（s） */
+      warnLead: 0.4,
+    },
+    /**
+     * 摆锤锯（附录 A5）：摆动平面为沿前进方向的 Z-Y 平面。
+     * 摆幅 2026-12-13 定为 ±45°（±50° 时锯片下沿 1.793m，只比站立高度低 7mm，等于站立能过）。
+     */
+    saw: {
+      pivotHeight: 4.2,
+      armLength: 3.2,
+      amplitudeDeg: 45,
+      period: 2.4,
+      bladeRadius: 0.35,
+      /** 锯片沿 x 的厚度（m）：从正后方（3D 追尾）看是它的侧面，太薄会只剩一条线 */
+      bladeThickness: 0.5,
+    },
+    /** 崩塌平台（附录 A17）：踩上 collapseDelay 后坠落，restoreDelay 后恢复；长度限定在 [minLength, maxLength] */
+    crumble: {
+      collapseDelay: 0.6,
+      restoreDelay: 3,
+      /** 11 m/s × 0.6s = 6.6m：短于此跑过去也不会塌，没有威胁 */
+      minLength: 7.2,
+      /** 单跳约 8.4m：长于此踩上后起跳也过不去 */
+      maxLength: 7.8,
+    },
+    /** 相位墙（附录 A3）：下带 0–lowerTop（必须跳过），上带 upperBottom–upperTop（必须滑铲） */
+    phaseWall: {
+      lowerTop: 1.1,
+      upperBottom: 1.1,
+      upperTop: 3.5,
+    },
+    /** 弹跳板（附录 A17）：固定弹到 height；落地点之后 landingClearance 内不能有障碍 */
+    jumpPad: {
+      height: 4,
+      landingClearance: 4,
+    },
+    /** 移动块（附录 A5）：low 为 height 高的实体块（可跳）；high 为下沿 highBottom 的悬空块（只能滑铲） */
+    movingBlock: {
+      width: 1.8,
+      height: 1.1,
+      highBottom: 1.1,
+      period: 2.4,
+    },
+    /** 断崖长度上限（m）：单跳约 8.4m，留出起跳与落地余量 */
+    maxGapLength: 7.5,
   },
 
   camera: {
@@ -250,6 +311,8 @@ export const CONFIG = {
     starsPerMultiplierStep: 5,
     multiplierStep: 0.5,
     maxMultiplier: 5.0,
+    /** 距离分：每前进 1m 得 1 分 × 当前倍率 */
+    distanceScorePerMeter: 1,
   },
 
   difficulty: {
@@ -272,5 +335,80 @@ export const CONFIG = {
     speedMax: 28,
     /** 预警提前量；弹速需自适应以保证该预警时长（见 docs/BALANCE.md） */
     warnLeadTime: 1.2,
+    /** 对象池容量：同时存在的飞行物上限 */
+    poolSize: 4,
+    /** 两次生成之间的间隔范围（s） */
+    intervalMin: 5,
+    intervalMax: 9,
+    /** 起跑后多少米内不生成 */
+    startGraceDistance: 60,
+    /** 飞出玩家身后多远回收（m） */
+    despawnBehind: 14,
+    /**
+     * 会合区前后的净空（m）：会合点之前 / 之后这么近的范围内，同一条车道不能有固定障碍
+     * （弹跳板算到落地点）。取值是「通过前一个障碍后起跳 / 滑铲」与「躲过飞行物后落地 / 起身再过下一个障碍」
+     * 所需的最小空间再加反应余量；导弹滑铲、跳跃都能躲，取两种躲法里更宽的那个。推导见 docs/BALANCE.md。
+     */
+    clearance: {
+      missile_low: { before: 4.3, after: 4.7 },
+      missile_high: { before: 4.3, after: 4.7 },
+      meteor: { before: 5.3, after: 4.7 },
+    },
+    /** 换维切点前后的禁区：切点前 margin、切点后到落地安全窗结束之间不生成 */
+    switchMargin: 2,
+    missile: {
+      /** 弹体沿 z 的长度 / 半径（m） */
+      length: 1.6,
+      radius: 0.22,
+      /**
+       * 低空导弹：盒 y ∈ [lowBottom, lowBottom + lowHeight]（齐腰高）。
+       * 滑铲（0.9m）从下面过、跳跃从上面过都能躲开（用户 2026-12-14：滑铲或跳跃都应能躲导弹）。
+       */
+      lowBottom: 1.0,
+      lowHeight: 0.45,
+      /** 高空导弹：盒 y ∈ [highBottom, highBottom + highHeight]（齐胸高）。同样滑铲 / 跳跃都能躲，但顶更高、起跳时机更紧 */
+      highBottom: 1.2,
+      highHeight: 0.45,
+    },
+    meteor: {
+      /** 出现高度（m）：沿斜线落向会合点 */
+      startHeight: 9,
+      /** 落点冲击波半径（m）：半个车道宽 */
+      radius: 1.25,
+      /** 冲击波高度（m）：跳过即可 */
+      shockHeight: 0.6,
+      /** 冲击波持续时间（s） */
+      impactDuration: 0.5,
+    },
+  },
+
+  pickups: {
+    /** 拾取判定盒的半宽（x / z）与半高（y）（m） */
+    halfWidth: 0.4,
+    halfHeight: 0.3,
+    /** 地面直线金币的中心高度（m）：站立与滑铲都够得到 */
+    lineHeight: 0.9,
+    /** 滑铲引导线金币的中心高度（m）：在低梁 / 激光之下，只有滑铲姿态自然吃到 */
+    slideLineHeight: 0.45,
+    /** 地面直线：金币间距（m）与每条线的金币数 */
+    lineSpacing: 1.6,
+    lineCount: 5,
+    /** 跳越弧线上的金币时刻（占首跳滞空的比例，0–1）；中点 = 最高点 */
+    arcFractions: [0.16, 0.34, 0.5, 0.66, 0.84],
+    /** 弹跳板弧线上的金币时刻（占弹射滞空的比例）：最高点（0.5）留给星星，两侧各留出 ≥1.2m 的间距 */
+    padArcFractions: [0.14, 0.28, 0.39, 0.61, 0.72, 0.86],
+    /** 变道引导线：从被高柱挡住的车道斜向相邻车道，起点在柱前多少米 */
+    guideLead: 6.5,
+    guideCount: 5,
+    /** 两种拾取物之间的最小间距（m）：生成时去重用 */
+    minSpacing: 1.2,
+    /** 地面直线离前后障碍至少留多远（m） */
+    lineMargin: 1.5,
+    /**
+     * 3D 下同一位置最多有几条车道同时有拾取物：2 = 不会出现三车道同时有金币（用户 2026-12-14 要求）。
+     * 「同一位置」指前后 laneWindow 米内；按拾取物能被哪几条车道够到来算车道。
+     */
+    maxSimultaneousLanes: 2,
+    laneWindow: 2,
   },
 } as const;

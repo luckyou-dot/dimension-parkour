@@ -42,7 +42,7 @@ interface ObservedPlan {
 
 function chunkObstacles(chunks: readonly ChunkRuntime[]): SwitchObstacle[] {
   return chunks.flatMap((chunk) =>
-    chunk.obstacles.map((obstacle) => ({ z: obstacle.z, depth: obstacle.depth })),
+    chunk.obstacles.map((obstacle) => ({ z: obstacle.z, depth: obstacle.end - obstacle.start })),
   );
 }
 
@@ -316,19 +316,24 @@ describe('ChunkSpawner', () => {
     expect(spawner2.consumeSwitch(first.distance + 1)).toBeNull();
   });
 
-  it('碰撞世界随 chunk 同步，2D 投影切换生效', () => {
+  it('碰撞世界随 chunk 同步：2D 投影把所有车道障碍收到中央道', () => {
     const spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST, seed: SEED });
     advance(spawner, 0, 300, 5);
-    const sum = (pick: (chunk: (typeof spawner.chunks)[number]) => readonly unknown[]): number =>
-      spawner.chunks.reduce((total, chunk) => total + pick(chunk).length, 0);
+    const half = CONFIG.world.laneWidth / 2;
 
-    spawner.world.setProjected2d(false);
-    expect(spawner.world.solids.length).toBe(sum((chunk) => chunk.solids3d));
-    expect(spawner.world.hazards.length).toBe(sum((chunk) => chunk.hazards3d));
+    spawner.world.setMode('3d');
+    expect(spawner.world.solids.length + spawner.world.hazards.length).toBeGreaterThan(0);
+    expect(
+      [...spawner.world.solids, ...spawner.world.hazards].some(
+        (box) => box.minX !== -half || box.maxX !== half,
+      ),
+    ).toBe(true);
 
-    spawner.world.setProjected2d(true);
-    expect(spawner.world.solids.length).toBe(sum((chunk) => chunk.solids2d));
-    expect(spawner.world.hazards.length).toBe(sum((chunk) => chunk.hazards2d));
+    spawner.world.setMode('2d');
+    for (const box of [...spawner.world.solids, ...spawner.world.hazards]) {
+      const fullWidth = box.maxX - box.minX >= CONFIG.world.trackWidth - 0.01;
+      expect(fullWidth || (box.minX === -half && box.maxX === half)).toBe(true);
+    }
   });
 
   it('调试空轨：20m 无障碍直线 chunk，边界保持 20m 整数倍', () => {

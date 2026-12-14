@@ -33,6 +33,8 @@ export interface CollisionLayerRule {
   readonly hazard: boolean;
   /** 命中后作为拾取触发 */
   readonly pickup: boolean;
+  /** 命中后作为触发区域（弹跳板） */
+  readonly trigger: boolean;
 }
 
 /**
@@ -41,12 +43,12 @@ export interface CollisionLayerRule {
  * 以及命中后的语义。维度切换时只需换一份激活掩码，避免玩法代码里到处写 if (2D)。
  */
 export const COLLISION_MATRIX: Readonly<Record<CollisionLayerName, CollisionLayerRule>> = {
-  world: { dimension: 'both', blocking: true, hazard: false, pickup: false },
-  hazard: { dimension: 'both', blocking: false, hazard: true, pickup: false },
-  trigger: { dimension: 'both', blocking: false, hazard: false, pickup: false },
-  pickup: { dimension: 'both', blocking: false, hazard: false, pickup: true },
-  phase2d: { dimension: '2d', blocking: true, hazard: false, pickup: false },
-  phase3d: { dimension: '3d', blocking: true, hazard: false, pickup: false },
+  world: { dimension: 'both', blocking: true, hazard: false, pickup: false, trigger: false },
+  hazard: { dimension: 'both', blocking: false, hazard: true, pickup: false, trigger: false },
+  trigger: { dimension: 'both', blocking: false, hazard: false, pickup: false, trigger: true },
+  pickup: { dimension: 'both', blocking: false, hazard: false, pickup: true, trigger: false },
+  phase2d: { dimension: '2d', blocking: true, hazard: false, pickup: false, trigger: false },
+  phase3d: { dimension: '3d', blocking: true, hazard: false, pickup: false, trigger: false },
 };
 
 /** 带层标记的碰撞盒（P3 用到 world / hazard；P4 起加入 phase2d / phase3d） */

@@ -120,6 +120,7 @@ export class ChunkSpawner {
     this.pendingInterval = this.drawInterval();
     this.approachAdded = false;
     this.deferred = false;
+    this.world.reset();
     // 起点：一段无障碍直线，给玩家起跑反应时间
     this.append(safeChunkDefinition('start'));
     this.update(startDistance);
@@ -295,7 +296,9 @@ export class ChunkSpawner {
   /** 候选边界前「速度 × switchApproachLead」范围内（激活 chunk）是否有障碍 */
   private hasObstacleBefore(boundary: number): boolean {
     const approach = computeSwitchApproachLength();
-    const obstacles = this.active.flatMap((chunk) => chunk.obstacles);
+    const obstacles = this.active.flatMap((chunk) =>
+      chunk.obstacles.map((obstacle) => ({ z: obstacle.z, depth: obstacle.end - obstacle.start })),
+    );
     return hasObstacleInRange(boundary - approach, boundary, obstacles);
   }
 

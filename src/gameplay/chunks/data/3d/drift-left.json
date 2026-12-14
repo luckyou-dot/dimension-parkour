@@ -5,9 +5,9 @@
   "curve": { "dx": -3, "entrySlope": -0.1, "exitSlope": -0.1 },
   "obstacles": [
     { "type": "gap", "lane": null, "z": 6 },
-    { "type": "guardrail", "lane": 1, "z": 16 },
-    { "type": "pillar", "lane": 0, "z": 25 },
-    { "type": "iron_frame", "lane": 2, "z": 25 },
+    { "type": "laser_gate", "lane": 1, "z": 16, "period": 2.4 },
+    { "type": "spike", "lane": 0, "z": 25 },
+    { "type": "pillar", "lane": 2, "z": 25 },
     { "type": "gap", "lane": null, "z": 35.5 }
   ]
 }

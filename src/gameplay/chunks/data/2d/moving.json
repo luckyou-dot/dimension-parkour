@@ -1,0 +1,13 @@
+{
+  "id": "2d-moving",
+  "dimension": "2d",
+  "length": 40,
+  "curve": null,
+  "obstacles": [
+    { "type": "moving_block", "lane": 1, "z": 5, "laneTo": 0 },
+    { "type": "moving_block", "lane": 1, "z": 14, "variant": "high", "laneTo": 2 },
+    { "type": "guardrail", "lane": 1, "z": 21.2 },
+    { "type": "low_bar", "lane": null, "z": 29.7 },
+    { "type": "spike", "lane": 1, "z": 38 }
+  ]
+}

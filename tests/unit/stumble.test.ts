@@ -11,6 +11,7 @@ const FLAT_WORLD: CollisionWorld = {
   solids: [],
   hazards: [],
   lethalHazards: [],
+  triggers: [],
 };
 
 function tick(run: RunManager, player: PlayerController, world: CollisionWorld): void {
@@ -90,6 +91,7 @@ describe('连续受击（无无敌窗口）', () => {
       solids: [],
       hazards: [first, second],
       lethalHazards: [],
+      triggers: [],
     };
 
     let stumbles = 0;
@@ -120,6 +122,7 @@ describe('连续受击（无无敌窗口）', () => {
       solids: [],
       hazards: [createAabb(0, 4, 20, 3, 2, 0)],
       lethalHazards: [],
+      triggers: [],
     };
 
     const run = new RunManager();
