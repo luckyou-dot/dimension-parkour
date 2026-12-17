@@ -37,16 +37,17 @@ dimension-parkour/
 │
 ├─ public/                             # 静态资源（原样拷贝进 dist/）
 │  ├─ favicon.svg                      # P1
-│  └─ assets/models/                   # P7 *.glb 角色外观（运行时唯一外部资产目录；无资产时留空）
+│  └─ assets/models/                   # P7 角色 GLB（运行时唯一外部资产目录，需入库）：prism.glb / anchor.glb / wisp.glb（由 art-source 脚本生成，scripts/check-assets.ts 校验）
 │
-├─ art-source/                         # 美术源文件（不入包）
-│  └─ blender/                         # P7 *.blend 源文件 + 建模/绑定/导出脚本
+├─ art-source/                         # 美术源文件（不入包，需入库）
+│  └─ blender/
+│     └─ build_characters.py           # P7 三个外观的建模 / 导出脚本（Blender 5.3）；`blender --background --python` 生成 public/assets/models/*.glb
 │
 ├─ scripts/                            # 离线工具，node 直跑 .ts（见 §5 约束）
-│  ├─ smoke-browser.ts                 # P1 浏览器冒烟：无头 Chrome/Edge + CDP，页面状态 / F1 面板 / 控制台 / 截图；P3 加 --scenario p3（跳跃 / 一次性滑铲 / 低梁致命 / 撞上障碍结算 / R 重开）与 --scenario p3-pillar（立柱撞上即失败 / 失败慢镜头 / 被甩出画面）；P4 加 --scenario p4（240m 起跑触发的下一次 3D→2D→3D 自动切换 / 预警 / 过渡 / 锁中道）；P5 加 --scenario p5（自动加 dev-only ?god=1：chunk 标识随前进变化 / 碰撞体 / 弯道 yaw / 3D→2D 切换）与 --scenario p5-theme（自动加 ?god=1&startDistance=700，可用 --startDistance 覆盖：主题切换 / 过渡中间值 / 三角面数）；P6 第一段加 --scenario p6（自动加 ?god=1：每进入一个新 chunk 截图，核对 12 类障碍外观），P6 第二段加 --scenario p6b（自动加 ?god=1：计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图），P6 第三段加 --scenario p6c（自动加 ?god=1&startDistance=440：难度阶段在 500m 切换 / 喘息段 chunk）并删除 p3 / p3-pillar / p4-2d（调试轨道已删），p4 改跑正式轨道（自动加 ?god=1&startDistance=240）
+│  ├─ smoke-browser.ts                 # P1 浏览器冒烟：无头 Chrome/Edge + CDP，页面状态 / F1 面板 / 控制台 / 截图；P3 加 --scenario p3（跳跃 / 一次性滑铲 / 低梁致命 / 撞上障碍结算 / R 重开）与 --scenario p3-pillar（立柱撞上即失败 / 失败慢镜头 / 被甩出画面）；P4 加 --scenario p4（240m 起跑触发的下一次 3D→2D→3D 自动切换 / 预警 / 过渡 / 锁中道）；P5 加 --scenario p5（自动加 dev-only ?god=1：chunk 标识随前进变化 / 碰撞体 / 弯道 yaw / 3D→2D 切换）与 --scenario p5-theme（自动加 ?god=1&startDistance=700，可用 --startDistance 覆盖：主题切换 / 过渡中间值 / 三角面数）；P6 第一段加 --scenario p6（自动加 ?god=1：每进入一个新 chunk 截图，核对 12 类障碍外观），P6 第二段加 --scenario p6b（自动加 ?god=1：计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图），P6 第三段加 --scenario p6c（自动加 ?god=1&startDistance=440：难度阶段在 500m 切换 / 喘息段 chunk）并删除 p3 / p3-pillar / p4-2d（调试轨道已删），p4 改跑正式轨道（自动加 ?god=1&startDistance=240）；P7 加 --scenario p7（加载 → 主菜单 → 外观选择 / 设置 / 说明 → 开始 → 暂停冻结 → 结算字段 → R 重试 → 主菜单 → 刷新恢复存档，16 项 checks），旧场景自动加 dev-only ?skipMenu=1 直接开局
 │  ├─ smoke-throttle.ts                # P1 CPU 降速验收：验证单帧逻辑步被 delta 上限钳制（≤6）
 │  ├─ validate-chunks.ts               # 尚未创建：批量校验 src/gameplay/chunks/data/**/*.json；P6 第一段的规则校验在 ChunkSpawner 构造时做一次，无头求解在 tests/unit/gameplay/chunkSolver.test.ts
-│  ├─ check-assets.ts                  # P7 校验 glb：1 unit = 1m、原点在脚底、面朝 +Z、无 root motion
+│  ├─ check-assets.ts                  # P7 校验 public/assets/models/*.glb：1 unit = 1m、原点在脚底、面朝 +Z（前侧材质 `*_front_*` 在 +Z / `*_back_*` 在 −Z）、无 root motion（零依赖解析 GLB，失败退出码 1）
 │  └─ sim-run.ts                       # P8 headless 整局模拟（与 tests/sim 等价，便于命令行跑 3000m）
 │
 ├─ src/
@@ -122,7 +123,8 @@ dimension-parkour/
 │  │  │  └─ Warning.ts                 # P6 第二段 预警轨迹 / 落点圈的数据与计时
 │  │  ├─ pickups/
 │  │  │  └─ PickupManager.ts           # P6 第二段 金币 / 星星：按 chunk 障碍程序化生成（弧线 / 滑铲线 / 变道引导线 / 直线）、收集判定、计分回调
-│  │  └─ appearances.json              # P7 三个外观的视觉配置（数据驱动）
+│  │  ├─ appearances.json              # P7 三个外观的视觉配置（数据驱动：palette / entrance / silhouette / model，不含数值属性）
+│  │  └─ appearanceCatalog.ts          # P7 外观目录（json → 类型化 APPEARANCES / appearanceById / resolveAppearanceId / APPEARANCE_FIELDS）
 │  │
 │  ├─ render/                          # 表现层：three / WebGL / 副作用，只读 gameplay 状态
 │  │  ├─ Renderer.ts                   # P1 WebGLRenderer、像素比 ≤2、无实时阴影、resize
@@ -142,7 +144,7 @@ dimension-parkour/
 │  │  ├─ ObstacleView.ts               # P6 第一段 障碍网格与危险提示（取代 ObstacleVisual）：12 类障碍的 3D 真实几何 + 2D 切片内代理（白色描边）+ 动态同步（激光 / 摆锤 / 移动块 / 崩塌平台）；相位墙只在自身维度显示；P6 第三段 `create(obstacle, dimension, theme, centered)` 按「主题 × 维度」缓存整套材质
 │  │  ├─ ProjectileView.ts             # P6 第二段 导弹 / 陨石 / 预警：3D 与弹体同高红色激光射线（沿本车道固定射向会合点、不追角色左右）+ 红点 + 落点圈；2D 收拢到中道、同高代理带白色描边并叠独立红线 + 亮芯 + 红点、一直射到角色身上；按对象池槽位一一对应
 │  │  ├─ PickupView.ts                 # P6 第二段 金币 / 星星（两个实例化网格，每帧按未收集的拾取物重写矩阵）
-│  │  ├─ PlayerView.ts                 # P2 角色装配与位置同步；P3 脚底 y / 滑铲压缩 / 受击闪红；P7 GLB 替换；P8 squash & stretch / 残影
+│  │  ├─ PlayerView.ts                 # P2 角色装配与位置同步；P3 脚底 y / 滑铲压缩 / 受击闪红；P7 按外观装配（setCharacter：GLB / 程序化模型 + 阴影色调随外观）；P8 squash & stretch / 残影
 │  │  ├─ SpeedLines.ts                 # P2 近景风线（速度感最小版；P4 2D / 切片时隐藏；P8 完整化）；2026-12-13 加密：64 条、长度 2.4–6.0m、不透明度 0.15–0.6（受击减速时减弱但仍可见）
 │  │  ├─ SideSpeedLines.ts             # 2026-12-13 新增 2D 侧视速度线：24 条沿 +Z 流动的细长光条，世界坐标固定（按锚点增量反推流动，z ∈ [−12, +24) 循环回收、两端 4m 渐隐），高度带 y ∈ [6, 8.6]（高于障碍最高 1.7m 与二段跳头顶约 5.6m，不遮挡角色与障碍），不透明度 `lerp(0.14, 0.5, speedRatio) × smoothStep(view2d)`（2D 淡入、3D 淡出，`view2d = 0` 时 `visible = false`），`AdditiveBlending`、`depthWrite: false`、不挂裁剪平面、不参与任何判定；由 `App` 每帧调用 `update(playerZ, speedRatio, blend2d, centerline)`
 │  │  ├─ BlobShadow.ts                 # P1 代替实时阴影
@@ -160,25 +162,27 @@ dimension-parkour/
 │     ├─ styles/
 │     │  ├─ base.css                   # P1 变量、字体栈、层级；P2 暂停样式
 │     │  ├─ hud.css                    # P2 HUD；P4 换维徽章 / 预警 / 闪光样式；2026-12-13 换维预警简化为两态（普通 / `is-deferred`），删除 `is-complex`
-│     │  └─ screens.css                # P7 各界面
+│     │  └─ screens.css                # P7 各界面（通用按钮 / 主菜单 / 外观卡与出场动画 / 说明 / 设置 / 暂停 / 结算 / 小屏适配）
 │     ├─ texts.ts                      # P1 全部中文文案（唯一文案来源）；P7 补全各界面文案
-│     ├─ UIRoot.ts                     # P1 覆盖层根节点；P2 加 HUD 与暂停提示
-│     ├─ Hud.ts                        # P2 HUD 实时字段；P4 底部维度徽章（3D/2D 交叉淡入）+ 1.5s 切换预警 + 换维闪光（降维/升维）；2026-12-13 换维预警三态 → 两态（普通 / 已自动避让 `deferred`），删除「前方复杂」文案 `warnComplex`；P6 第二段加顶部中央总分、右上倍率、左下金币 / 星星计数
+│     ├─ uiKit.ts                      # P7 UI 动作回调接口 UIActions + 按钮 / 标题工厂
+│     ├─ UIRoot.ts                     # P1 覆盖层根节点；P2 加 HUD 与暂停提示；P7 管全部界面 show*/hide*
+│     ├─ Hud.ts                        # P2 HUD 实时字段；P4 底部维度徽章（3D/2D 交叉淡入）+ 1.5s 切换预警 + 换维闪光（降维/升维）；2026-12-13 换维预警三态 → 两态（普通 / 已自动避让 `deferred`），删除「前方复杂」文案 `warnComplex`；P6 第二段加顶部中央总分、右上倍率、左下金币 / 星星计数；P7 补全底部维度徽章旁的下次切换倒计时 + 速度
 │     └─ screens/
 │        ├─ Loading.ts                 # P1 加载页
-│        ├─ Menu.ts                    # P7 主菜单
-│        ├─ Appearance.ts              # P7 外观选择
+│        ├─ Menu.ts                    # P7 主菜单（开始跑酷 / 外观选择 / 操作说明 / 设置 + 存档摘要）
+│        ├─ Appearance.ts              # P7 外观选择（三张皮肤卡：SVG 剪影 / 配色 / 出场动画，无数值条）
 │        ├─ HowTo.ts                   # P7 操作说明
-│        ├─ Settings.ts                # P7 设置
-│        ├─ Pause.ts                   # P2 最小暂停（Esc 冻结 + 提示）→ P7 完整暂停菜单
-│        └─ Results.ts                 # P3 临时结算提示（失败原因 + 玩家距离 + R 重开）→ P7 完整结算
+│        ├─ Settings.ts                # P7 设置（主音量 / 屏幕震动 / 减少动态效果）
+│        ├─ Pause.ts                   # P2 最小暂停（Esc 冻结 + 提示）→ P7 完整暂停菜单（继续 / 重新开始 / 设置 / 返回主菜单）
+│        └─ Results.ts                 # P3 临时结算提示（失败原因 + 玩家距离 + R 重开）→ P7 完整结算（7 字段 + 新纪录；重试 / 主菜单）
 │
 └─ tests/
    ├─ unit/                            # 与 src 分层镜像的单元测试（2026-12-17 按 core / app / gameplay / render 分子目录）
    │  ├─ core/
    │  │  └─ easing.test.ts             # P4 缓拍速度曲线 speedDipRatio（两端 1、中段 low、边界连续）
    │  ├─ app/
-   │  │  └─ gameLoop.test.ts           # P1 固定步长与 delta 钳制
+   │  │  ├─ gameLoop.test.ts           # P1 固定步长与 delta 钳制
+   │  │  └─ stateMachine.test.ts       # P7 状态流转 / 非法流转 / 覆盖页来源 / 设置默认值与钳制
    │  ├─ gameplay/
    │  │  ├─ speedCurve.test.ts         # 恒定 11 m/s、速度感比例（`[stumble.minSpeed, run.speed]`）、越界钳制；2D 侧视速度线 SideSpeedLines
    │  │  ├─ laneSystem.test.ts         # P2 变道方向、0.16s 插值、边界与反向重插值
@@ -199,8 +203,7 @@ dimension-parkour/
    │  │  ├─ obstacles.test.ts          # P6 第一段 各障碍行为（crumble 0.6s/3s、laser 周期、saw 摆动、moving_block、phase_wall 维度、jump_pad 4m）与类型表 2D / 3D 解法
    │  │  ├─ chunkSolver.test.ts        # P6 第一段 清单逐个求解（所有进入车道 / 进入状态 / 周期相位）+ 真实控制器回放；P6 第三段 纸雕 / 水墨两套主题变体下求解
    │  │  ├─ save.test.ts               # P7 读写、损坏数据、版本迁移
-   │  │  ├─ appearanceParity.test.ts   # P7 三个外观参数完全一致
-   │  │  └─ stateMachine.test.ts       # P7 状态流转
+   │  │  └─ appearanceParity.test.ts   # P7 三个外观参数完全一致（共用同一份 CONFIG；180 步真实控制器轨迹逐位一致；程序化模型脚底 / 高度）
    │  └─ render/
    │     ├─ cameraRig.test.ts          # P4 全程透视、3D 环绕 / 2D 正侧视位姿、角色横向稳定、A13 前视距离、切片裁剪；P5 裁剪中心跟随中心线与裁剪保留侧
    │     ├─ obstacleDimension.test.ts  # P5 第二段 2D / 3D 障碍调色板逐键不同、材质风格与描边、2D 池直线 / 3D 池含弯与车道选择；P6 第三段 三个主题 × 两个维度的调色板与代理描边
@@ -260,7 +263,8 @@ assets / audio ──▶ app（被 app 装配，供 render / ui 使用）
 | 运行参数   | `src/app/config.ts`                            | 全部玩法数值，带单位注释                                   |
 | chunk 布局 | `src/gameplay/chunks/data/{2d,3d}/*.json`   | 相对 chunk 起点的坐标；字段说明见 `docs/CHUNK_FORMAT.md`；安全 / 衔接 chunk 由 `SafeChunks.ts` 内置生成 |
 | chunk 清单 | `src/gameplay/chunks/data/index.ts`            | 静态 import 打包，禁止运行时 fetch                         |
-| 外观       | `src/gameplay/appearances.json`                | 三个外观的配色、部件、残影等视觉参数；**不含任何数值属性** |
+| 外观       | `src/gameplay/appearances.json`                | 三个外观的配色、外形、出场动画等视觉参数；**不含任何数值属性**；经 `appearanceCatalog.ts` 解析 |
+| 存档       | `localStorage` 键 `dimension-parkour.save.v1`         | 历史最高分 / 最远距离 / 累计金币 / 外观 / 设置；读写与迁移见 `src/app/SaveStore.ts` |
 | 碰撞矩阵   | `src/core/collision/layers.ts`                 | 6 个层与相互作用集中定义                                   |
 
 ---
@@ -270,7 +274,7 @@ assets / audio ──▶ app（被 app 装配，供 render / ui 使用）
 - `scripts/*.ts` 由 Node 直接执行（Node 26 原生类型剥离），因此**禁止**使用 `enum`、装饰器、参数属性、`namespace`，并且 import 必须写完整扩展名（`./foo.ts`），JSON 需用 `import ... with { type: 'json' }`。
 - `scripts/` 只允许依赖 Node 内置模块与仓库内文件，**不得**新增 npm 依赖。
 - 浏览器验证脚本（`smoke-browser.ts` / `smoke-throttle.ts`）用无头 Chrome/Edge + DevTools 协议；浏览器路径可用环境变量 `CHROME_PATH` 指定，调试端口可用 `SMOKE_PORT` 指定。
-- 调试入口（`DebugPanel`、`Autopilot`、`?forceNoWebGL2=1`、`?startDistance=`、`?god=1`）只在开发构建生效，发布构建中剔除。`?startDistance=240` 仅用于让维度切换在数秒内发生（P4 冒烟验证），不改变正常从 0 起跑；`?god=1` 不判定障碍，仅用于浏览器验证。P3 的临时调试轨道（`?track=debug`）已在 P6 第三段删除。
+- 调试入口（`DebugPanel`、`Autopilot`、`?forceNoWebGL2=1`、`?startDistance=`、`?god=1`、P7 的 `?skipMenu=1` / `window.__app.uiState` / `window.__app.forceFailForSmoke()`）只在开发构建生效，发布构建中剔除。`?startDistance=240` 仅用于让维度切换在数秒内发生（P4 冒烟验证），不改变正常从 0 起跑；`?god=1` 不判定障碍，仅用于浏览器验证；`?skipMenu=1` 让旧冒烟场景跳过主菜单直接开局。P3 的临时调试轨道（`?track=debug`）已在 P6 第三段删除。
 
 ---
 

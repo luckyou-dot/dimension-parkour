@@ -76,73 +76,7 @@ body {
   opacity: 0.7;
 }
 
-/* ---------- 暂停（P2 最小版；P7 换成完整菜单） ---------- */
-
-.pause-screen {
-  background: rgb(7 11 22 / 70%);
-}
-
-.pause-title {
-  margin: 0;
-  font-size: 32px;
-  letter-spacing: 0.18em;
-}
-
-.pause-hint {
-  margin: 8px 0 0;
-  letter-spacing: 0.12em;
-  color: rgb(244 247 255 / 65%);
-}
-
-/* ---------- 结算（P3 临时版；P7 换成完整结算界面） ---------- */
-
-.results-screen {
-  background: rgb(7 11 22 / 78%);
-  /* 没有按钮，纯键盘操作；不拦截 F1 等窗口事件 */
-  pointer-events: none;
-}
-
-.results-title {
-  margin: 0;
-  font-size: 36px;
-  letter-spacing: 0.2em;
-}
-
-.results-reason {
-  margin: 0;
-  font-size: 14px;
-  letter-spacing: 0.16em;
-  color: var(--color-danger);
-}
-
-.results-distance {
-  margin: 10px 0 0;
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 16px;
-  letter-spacing: 0.12em;
-  color: rgb(244 247 255 / 65%);
-}
-
-.results-distance-value {
-  font-size: 44px;
-  font-weight: 650;
-  line-height: 1;
-  color: var(--color-text);
-  font-variant-numeric: tabular-nums;
-}
-
-.results-distance-unit {
-  font-size: 14px;
-  letter-spacing: 0.05em;
-}
-
-.results-hint {
-  margin: 26px 0 0;
-  letter-spacing: 0.12em;
-  color: var(--color-accent);
-}
+/* 暂停 / 结算 / 主菜单 / 外观 / 说明 / 设置的样式在 screens.css（P7） */
 
 /* ---------- F1 调试面板（仅开发构建） ---------- */
 

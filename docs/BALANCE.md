@@ -495,3 +495,31 @@ g = v² / (2h) = 11.5² / (2 × 2.2) = 132.25 / 4.4 ≈ 30.06 → 取 30 m/s²
 - 外观：每个主题 × 维度一套障碍调色板（`render/themes/obstaclePalette.ts`），语义色不变（致命 = 红 / 橙 / 品红，轻障碍 = 黄 / 青绿，辅助 = 青绿 / 牛皮纸色）；2D 代理仍是深色填充 + 白色描边。3D 真实几何的自发光按主题减弱（纸雕 / 水墨偏哑光）。
 
 
+
+---
+
+## 13. 存档与界面（P7，2026-12-17）
+
+P7 不改变任何玩法数值（速度 / 跳跃 / 滑铲 / 受击 / 得分 / 难度 / 障碍几何全部沿用 P2–P6）。本章只记录存档结构与界面展示规则。
+
+### 13.1 存档字段（`localStorage` 键 `dimension-parkour.save.v1`）
+
+| 字段 | 类型 | 默认 | 说明 |
+| --- | --- | --- | --- |
+| `version` | number | `1` | 版本不匹配时迁移（无版本 → v0 迁移保留可识别字段）或重置（未知版本） |
+| `bestScore` | number（非负整数） | `0` | 历史最高分（`ScoreManager.score` 向下取整），`recordRun` 取 `max` |
+| `bestDistance` | number（非负整数） | `0` | 历史最远距离（m，向下取整），`recordRun` 取 `max` |
+| `totalCoins` | number（非负整数） | `0` | 累计金币，`recordRun` 累加；**只做展示**（附录 A8：三个外观全部默认解锁） |
+| `appearance` | `'prism' \| 'anchor' \| 'wisp'` | `'prism'` | 未知值 / 中文名 / 英文名都安全解析回合法 id |
+| `settings.masterVolume` | number 0..1 | `0.8` | 超界钳制；P8 接入 AudioManager 后生效 |
+| `settings.screenShake` | boolean | `true` | P8 接入 Effects 后生效 |
+| `settings.reduceMotion` | boolean | `false` | P8 接入 Effects 后生效 |
+
+损坏数据（JSON 解析失败 / 非对象）→ 重置为默认并写回；字段非法逐项回退默认；存储抛错（隐私模式 / 配额满）→ 静默忽略。
+
+### 13.2 界面展示规则
+
+- HUD：顶部中央总分（向下取整）、左上距离（m 向下取整）、右上倍率（`×`，1 位小数）+ 速度（m/s）；左下金币 / 星星计数 + 车道指示；底部中央维度徽章 + `下次切换 X.Xs` 倒计时 + 速度。
+- 结算：本轮距离、总分、金币、星星、最高倍率（`×` 1 位小数）+ 历史最高分、历史最远距离；刷新任一项纪录显示「新纪录」。
+- 外观选择：三张卡展示外形（SVG 剪影）、主 / 副 / 强调三色、出场动画风格与时长；**不显示任何数值条**（无速度 / 跳跃等属性）。
+- 外观数值完全一致：三个外观共用 `CONFIG.player / jump / slide / lane / run`（`appearanceParity.test.ts` 断言）。

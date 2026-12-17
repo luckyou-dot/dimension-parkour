@@ -662,6 +662,7 @@ export class PlayerController {
   }
 
   private die(reason: PlayerDeathReason): void {
+    if (this.dead) return;
     this.dead = true;
     this.deathReason = reason;
     this.deathElapsed = 0;
@@ -674,6 +675,14 @@ export class PlayerController {
     this.state.setDead();
     this.run.markDead();
     this.callbacks.onDeath?.(reason);
+  }
+
+  /**
+   * dev-only（?god=1 冒烟场景 p5）：直接结束本轮以触发一次结算，让旧冒烟能验证「失败 → R 重开」的循环。
+   * 发布构建中未被任何代码调用。
+   */
+  debugFailForSmoke(): void {
+    if (import.meta.env.DEV) this.die('fall');
   }
 
   private updateMovementState(): void {

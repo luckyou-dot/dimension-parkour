@@ -30,4 +30,9 @@ export class BlobShadow {
   setOpacity(opacity: number): void {
     this.material.opacity = opacity;
   }
+
+  /** 阴影色调（P7：跟随外观的暗色） */
+  setTone(color: THREE.ColorRepresentation): void {
+    this.material.color.set(color);
+  }
 }

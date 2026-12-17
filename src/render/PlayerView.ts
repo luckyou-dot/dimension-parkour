@@ -1,10 +1,8 @@
 import * as THREE from 'three';
 import { CONFIG } from '../app/config';
 import { clamp } from '../core/math';
+import type { AppearanceDefinition } from '../gameplay/appearanceCatalog';
 import { BlobShadow } from './BlobShadow';
-
-/** 占位角色配色（取自首个主题「霓虹折纸」）；P7 换 GLB 时由 AssetLoader 接管外观 */
-const BODY_COLOR = 0x37f5d4;
 
 export interface PlayerViewState {
   readonly x: number;
@@ -19,43 +17,81 @@ export interface PlayerViewState {
   readonly hurtFlashRemaining: number;
 }
 
+interface TrackedMaterial {
+  readonly material: THREE.MeshStandardMaterial;
+  readonly baseEmissive: THREE.Color;
+  readonly baseIntensity: number;
+}
+
 /**
- * 角色视图：与碰撞体尺寸一致的胶囊 + blob 阴影。
- * P3 根据 PlayerController 的脚底 y / 当前高度同步位置与滑铲压缩，受击前 0.25s 闪红。
- * 程序化动画（拉伸 / 压缩 / 跑动摆动）按计划在 P8 加入。
+ * 角色视图（P7 改为按外观装配）：
+ * - `setCharacter(root)` 接收 AssetLoader 加载的 GLB 或 ProceduralCharacter 程序化模型；
+ *   未加载完成前 App 会先装配程序化占位模型，不依赖任何模型文件也能显示；
+ * - 碰撞始终是代码里的胶囊（参见 FILE_STRUCTURE 硬规则 7），三个外观的尺寸 / 位置同步完全一致；
+ * - 滑铲时按当前碰撞高度纵向压缩、受击 0.25s 闪红（保留原有表现）。
  */
 export class PlayerView {
-  public readonly mesh: THREE.Mesh;
+  public readonly group: THREE.Group;
   public readonly shadow: BlobShadow;
-  private readonly material: THREE.MeshStandardMaterial;
   private readonly standHeight: number;
+  private readonly hurtColor = new THREE.Color(0xff3b30);
+  private tracked: TrackedMaterial[] = [];
   private elapsed = 0;
+  private character: THREE.Object3D | null = null;
+  private appearanceId: string | null = null;
+  private source: 'procedural' | 'glb' = 'procedural';
 
   constructor(scene: THREE.Scene) {
-    const { radius, standHeight } = CONFIG.player;
-    this.standHeight = standHeight;
+    this.standHeight = CONFIG.player.standHeight;
+    this.group = new THREE.Group();
+    this.group.name = 'player';
+    scene.add(this.group);
+    this.shadow = new BlobShadow(CONFIG.player.radius * 1.4);
+    scene.add(this.shadow.mesh);
+  }
 
-    const geometry = new THREE.CapsuleGeometry(radius, standHeight - radius * 2, 8, 16);
-    this.material = new THREE.MeshStandardMaterial({
-      color: BODY_COLOR,
-      emissive: 0xff3b30,
-      emissiveIntensity: 0,
-      roughness: 0.4,
-      metalness: 0.1,
+  /** 切换 / 装配外观模型（可反复调用；旧模型会被移除） */
+  setCharacter(root: THREE.Object3D, appearance: AppearanceDefinition, source: 'procedural' | 'glb' = 'procedural'): void {
+    if (this.character !== null) {
+      this.group.remove(this.character);
+    }
+    this.appearanceId = appearance.id;
+    this.source = source;
+    this.character = root;
+    this.group.add(root);
+    this.tracked = [];
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      const rawMaterial: unknown = object.material;
+      const material = Array.isArray(rawMaterial) ? (rawMaterial[0] as unknown) : rawMaterial;
+      if (material instanceof THREE.MeshStandardMaterial) {
+        this.tracked.push({
+          material,
+          baseEmissive: material.emissive.clone(),
+          baseIntensity: material.emissiveIntensity,
+        });
+      }
     });
-    this.mesh = new THREE.Mesh(geometry, this.material);
-    this.mesh.position.set(0, standHeight / 2, 0);
+    // 阴影色调跟随外观（贴合地面、只作氛围提示）
+    this.shadow.setTone(appearance.palette.shadow);
+  }
 
-    this.shadow = new BlobShadow(radius * 1.4);
-    scene.add(this.mesh, this.shadow.mesh);
+  /** 当前显示的外观 id（调试面板与冒烟用） */
+  get currentAppearance(): string {
+    return this.appearanceId ?? 'none';
+  }
+
+  /** 当前模型来源：glb / procedural（加载失败自动兜底） */
+  get currentSource(): string {
+    return this.source;
   }
 
   update(state: PlayerViewState, frameDelta: number): void {
     this.elapsed += Math.max(frameDelta, 0);
 
-    // 滑铲时纵向压缩胶囊；底部始终贴合脚底 y
-    this.mesh.scale.y = clamp(state.height / this.standHeight, 0.1, 1.2);
-    this.mesh.position.set(state.x, state.y + state.height / 2, state.z);
+    // 滑铲时纵向压缩模型；底部始终贴合脚底 y
+    this.group.scale.y = clamp(state.height / this.standHeight, 0.1, 1.2);
+    this.group.position.set(state.x, state.y, state.z);
 
     if (state.groundY === null) {
       this.shadow.mesh.visible = false;
@@ -69,8 +105,15 @@ export class PlayerView {
 
     // 受击反馈：命中后 0.25s 闪红（完整闪白 / 轮廓 / 镜头震动在 P8）
     const flashing = state.hurtFlashRemaining > 0;
-    this.material.emissiveIntensity = flashing
-      ? (Math.sin(this.elapsed * 45) * 0.5 + 0.5) * 0.7
-      : 0;
+    const pulse = flashing ? (Math.sin(this.elapsed * 45) * 0.5 + 0.5) * 0.7 : 0;
+    for (const entry of this.tracked) {
+      if (flashing) {
+        entry.material.emissive.copy(this.hurtColor);
+        entry.material.emissiveIntensity = pulse;
+      } else {
+        entry.material.emissive.copy(entry.baseEmissive);
+        entry.material.emissiveIntensity = entry.baseIntensity;
+      }
+    }
   }
 }

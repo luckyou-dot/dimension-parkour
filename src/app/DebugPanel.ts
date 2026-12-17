@@ -87,6 +87,10 @@ export interface DebugStats {
   densityCap?: number;
   /** 下一次喘息段的起点距离（m） */
   nextBreatherAt?: number;
+  /** 当前应用状态（P7：boot / menu / playing / paused / results 等） */
+  appState?: string;
+  /** 当前外观 id（P7） */
+  appearance?: string;
 }
 
 /** 文本刷新节流：10Hz，既够看清跳动，也能在 1.1s 维度过渡中采到多个中间值 */
@@ -170,6 +174,7 @@ export class DebugPanel {
       `chunk ${text(stats.chunk)} | 飞行物 ${number(stats.projectiles)} | 碰撞体 ${number(stats.colliders)}${stats.projectileInfo ? ` | ${stats.projectileInfo}` : ''}`,
       `主题 ${text(stats.theme)} | 过渡 ${number(stats.themeBlend, 2)}`,
       `难度 阶段 ${number(stats.difficultyStage)} | 上限 ${number(stats.densityCap)} 组/100m | 喘息 ${number(stats.nextBreatherAt)}m`,
+      `界面 ${text(stats.appState)} | 外观 ${text(stats.appearance)}`,
     ].join('\n');
   }
 }

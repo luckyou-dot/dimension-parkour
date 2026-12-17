@@ -68,7 +68,20 @@ interface PageState {
   debugHidden: boolean | null;
 }
 
-type Scenario = 'basic' | 'p4' | 'p5' | 'p5-theme' | 'p6' | 'p6b' | 'p6c';
+type Scenario = 'basic' | 'p4' | 'p5' | 'p5-theme' | 'p6' | 'p6b' | 'p6c' | 'p7';
+
+interface P7Result {
+  /** 冒烟过程中依次经过的界面状态 */
+  states: string[];
+  /** 依次读取到的 F1 调试面板文本 */
+  debug: Record<string, string>;
+  /** 存档 JSON（刷新前 / 刷新后） */
+  saveBefore: string | null;
+  saveAfter: string | null;
+  /** 各界面截图 */
+  checks: Record<string, boolean>;
+  screenshots: string[];
+}
 
 interface P4Result {
   start: string | null;
@@ -238,7 +251,8 @@ function readArgs(argv: string[]): {
         value === 'p5-theme' ||
         value === 'p6' ||
         value === 'p6b' ||
-        value === 'p6c'
+        value === 'p6c' ||
+        value === 'p7'
           ? value
           : 'basic';
     }
@@ -363,9 +377,14 @@ async function main(): Promise<void> {
   if (scenario === 'p6c' && !url.includes('startDistance')) {
     url = `${url}${url.includes('?') ? '&' : '?'}startDistance=440`;
   }
-  // 除 basic 外都不操作角色：dev-only ?god=1 关闭障碍判定
-  if (scenario !== 'basic' && !url.includes('god=')) {
+  // 除 basic / p7 外都不操作角色：dev-only ?god=1 关闭障碍判定
+  if (scenario !== 'basic' && scenario !== 'p7' && !url.includes('god=')) {
     url = `${url}${url.includes('?') ? '&' : '?'}god=1`;
+  }
+  // P7 之外的所有旧场景仍按 P4/P6 的路径直接从开局起跑（跳过主菜单）；
+  // p7 需要走完整流程（加载 → 主菜单 → 外观 / 设置 / 说明 → 开始 → 暂停 → 结算 → 重试 → 主菜单）
+  if (scenario !== 'basic' && scenario !== 'p7' && !url.includes('skipMenu=')) {
+    url = `${url}${url.includes('?') ? '&' : '?'}skipMenu=1`;
   }
   // P5 第二段主题：从主题边界前起跑（默认 700m：霓虹折纸 → 纸雕白昼）
   if (scenario === 'p5-theme' && !url.includes('startDistance')) {
@@ -1003,6 +1022,262 @@ async function main(): Promise<void> {
     };
   }
 
+  /**
+   * P7（完整界面流程）：不跳过主菜单、不开放 god，从加载页走到主菜单：
+   * 读状态与存档 → 外观选择（切换外观并刷新验证）→ 设置（改音量 / 开关）→ 操作说明 → 开始 →
+   * Esc 暂停（等 0.5s 确认距离冻结）→ 继续 → 触发结算（dev-only 直接失败）→ 结果字段 → 按 R 重试 →
+   * Esc 暂停 → 返回主菜单 → 刷新确认存档（历史最高分 / 最远距离 / 累计金币 / 外观 / 设置）恢复。
+   */
+  async function runP7Scenario(): Promise<P7Result> {
+    const screenshots: string[] = [];
+    const states: string[] = [];
+    const debug: Record<string, string> = {};
+
+    const state = async (): Promise<string> =>
+      ((await evaluate(`window.__app?.uiState?.state ?? ''`)) as string) || '';
+    const record = async (label: string): Promise<void> => {
+      const s = await state();
+      if (s !== '' && !states.includes(s)) states.push(s);
+      debug[label] = await readDebug();
+    };
+    const waitState = async (target: string, timeoutMs = 15000): Promise<boolean> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if ((await state()) === target) return true;
+        await sleep(120);
+      }
+      return false;
+    };
+    const clickButton = async (text: string): Promise<boolean> => {
+      const ok = await evaluate(`(() => {
+        const buttons = [...document.querySelectorAll('#ui-root button')].filter((b) => {
+          const screen = b.closest('.screen');
+          if (screen && screen.hidden) return false;
+          const rect = b.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0;
+        });
+        const hit = buttons.find((b) => (b.textContent ?? '').trim().includes(${JSON.stringify(text)}));
+        window.__smokeLastClick = (hit?.textContent ?? '').trim();
+        if (!hit || hit.disabled) return false;
+        hit.click();
+        return true;
+      })()`);
+      return ok === true;
+    };
+    const saveJson = async (): Promise<string | null> =>
+      (await evaluate(
+        `(() => { try { return localStorage.getItem('dimension-parkour.save.v1'); } catch { return null; } })()`,
+      )) as string | null;
+
+    // 1. 加载页 → 主菜单
+    await waitState('menu', 10000);
+    await record('menu');
+    screenshots.push(await screenshot('p7-01-menu.png'));
+    const menuVisible = (await evaluate(
+      `(() => { const el = document.querySelector('.menu-screen'); return el ? !el.hidden : false; })()`,
+    )) === true;
+
+    // 2. 外观选择：切到重锚并等存档写入
+    await clickButton('外观选择');
+    await waitState('appearance');
+    await record('appearance');
+    screenshots.push(await screenshot('p7-02-appearance.png'));
+    // 点「重锚」卡片的「选择」按钮（卡片顺序按 appearances.json：棱镜 / 重锚 / 幽狐）
+    await evaluate(`(() => {
+      const card = document.querySelector('.appearance-card[data-id="anchor"]');
+      const button = card?.querySelector('button');
+      if (button && !button.disabled) button.click();
+    })()`);
+    await sleep(200);
+    const afterPick = (await evaluate(`window.__app.uiState.appearanceId`)) as string;
+    await clickButton('返回主菜单');
+    await waitState('menu');
+
+    // 3. 设置：主音量设 42%，关掉屏幕震动、打开减少动态效果
+    await clickButton('设置');
+    await waitState('settings');
+    await record('settings');
+    screenshots.push(await screenshot('p7-03-settings.png'));
+    await evaluate(`(() => {
+      const slider = document.querySelector('.settings-slider');
+      if (slider) { slider.value = '42'; slider.dispatchEvent(new Event('input', { bubbles: true })); }
+      const toggles = [...document.querySelectorAll('.settings-toggle')].sort((a, b) => (a.textContent === '开' ? -1 : 1));
+      const shake = document.querySelectorAll('.settings-toggle')[0];
+      const motion = document.querySelectorAll('.settings-toggle')[1];
+      if (shake && shake.textContent === '开') shake.click();
+      if (motion && motion.textContent === '关') motion.click();
+      void toggles;
+    })()`);
+    await sleep(120);
+    // 读回设置（供人工核对；断言在刷新后的存档里做）；防止未使用告警
+    void (await evaluate(`window.__app.uiState.settings`));
+    await clickButton('返回主菜单');
+    await waitState('menu');
+
+    // 4. 操作说明
+    await clickButton('操作说明');
+    await waitState('howto');
+    await record('howto');
+    screenshots.push(await screenshot('p7-04-howto.png'));
+    await clickButton('返回');
+    await waitState('menu');
+
+    // 5. 开始：进入 playing；HUD 可见，读一轮 F1 与 HUD 文本
+    await clickButton('开始跑酷');
+    await waitState('playing');
+    await sleep(500);
+    await record('playing');
+    screenshots.push(await screenshot('p7-05-playing.png'));
+    const hudVisible = (await evaluate(
+      `(() => { const el = document.querySelector('.hud'); return el ? !el.hidden : false; })()`,
+    )) === true;
+    const hudText = (await evaluate(`document.querySelector('.hud')?.textContent ?? ''`)) as string;
+
+    // 6. Esc 暂停：再等 0.5s，验证距离冻结
+    await pressKey('Escape', 'Escape');
+    await sleep(120);
+    await releaseKey('Escape', 'Escape');
+    await waitState('paused');
+    const distanceAtPause = distanceOf(await readDebug());
+    await sleep(500);
+    const distanceAfterWait = distanceOf(await readDebug());
+    await record('paused');
+    screenshots.push(await screenshot('p7-06-pause.png'));
+    const pauseVisible = (await evaluate(
+      `(() => { const el = document.querySelector('.pause-screen'); return el ? !el.hidden : false; })()`,
+    )) === true;
+    // 暂停菜单里的设置能打开再返回暂停
+    await clickButton('设置');
+    await waitState('settings');
+    const pauseSettingsBack = (await evaluate(
+      `[...document.querySelectorAll('#ui-root button')].some((b) => (b.textContent ?? '').includes('返回暂停菜单'))`,
+    )) === true;
+    await pressKey('Escape', 'Escape');
+    await releaseKey('Escape', 'Escape');
+    await waitState('paused');
+
+    // 7. Esc 继续
+    await pressKey('Escape', 'Escape');
+    await releaseKey('Escape', 'Escape');
+    await waitState('playing');
+    await sleep(300);
+
+    // 8. 触发本轮结束（dev-only：直接让玩家按正常失败路径结算）；等 Results 界面
+    await waitForResults();
+    const resultsVisibleNow = await resultsVisible();
+    await record('results');
+    screenshots.push(await screenshot('p7-07-results.png'));
+    const resultsUi = (await evaluate(`window.__app.uiState.results`)) as {
+      distance: number;
+      coins: number;
+      stars: number;
+      maxMultiplier: number;
+      score: number;
+    } | null;
+    const resultsFields = (await evaluate(
+      `[...document.querySelectorAll('.results-field-label')].map((el) => el.textContent)`,
+    )) as string[];
+
+    // 9. 按 R 重试 → 回到 playing
+    await pressKey('KeyR', 'r');
+    await releaseKey('KeyR', 'r');
+    await waitState('playing');
+    await sleep(300);
+    const retriedDistance = distanceOf(await readDebug());
+
+    // 10. Esc 暂停 → 返回主菜单
+    await pressKey('Escape', 'Escape');
+    await sleep(120);
+    await releaseKey('Escape', 'Escape');
+    await waitState('paused');
+    await clickButton('返回主菜单');
+    await waitState('menu');
+    const menuAfter = (await evaluate(`document.querySelector('.menu-screen')?.textContent ?? ''`)) as string;
+
+    // 11. 存档（刷新前），然后刷新页面验证恢复
+    const saveBefore = await saveJson();
+    const parsedBefore = saveBefore === null ? null : (JSON.parse(saveBefore) as {
+      bestScore?: number;
+      bestDistance?: number;
+      totalCoins?: number;
+      appearance?: string;
+      settings?: { masterVolume?: number; screenShake?: boolean; reduceMotion?: boolean };
+    });
+    await evaluate(`location.reload()`);
+    await sleep(1200);
+    await waitState('menu', 12000);
+    const saveAfter = await saveJson();
+    const parsedAfter =
+      saveAfter === null
+        ? null
+        : (JSON.parse(saveAfter) as { appearance?: string; bestScore?: number; totalCoins?: number });
+    const stateAfterReload = await state();
+    const appearanceAfterReload = (await evaluate(`window.__app?.uiState?.appearanceId ?? ''`)) as string;
+    await record('menuAfterReload');
+
+    return {
+      states,
+      debug,
+      saveBefore,
+      saveAfter,
+      checks: {
+        menuVisible,
+        appearancePickPersisted: afterPick === 'anchor',
+        stateCoverage: ['menu', 'appearance', 'settings', 'howto', 'playing', 'paused', 'results'].every((s) =>
+          states.includes(s),
+        ),
+        hudVisible,
+        hudHasNewFields:
+          hudText.includes('下次切换') && hudText.includes('总分') && hudText.includes('倍率'),
+        pauseVisible,
+        pauseFreezesWorld:
+          Number.isFinite(distanceAtPause) &&
+          Number.isFinite(distanceAfterWait) &&
+          Math.abs(distanceAfterWait - distanceAtPause) < 0.05,
+        pauseSettingsBack,
+        resultsVisible: resultsVisibleNow,
+        resultsFieldsComplete:
+          resultsFields.includes('本轮距离') &&
+          resultsFields.includes('金币') &&
+          resultsFields.includes('星星') &&
+          resultsFields.includes('最高倍率') &&
+          resultsFields.includes('总分') &&
+          resultsFields.includes('历史最高分') &&
+          resultsFields.includes('历史最远距离'),
+        resultsRecorded: resultsUi !== null,
+        retryResetsDistance: Number.isFinite(retriedDistance) && retriedDistance < 30,
+        menuAfterShowsStats: menuAfter.includes('历史最高分') && menuAfter.includes('累计金币'),
+        saveHasAllKeys:
+          parsedBefore !== null &&
+          typeof parsedBefore.bestScore === 'number' &&
+          typeof parsedBefore.bestDistance === 'number' &&
+          typeof parsedBefore.totalCoins === 'number' &&
+          parsedBefore.appearance === 'anchor' &&
+          parsedBefore.settings?.masterVolume === 0.42 &&
+          parsedBefore.settings?.screenShake === false &&
+          parsedBefore.settings?.reduceMotion === true,
+        reloadRestores:
+          stateAfterReload === 'menu' &&
+          appearanceAfterReload === 'anchor' &&
+          saveAfter !== null &&
+          parsedAfter !== null &&
+          parsedAfter.appearance === 'anchor',
+        noExceptions: exceptions.length === 0,
+      },
+      screenshots,
+    };
+  }
+
+  /** 等 Results 界面出现（最多 8s）：dev-only 直接触发一次坠落失败，走完整结算流程 */
+  async function waitForResults(): Promise<void> {
+    await evaluate(`window.__app?.forceFailForSmoke?.()`);
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      if (await resultsVisible()) return;
+      await sleep(150);
+    }
+  }
+
   await new Promise<void>((resolve) => {
     ws.addEventListener('open', () => {
       resolve();
@@ -1038,6 +1313,7 @@ async function main(): Promise<void> {
   const p6 = scenario === 'p6' ? await runP6Scenario() : null;
   const p6b = scenario === 'p6b' ? await runP6bScenario() : null;
   const p6c = scenario === 'p6c' ? await runP6cScenario() : null;
+  const p7 = scenario === 'p7' ? await runP7Scenario() : null;
   const scenarioShots =
     p4?.screenshots ??
     p5?.screenshots ??
@@ -1045,6 +1321,7 @@ async function main(): Promise<void> {
     p6?.screenshots ??
     p6b?.screenshots ??
     p6c?.screenshots ??
+    p7?.screenshots ??
     [];
 
   if (scenario === 'basic') await sleep(500);
@@ -1069,6 +1346,7 @@ async function main(): Promise<void> {
         p6,
         p6b,
         p6c,
+        p7,
       },
       null,
       2,

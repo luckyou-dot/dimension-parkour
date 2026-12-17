@@ -8,7 +8,19 @@
 
 ## 当前进度与交接（新对话先读这里）
 
-**当前状态：P5 第一段（`138f29b`）与第二段（`6f63431`）均已提交并推送到 `origin/main`；P6 第一段（12 类障碍）与第二段（飞行物 + 金币 / 星星 + 计分 + HUD）已提交（`637e2d8`，本地，未推送）；P6 第三段（难度导演 + 主题变体 + 喘息段 + 删除调试轨道）+ 2026-12-16/17 的换维手感与飞行物预警调整已提交（`94a6bd4`，本地，未推送），用户已审核通过。** 2026-12-17 这一批包含：`ChunkView` 槽位复用修复（槽位数按配置推导 + `sync` 差异更新）、3D→2D 登场缩短（0.95s / 缓拍 20%）、导弹预警加强（1.4s / 6→18Hz / 红点 / 红色激光射线，3D 沿本车道固定不追角色、2D 独立红线射到角色身上）与三车道任意车道出导弹。P6 质量门（`tsc --noEmit` / lint / **24 文件 281 用例** / build）全部通过。
+**当前状态：P6 已全部提交（本地 HEAD `8047750`，本地领先 `origin/main` 5 个提交，未推送），用户已审核通过。P7（主菜单、外观选择、HUD、结算、设置、存档）已落码，等待用户审查；** 未提交 git（按门禁规则等用户同意）。
+
+**2026-12-17 P7（已落码，未提交，等用户实机审查）**：
+- **StateMachine**（`src/app/StateMachine.ts`，纯类）：`boot → menu → appearance → playing → paused → results` + 覆盖页 `settings` / `howto`（`overlayOrigin` 记来源，返回回到 menu / paused）；非法流转抛 `StateTransitionError`。`App` 的 `paused` / `resultsShown` 布尔收编；`App.onStateChange` 驱动界面显隐与主循环启停（`paused` 时 `loop.stop()`，距离 / 速度 / 计时冻结；非 playing 时 `fixedUpdate` 直接 return）。
+- **界面**（全部中文，唯一文案来源 `src/ui/texts.ts`；`src/ui/styles/screens.css`）：加载页 → 主菜单（开始跑酷 / 外观选择 / 操作说明 / 设置 + 历史最高分 / 最远距离 / 累计金币 / 当前外观）→ 外观选择（三张卡：SVG 剪影 + 配色 + 出场动画，**无数值条**，全部默认解锁）→ 操作说明 → 设置（主音量滑块 / 屏幕震动 / 减少动态效果）→ 完整暂停（继续 / 重新开始 / 设置 / 返回主菜单）→ 完整结算（本轮距离、总分、金币、星星、最高倍率 + 历史最高分、历史最远距离，破纪录显示「新纪录」；重试 / 主菜单）。`Enter` 主菜单开始、`R`/`Enter` 结算重试、`Esc` 暂停 / 继续 / 返回。
+- **HUD 全字段**：顶部中央总分、左上距离、右上倍率 + 速度、左下金币 / 星星 + 车道指示、底部中央维度徽章 + `下次切换 X.Xs` 倒计时 + 速度、右下操作提示；非 playing 状态隐藏。
+- **SaveStore**（`src/app/SaveStore.ts`）：localStorage 键 `dimension-parkour.save.v1`，字段 `version / bestScore / bestDistance / totalCoins / appearance / settings`；损坏 JSON → 重置并写回；无版本（v0）→ 迁移；未知版本 → 安全重置；字段非法逐项回退；存储抛错（隐私模式 / 配额满）→ 忽略不崩溃；`recordRun` 取 max / 累加金币。
+- **外观**：`src/gameplay/appearances.json` → `appearanceCatalog.ts`（数据驱动，只含视觉：palette / entrance / silhouette / model）；棱镜 Prism / 重锚 Anchor / 幽狐 Wisp 共用同一套控制器与碰撞体（`CONFIG.player` 胶囊，`appearanceParity.test.ts` 用 180 步真实控制器轨迹断言逐位一致）；`AssetLoader`（`GLTFLoader` + `SkeletonUtils.clone`）+ `ProceduralCharacter` 程序化兜底（先程序化占位，GLB 加载完替换）；`PlayerView` 改按外观装配（受击闪红 / 滑铲压缩 / 阴影色调保留）。
+- **GLB**：`art-source/blender/build_characters.py`（Blender 5.3 无头执行）生成 `public/assets/models/{prism,anchor,wisp}.glb`（高 1.84 / 1.62 / 1.74m，脚底原点，**面朝 +Z**，无 animations / skins）；`scripts/check-assets.ts` 零依赖解析校验通过（朝向按材质名 `*_front_*` 在 +Z 侧、`*_back_*` 在 −Z 侧判定；规范见 `docs/ASSET_PIPELINE.md`）。
+- **单测**：新增 `tests/unit/gameplay/save.test.ts`、`tests/unit/gameplay/appearanceParity.test.ts`、`tests/unit/app/stateMachine.test.ts`；全量 **27 文件 / 307 用例全绿**。
+- **冒烟**：新增 `--scenario p7`（加载 → 主菜单 → 外观选择（切重锚）→ 设置（音量 42% / 关震动 / 开减少动态）→ 操作说明 → 开始 → Esc 暂停并等 0.5s 验证冻结 → 暂停内打开设置再返回 → Esc 继续 → dev-only 触发失败 → 结算 7 个字段 + 数据 → R 重试 → Esc → 返回主菜单 → 刷新恢复存档），16 项 checks 全 true、无异常；旧场景 `basic` / `p4`（17 项）/ `p6` / `p6b` / `p6c` 全通过（旧场景自动加 dev-only `?skipMenu=1` 直接开局）。
+- **dev-only 新增**：`?skipMenu=1`（加载后直接进 playing，旧冒烟用）、`window.__app.uiState`（只读快照）、`window.__app.forceFailForSmoke()`（触发一次正常失败结算路径）；发布构建均剔除。
+- **已知问题 / 待办**：① 主音量 / 屏幕震动 / 减少动态效果本阶段只保存与展示，实际生效在 P8（`AudioManager` / `Effects`）；② GLB 为程序化基础几何拼装的占位精度模型，后续可替换更高精度模型（同规范即可）；③ 无头环境模拟 `?god=1` 仍不判定障碍；结算冒烟用 dev-only 强制坠落。
 **P1–P5（第一段与第二段）均已提交并推送；P6 分三段交付（用户 2026-12-13 确认）：第一段 10 类固定障碍 + 保留的 2 类轻障碍（已提交 `637e2d8`）→ 第二段 飞行物 + 金币 / 星星 + 计分 + HUD（已提交 `637e2d8`）→ 第三段 难度导演 + 主题变体 + 喘息段 + 删调试轨道 + 文档定稿（已提交，未推送；含 2026-12-16/17 追加调整，用户已审核通过）。**
 
 **2026-12-13 P6 第一段（已提交 `637e2d8`，未推送）**：
@@ -116,11 +128,12 @@
    `p5-theme` 自动加 `?startDistance=700`（默认 700，可用 `--startDistance` 覆盖，如 1500），校验主题标签切换、0.5s 过渡的中间进度、过渡完成、三角面数高于下限（路侧 / 远景已绘制）、无控制台异常。
    `p4` 自动加 `?startDistance=240`（仅 dev），在正式 chunk 轨道上等真实的下一次切换（60–90m 排期）：预警 → `换维 转镜 → 登场 → 无`（3D→2D 转镜 0.85s + 登场 1.30s）→ 2D 锁中道 / A/D 无效 → 切回 3D（无转镜 + 登场 1.10s）/ A/D 恢复。登场由 F1 `屏位` 校验（3D→2D 6% → 31%，2D→3D 切点 `--` → 50%）。注意：软件渲染下 canvas 与 DOM HUD 可能不是同一帧，截图里 HUD 徽章可能领先 canvas；正常 GPU 下两者同一帧更新。smoke 脚本已按 `换维 / 登场 / 屏位` 校验两种登场。
    `scripts/smoke-browser.ts` 在 F1 打开后立即执行场景脚本，`smoke-scene.png` 在场景结束后再截。
-6. **Blender MCP**：P1–P6 不依赖；P7 的角色 GLB 需要它（届时若仍未启动，先用程序化角色兜底）。
+   `p7`（P7 完整界面流程，**不加 `?god=1`、不跳过主菜单**）：`node scripts/smoke-browser.ts --scenario p7 --wait 1500 --out .screenshots/p7` —— 校验加载 → 主菜单 → 外观选择（切重锚并写存档）→ 设置（音量 42% / 关震动 / 开减少动态）→ 操作说明 → 开始 → Esc 暂停并等 0.5s 验证距离冻结 → 暂停内设置返回 → 继续 → dev-only 触发失败 → 结算 7 个字段 → R 重试 → 暂停 → 返回主菜单 → 刷新后存档恢复（16 项 checks）。旧场景（p4/p5/p6/p6b/p6c）由脚本自动加 dev-only `?skipMenu=1` 直接从开局起跑。
+6. **Blender MCP**：Add-on 2.2.4（固定，不要升级 2.5.0）；P7 角色 GLB 已由 `art-source/blender/build_characters.py` 无头执行 Blender 5.3 生成（不依赖 MCP 常驻）；`scripts/check-assets.ts` 零依赖校验 `public/assets/models/*.glb`；规范见 `docs/ASSET_PIPELINE.md`。
 7. **坐标与车道**：`laneCenters` 按屏幕左→右为 `[+2.5, 0, -2.5]`，A = 屏幕左（x 增大）、D = 屏幕右（x 减小）。P2 浏览器实测发现原顺序会让 A 视觉上向右，已修正并由 `tests/unit/gameplay/laneSystem.test.ts` 锁定。P4 的 3D 追尾相机沿 +Z 看、屏幕右 = -X，因此该映射在 3D 继续成立；2D 正侧视下 A/D 锁定中道，不使用该映射。
 8. **P3 操作与失败镜头实现**：`RunManager` 维护速度钟（速度曲线）；`PlayerController` 推进玩家 z。**撞上横梁（`lethalHazards`）或立柱（同时是 world 实体 + hazard）立即失败**：横梁结算「撞上障碍」，立柱结算「被甩出画面」；失败后 `advanceDeathCamera` 让 `cameraLead` 按 Stumble 的减速曲线继续前移（35% / 下限 3 m/s / 保持 0.4s / 恢复 2.0s），走满 `death.maxLead = 7.5m` 后再停留 `resultsDelay` 才显示结算。跳跃：`y += v·dt − ½g·dt²`、土狼 0.12s、缓冲 0.15s；滑铲：一次性 0.6s、到时间自动站起、松开再按才会触发下一次、按住不延长；轻障碍受击由 `RunManager.applyStumble` 处理（同上曲线），**无无敌窗口**；同一个轻障碍只在进入时触发一次，速度未恢复时再次进入另一个轻障碍直接判「连续受击」失败。碰撞层与矩阵在 `src/core/collision/layers.ts`，扫掠检测在 `shapes.ts`。**P3 临时调试轨道（`debugTrack.ts` + `DebugTrackView.ts` + `?track=debug`）已在 P6 第三段删除**，正式内容一律走 chunk JSON。
-9. **F1 调试面板字段**：P3 起显示 `距离`（玩家实际 z）、`速度`（玩家前进速度；撞上实体或失败为 0）、`进度`（速度钟）、`落后`（cameraLead）、`拦截`、`世界速度`、`状态`、`脚底`、`碰撞高`、`受击`；P4 增加 `FOV`（追尾竖直 FOV）、`正交`（2D 半高）、`投影`（0 透视 / 1 正交）、`yaw / pitch`、`维度`（3D / 2D）、`混合`（视图混合，切点后直接 0 / 1）、`x`、`换维`（无 / 转镜 / 登场）、`登场`（0–100%）、`屏位`（角色屏幕横向百分比，不可见 `--`）、`切换 Xm 后 → 2D / 3D`、`预警`、`保护`；P5 增加 `chunk <id>`（当前 chunk 标识）与 `碰撞体 N`（当前碰撞体数量）；P5 第二段增加 `主题 <名称>` 与 `过渡 <0..1>`（主题过渡进度）；P6 第二段增加 `得分 / 金币 / 星星 / 拾取物` 与 `飞行物` 明细；P6 第三段增加 `难度 阶段 N | 上限 X 组/100m | 喘息 Ym`。`scripts/smoke-browser.ts` 依赖这些标签解析，改动时需同步。
-10. **相机 / 速度感 / 暂停 / 键位实装顺序**：P4 起只有一台 **PerspectiveCamera**（projectionMatrix 在透视 ↔ 正交之间渐变）；3D 是角色后方 10m、高 4.2m 的追尾相机（FOV 58°，看前方 18m），2D 是 -X 方向、正交半高 6.2、角色约 31% 的侧视。换维分两段：`rotate` 转镜（3D→2D 0.85s / 2D→3D 无转镜，相机沿绕角色的圆弧转到目标姿态，投影同步过渡到终点；2D→3D 瞬时切机位，由切点闪光遮盖）+ `entrance` 登场（3D→2D 1.30s / 2D→3D 1.10s，投影已固定，只调整目标构图）。切片裁剪、3D 网格 / 2D 代理可见性与 HUD 徽章在切点原子切换（3D 关闭裁剪 ↔ 2m，裁剪中心跟随中心线），切点闪光前后 0.10s / 0.15s；风线在转镜内淡出。2D 切片用材质级 localClipping，只裁边柱与障碍（保留 `normal·p + constant >= 0` 一侧、两平面取交集）；路面顶面 / 地板侧壁 / 虚线 / 速度带 / 边轨不裁。相机不追角色横移、不做第三人称自由环绕。3D 近景风线 64 条随速度比例变化（2026-12-13 由 44 条加密；P2 最小版，P8 完整化），2D 侧视速度线 24 条（`SideSpeedLines`，随 2D 混合度淡入 / 淡出）。Esc 是最小暂停（停主循环、显示提示），P7 换成完整暂停菜单。W/S 跳跃 / 滑铲已在 P3 实装，R 在 P3 临时结算中可用（P7 换成完整结算重开）。
+9. **F1 调试面板字段**：P3 起显示 `距离`（玩家实际 z）、`速度`（玩家前进速度；撞上实体或失败为 0）、`进度`（速度钟）、`落后`（cameraLead）、`拦截`、`世界速度`、`状态`、`脚底`、`碰撞高`、`受击`；P4 增加 `FOV`（追尾竖直 FOV）、`正交`（2D 半高）、`投影`（0 透视 / 1 正交）、`yaw / pitch`、`维度`（3D / 2D）、`混合`（视图混合，切点后直接 0 / 1）、`x`、`换维`（无 / 转镜 / 登场）、`登场`（0–100%）、`屏位`（角色屏幕横向百分比，不可见 `--`）、`切换 Xm 后 → 2D / 3D`、`预警`、`保护`；P5 增加 `chunk <id>`（当前 chunk 标识）与 `碰撞体 N`（当前碰撞体数量）；P5 第二段增加 `主题 <名称>` 与 `过渡 <0..1>`（主题过渡进度）；P6 第二段增加 `得分 / 金币 / 星星 / 拾取物` 与 `飞行物` 明细；P6 第三段增加 `难度 阶段 N | 上限 X 组/100m | 喘息 Ym`；P7 增加 `界面 <boot|menu|appearance|howto|settings|playing|paused|results> | 外观 <id>`。`scripts/smoke-browser.ts` 依赖这些标签解析，改动时需同步。
+10. **相机 / 速度感 / 暂停 / 键位实装顺序**：P4 起只有一台 **PerspectiveCamera**（projectionMatrix 在透视 ↔ 正交之间渐变）；3D 是角色后方 10m、高 4.2m 的追尾相机（FOV 58°，看前方 18m），2D 是 -X 方向、正交半高 6.2、角色约 31% 的侧视。换维分两段：`rotate` 转镜（3D→2D 0.85s / 2D→3D 无转镜，相机沿绕角色的圆弧转到目标姿态，投影同步过渡到终点；2D→3D 瞬时切机位，由切点闪光遮盖）+ `entrance` 登场（3D→2D 1.30s / 2D→3D 1.10s，投影已固定，只调整目标构图）。切片裁剪、3D 网格 / 2D 代理可见性与 HUD 徽章在切点原子切换（3D 关闭裁剪 ↔ 2m，裁剪中心跟随中心线），切点闪光前后 0.10s / 0.15s；风线在转镜内淡出。2D 切片用材质级 localClipping，只裁边柱与障碍（保留 `normal·p + constant >= 0` 一侧、两平面取交集）；路面顶面 / 地板侧壁 / 虚线 / 速度带 / 边轨不裁。相机不追角色横移、不做第三人称自由环绕。3D 近景风线 64 条随速度比例变化（2026-12-13 由 44 条加密；P2 最小版，P8 完整化），2D 侧视速度线 24 条（`SideSpeedLines`，随 2D 混合度淡入 / 淡出）。Esc 是最小暂停（停主循环、显示提示），P7 换成完整暂停菜单（继续 / 重新开始 / 设置 / 返回主菜单，由 StateMachine 接管）。W/S 跳跃 / 滑铲已在 P3 实装，R 在 P3 临时结算中可用（P7 换成完整结算重开）。
 
 ---
 
@@ -218,7 +231,7 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 | P4   | ✅ 已完成（已通过审查） | 自动维度切换、追尾 3D ↔ 正交侧视 2D、两段式换维、2D 锁中道、体素房间构图                            | 3D 追尾与 2D 正交侧视之间两段式换维（转镜 → 登场）+ 3D→2D 左边缘登场 / 2D→3D 下缘追上；体素墙 / 棋盘地板填满画面 | 维度导演、输入约束、速度连续、两段式换维阶段 / 相机         |
 | P5   | ✅ 已完成（已通过审查） | Chunk 系统、回收、直线/缓弯赛道、三种风格场景                                                        | 无尽赛道（直线+缓弯）+ 三主题循环，路侧不再空场                                                                | chunk 校验、拼接、曲线连续性、回收                               |
 | P6   | 🟡 已提交（`94a6bd4`，未推送），用户已审核通过 | 障碍、飞行物、金币、星星、计分、难度导演                                                             | 完整玩法循环                                                                                                   | 计分、飞行物预警、难度、障碍行为                                 |
-| P7   | ⬜ 未开始               | 主菜单、外观选择、HUD、结算、设置、存档                                                              | 完整游戏流程与界面                                                                                             | 存档读写/迁移、外观参数一致性                                    |
+| P7   | 🟡 已落码（未提交），等用户审查 | 主菜单、外观选择、HUD、结算、设置、存档                                                              | 完整游戏流程与界面                                                                                             | 存档读写/迁移、外观参数一致性                                    |
 | P8   | ⬜ 未开始               | 音效、视觉润色、性能、完整自测与文档                                                                 | 可交付版本 + 全套文档                                                                                          | headless 3000m 模拟、性能断言                                    |
 
 ---
@@ -584,19 +597,25 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 **不做**：音效、后期特效、性能优化。
 
-**验收（自测）**
+**验收（自测）——2026-12-17 已全部自测通过，等待用户审查**
 
-- [ ] 加载页 → 主菜单 → 开始跑 → 暂停 → 结算 → 重开 / 主菜单，流程闭环无卡死。
-- [ ] 暂停时速度与计时停止；Esc 继续。
-- [ ] 结算字段齐全；R 在结算界面重开本轮。
-- [ ] 刷新后历史最高分 / 最远距离 / 累计金币 / 外观 / 设置全部恢复。
-- [ ] 存档版本不匹配时安全迁移或重置，不崩溃。
-- [ ] 三个角色碰撞体、速度、跳跃、二段跳、滑铲、变道完全一致（单测断言共用同一份 config）。
-- [ ] 全部界面文案为中文。
+- [x] 加载页 → 主菜单 → 开始跑 → 暂停 → 结算 → 重开 / 主菜单，流程闭环无卡死。（冒烟 `--scenario p7`：`stateCoverage` = menu / appearance / settings / howto / playing / paused / results 全经过，16 项 checks 全 true，控制台异常 0）
+- [x] 暂停时速度与计时停止；Esc 继续。（`pauseFreezesWorld`：暂停后等 0.5s 距离差 < 0.05m；`pauseVisible`；暂停内打开设置显示「返回暂停菜单」）
+- [x] 结算字段齐全；R 在结算界面重开本轮。（`resultsFieldsComplete`：本轮距离 / 总分 / 金币 / 星星 / 最高倍率 / 历史最高分 / 历史最远距离；`retryResetsDistance`）
+- [x] 刷新后历史最高分 / 最远距离 / 累计金币 / 外观 / 设置全部恢复。（`saveHasAllKeys` + `reloadRestores`：外观 anchor、音量 0.42、震动关、减少动态开）
+- [x] 存档版本不匹配时安全迁移或重置，不崩溃。（`save.test.ts` 10 用例：损坏 JSON / 字段非法 / v0 迁移 / 未知版本重置 / 存储抛错 / null storage）
+- [x] 三个角色碰撞体、速度、跳跃、二段跳、滑铲、变道完全一致（单测断言共用同一份 config）。（`appearanceParity.test.ts` 7 用例：CONFIG 共用 + 180 步真实控制器轨迹逐位一致）
+- [x] 全部界面文案为中文。（唯一来源 `src/ui/texts.ts`；外观中文名 / 英文代号来自 `appearances.json`）
+- 质量门：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **27 文件 / 307 用例全绿**；`pnpm build` 成功；`node scripts/check-assets.ts` 三个 GLB 全通过；冒烟 `p7` / `basic` / `p4`（17 项）/ `p6` / `p6b` / `p6c` 全部通过、无异常。
 
 **单测**：`save.test.ts`（读写、损坏数据、版本迁移）、`appearanceParity.test.ts`、`stateMachine.test.ts`。
 
 **审查要点**：界面布局与文案、外观选择展示效果、存档行为。
+
+**补充（2026-12-17 落码）**：
+- 状态机与界面显隐规则见 `docs/TECH_DESIGN.md` §3.3–§3.5，存档字段见 `docs/BALANCE.md` §13，资产规范与流程见 `docs/ASSET_PIPELINE.md`。
+- 新增 dev-only 入口：`?skipMenu=1`（加载后直接开局，旧冒烟场景 p4/p5/p6/p6b/p6c 用）、`window.__app.uiState`（只读状态快照）、`window.__app.forceFailForSmoke()`（触发一次正常失败结算路径）；发布构建均剔除。
+- 冒烟新增 `--scenario p7`：`node scripts/smoke-browser.ts --scenario p7 --wait 1500 --out .screenshots/p7`（不加 `?god=1`、不跳过主菜单）。
 
 ---
 

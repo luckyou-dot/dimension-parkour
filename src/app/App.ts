@@ -11,6 +11,14 @@ import { RunManager, speedRatioAt } from '../gameplay/RunManager';
 import { ScoreManager } from '../gameplay/ScoreManager';
 import { ChunkSpawner, type SwitchAdjustment } from '../gameplay/chunks/ChunkSpawner';
 import { CHUNK_MANIFEST } from '../gameplay/chunks/data';
+import {
+  appearanceById,
+  resolveAppearanceId,
+  type AppearanceDefinition,
+  type AppearanceId,
+} from '../gameplay/appearanceCatalog';
+import { AssetLoader } from '../assets/AssetLoader';
+import { buildProceduralCharacter } from '../assets/ProceduralCharacter';
 import { CameraRig } from '../render/CameraRig';
 import { ChunkView } from '../render/ChunkView';
 import { PickupView } from '../render/PickupView';
@@ -22,11 +30,16 @@ import { SideSpeedLines } from '../render/SideSpeedLines';
 import { SpeedLines } from '../render/SpeedLines';
 import { ThemeManager } from '../render/ThemeManager';
 import { UIRoot } from '../ui/UIRoot';
+import type { UIActions } from '../ui/uiKit';
 import { CONFIG } from './config';
 import { DebugPanel, type DebugStats } from './DebugPanel';
 import { EventBus, type GameEventBus } from './EventBus';
 import { GameLoop } from './GameLoop';
 import { Input, type InputAction, type InputPhase } from './Input';
+import { SAVE_KEY, SaveStore, type StorageLike } from './SaveStore';
+import { withSetting, type SettingsKey } from './Settings';
+import { StateMachine, type AppState } from './StateMachine';
+import { TEXTS } from '../ui/texts';
 
 /** 渲染帧插值用的维度快照（阶段 / 转镜 / 登场线性时间 / 目标 / 切点闪光） */
 interface DimensionRenderState {
@@ -41,12 +54,6 @@ interface DimensionRenderState {
 function stable3dDimension(): DimensionRenderState {
   return { phase: 'stable', rotateProgress: 1, entranceTime: 1, target2d: false, flash: 0 };
 }
-
-/**
- * 换维切点安全由 `switchSafety` 提供：ChunkSpawner 以「保护行程 + 落地反应距离」为落地安全窗，
- * 定案时剔除暂存内容中落在窗内的障碍（构造保证，不再扫描 / 兜底）；
- * 切点前 `速度 × switchApproachLead` 内有障碍时补一段等长的无障碍进场段，切点落在它的末端。
- */
 
 /** dev-only：?startDistance=240 直接从指定距离起跑，仅用于浏览器验证（发布构建恒为 0） */
 function parseStartDistance(): number {
@@ -63,6 +70,25 @@ function parseGodMode(): boolean {
   return new URLSearchParams(window.location.search).get('god') === '1';
 }
 
+/** dev-only：?skipMenu=1 加载后直接进游戏（旧冒烟场景用；发布构建恒为 false） */
+function parseSkipMenu(): boolean {
+  if (!import.meta.env.DEV) return false;
+  return new URLSearchParams(window.location.search).get('skipMenu') === '1';
+}
+
+/** localStorage 安全访问：隐私模式或禁用存储时回退为纯内存（不崩溃） */
+function browserStorage(): StorageLike | null {
+  try {
+    const storage = window.localStorage;
+    const probe = '__dimension_parkour_probe__';
+    storage.setItem(probe, '1');
+    storage.removeItem(probe);
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
 /** dev-only 验证用空世界：脚下恒有地面、没有任何障碍 */
 const EMPTY_WORLD: CollisionWorld = {
   groundHeightAt: () => 0,
@@ -72,9 +98,18 @@ const EMPTY_WORLD: CollisionWorld = {
   triggers: [],
 };
 
+interface ResultsSummary {
+  readonly distance: number;
+  readonly coins: number;
+  readonly stars: number;
+  readonly maxMultiplier: number;
+  readonly score: number;
+}
+
 /**
- * 应用装配：渲染器、场景、相机、玩法系统（P2 前进 / 车道，P3 跳跃 / 滑铲 / 受击 / 失败，
- * P4 自动维度切换 / 透视环绕 ↔ 正侧视）、HUD、临时调试轨道与调试面板。
+ * 应用装配：渲染器、场景、相机、玩法系统、资产（外观 GLB / 程序化兜底）、状态机与界面。
+ * P7 起完整流程：加载页 → 主菜单 → 外观选择 / 说明 / 设置 → 开始跑 → 暂停 → 结算 → 重开 / 主菜单；
+ * 存档与设置写入 localStorage（SaveStore）。
  */
 export class App {
   private readonly events: GameEventBus = new EventBus();
@@ -88,6 +123,9 @@ export class App {
   private readonly speedLines: SpeedLines;
   private readonly sideSpeedLines: SideSpeedLines;
   private readonly input: Input;
+  private readonly stateMachine = new StateMachine();
+  private readonly save: SaveStore;
+  private readonly assets = new AssetLoader();
   private readonly run = new RunManager();
   private readonly lanes = new LaneSystem();
   private readonly dimension = new DimensionManager();
@@ -120,12 +158,24 @@ export class App {
   private readonly loop: GameLoop;
   private readonly debug: DebugPanel | null;
   private firstFrameRendered = false;
-  private paused = false;
+  /** 首帧后的启动：WebGL 首帧 → 隐藏加载页并进入主菜单 */
+  private booted = false;
+  /** 当前外观（选中项）；换装后下一次进入主菜单 / 开局生效 */
+  private appearanceId: AppearanceId;
+  /** 本轮最大倍率（结算用） */
+  private maxMultiplierSeen = 1;
+  /** 结算数据快照（Results 界面显示）；null 表示本轮尚未结束 */
+  private results: ResultsSummary | null = null;
   private resultsShown = false;
+  private newRecord = false;
+  /** 暂停菜单里点「重新开始」：下一次进入 playing 要重置本轮 */
+  private pendingRestart = false;
   /** 提前 1.5s 的维度切换预警：即将切换到的模式；null = 无预警 */
   private dimensionWarning: DimensionMode | null = null;
   /** 本次换维预警的调整态：normal / deferred（供 HUD 两态文案） */
   private dimensionWarningAdjustment: SwitchAdjustment = 'normal';
+  /** 已经为本次预警排期的倒计时目标 z（HUD「下次切换 Xs」） */
+  private switchCountdownZ: number | null = null;
 
   /** 中心线在世界 x 上的位置：弯道上渲染坐标 = 中心线 + 车道偏移 */
   private readonly centerline = (z: number): number => this.spawner.centerlineX(z);
@@ -152,7 +202,9 @@ export class App {
   private viewTime = 0;
 
   constructor(appRoot: HTMLElement, uiRoot: HTMLElement) {
-    this.ui = new UIRoot(uiRoot);
+    this.save = new SaveStore(browserStorage(), SAVE_KEY);
+    this.appearanceId = this.save.data.appearance;
+    this.ui = new UIRoot(uiRoot, this.createActions());
     this.renderer = new Renderer(appRoot);
     this.scene = new GameScene();
     this.cameraRig = new CameraRig(this.renderer.aspect);
@@ -169,6 +221,13 @@ export class App {
     this.sideSpeedLines = new SideSpeedLines(this.scene.scene);
     this.input = new Input();
     this.input.onAction(this.handleAction);
+
+    // 外观：先用程序化模型兜底（首帧即可见），GLB 加载完成后替换
+    void this.applyAppearance(appearanceById(this.appearanceId));
+    // 调试 / 冒烟入口（dev-only）：只读快照
+    if (import.meta.env.DEV) {
+      (window as unknown as { __app?: App }).__app = this;
+    }
 
     // dev-only 起跑距离（浏览器验证用）；发布构建恒为 0
     if (this.startDistance > 0) {
@@ -193,6 +252,7 @@ export class App {
       fixedUpdate: (dt) => this.fixedUpdate(dt),
       render: (alpha, frameDelta, logicSteps) => this.render(alpha, frameDelta, logicSteps),
     });
+    this.stateMachine.on(this.onStateChange);
   }
 
   start(): void {
@@ -200,8 +260,249 @@ export class App {
     this.loop.start();
   }
 
-  /** 固定步长逻辑更新：先记录插值起点，再推进玩法。 */
+  // ======================================================================
+  // 状态机驱动
+  // ======================================================================
+
+  /** dev-only：跳过主菜单直接开局（?skipMenu=1，发布构建恒为 false） */
+  private readonly skipMenu = parseSkipMenu();
+
+  /** 首帧 → 加载页隐藏 → 进入主菜单 */
+  private bootToMenu(): void {
+    if (this.booted) return;
+    this.booted = true;
+    this.ui.hideLoading();
+    this.stateMachine.go('menu');
+    if (this.skipMenu) {
+      // 旧冒烟场景（p4/p5/p6/p6b/p6c）直接进游戏，无需点主菜单
+      this.stateMachine.go('playing');
+    }
+  }
+
+  /** 进入主菜单：显示菜单、隐藏其他界面（主循环继续渲染场景，世界静止） */
+  private enterMenu(): void {
+    this.ui.hideOverlays();
+    this.ui.showMenu(this.menuSnapshot());
+    this.loop.start();
+  }
+
+  private enterPaused(): void {
+    this.ui.showPause();
+    this.loop.stop();
+  }
+
+  private enterResults(): void {
+    const summary = this.results ?? { distance: 0, coins: 0, stars: 0, maxMultiplier: 1, score: 0 };
+    this.ui.showResults({
+      ...summary,
+      bestScore: this.save.data.bestScore,
+      bestDistance: this.save.data.bestDistance,
+      reason: this.player.deadReason ?? 'fall',
+      newRecord: this.newRecord,
+    });
+  }
+
+  /** 状态机事件 → 界面显隐 + 循环启停 */
+  private readonly onStateChange = (to: AppState, from: AppState): void => {
+    switch (to) {
+      case 'menu':
+        this.enterMenu();
+        return;
+      case 'appearance':
+        this.ui.hideMenu();
+        this.ui.showAppearance({
+          selectedId: this.appearanceId,
+          totalCoins: this.save.data.totalCoins,
+        });
+        return;
+      case 'howto':
+        this.ui.hideMenu();
+        this.ui.hidePause();
+        this.ui.showHowto();
+        return;
+      case 'settings':
+        this.ui.hideMenu();
+        this.ui.hidePause();
+        this.ui.showSettings({
+          settings: this.save.data.settings,
+          backLabel:
+            this.stateMachine.overlayOrigin === 'paused'
+              ? TEXTS.settings.backToPause
+              : TEXTS.settings.backToMenu,
+        });
+        return;
+      case 'playing':
+        if (from === 'paused' && !this.pendingRestart) {
+          // 从暂停回来：恢复运行，不重开
+          this.ui.hidePause();
+          this.loop.start();
+        } else {
+          // 从主菜单 / 结算 / 暂停里点重开：重置本轮
+          this.pendingRestart = false;
+          this.beginRun();
+        }
+        return;
+      case 'paused':
+        this.enterPaused();
+        return;
+      case 'results':
+        this.enterResults();
+        return;
+      case 'boot':
+        return;
+    }
+  };
+
+  /** UI 动作回调（按钮点击）→ 状态机 / 存档 */
+  private createActions(): UIActions {
+    return {
+      onStart: () => this.startFromMenu(),
+      onOpenAppearance: () => {
+        if (this.stateMachine.can('appearance')) this.stateMachine.go('appearance');
+      },
+      onOpenHowto: () => {
+        if (this.stateMachine.can('howto')) this.stateMachine.go('howto');
+      },
+      onOpenSettings: () => {
+        if (this.stateMachine.can('settings')) this.stateMachine.go('settings');
+      },
+      onSelectAppearance: (id) => this.selectAppearance(id),
+      onCloseAppearance: () => {
+        if (this.stateMachine.can('menu')) this.stateMachine.go('menu');
+      },
+      onCloseHowto: () => this.closeOverlay('howto'),
+      onCloseSettings: () => this.closeOverlay('settings'),
+      onChangeSetting: (key, value) => this.changeSetting(key, value),
+      onResume: () => this.resumeFromPause(),
+      onRestart: () => this.restartFromPause(),
+      onBackToMenu: () => this.returnToMenu(),
+      onRetry: () => this.retryFromResults(),
+    };
+  }
+
+  private startFromMenu(): void {
+    if (this.stateMachine.current !== 'menu') return;
+    this.stateMachine.go('playing');
+  }
+
+  private closeOverlay(kind: 'settings' | 'howto'): void {
+    const current = this.stateMachine.current;
+    if (current !== kind) return;
+    const origin = this.stateMachine.overlayOrigin;
+    this.ui.hideSettings();
+    this.ui.hideHowto();
+    if (origin === 'paused') {
+      // 暂停中打开的覆盖页：回到暂停菜单（主循环一直停着）
+      this.ui.showPause();
+      this.stateMachine.go('paused');
+    } else {
+      this.stateMachine.go('menu');
+    }
+  }
+
+  private changeSetting(key: SettingsKey, value: number | boolean): void {
+    const current = this.save.data.settings;
+    const next = withSetting(current, key, value as never);
+    this.save.update({ settings: next });
+  }
+
+  private selectAppearance(id: string): void {
+    const resolved = resolveAppearanceId(id);
+    this.save.update({ appearance: resolved });
+    this.appearanceId = resolved;
+    void this.applyAppearance(appearanceById(resolved));
+    this.ui.updateAppearance({
+      selectedId: resolved,
+      totalCoins: this.save.data.totalCoins,
+    });
+  }
+
+  private resumeFromPause(): void {
+    if (this.stateMachine.current !== 'paused') return;
+    this.stateMachine.go('playing');
+  }
+
+  private restartFromPause(): void {
+    if (this.stateMachine.current !== 'paused') return;
+    // 从暂停直接重开：置一个标记，进入 playing 时走 beginRun
+    this.pendingRestart = true;
+    this.stateMachine.go('playing');
+    this.pendingRestart = false;
+  }
+
+  private returnToMenu(): void {
+    const s = this.stateMachine.current;
+    if (s === 'paused' || s === 'results') {
+      this.stateMachine.go('menu');
+      this.ui.hud.element.hidden = true;
+    }
+  }
+
+  private retryFromResults(): void {
+    if (this.stateMachine.current !== 'results') return;
+    this.stateMachine.go('playing');
+  }
+
+  /**
+   * 界面状态（供浏览器冒烟 / 调试读取；只读快照，不改变任何状态）
+   */
+  get uiState(): {
+    state: AppState;
+    appearanceId: AppearanceId;
+    modelSource: string;
+    save: { bestScore: number; bestDistance: number; totalCoins: number; appearance: string };
+    settings: { masterVolume: number; screenShake: boolean; reduceMotion: boolean };
+    results: ResultsSummary | null;
+  } {
+    return {
+      state: this.stateMachine.current,
+      appearanceId: this.appearanceId,
+      modelSource: this.playerView.currentSource,
+      save: {
+        bestScore: this.save.data.bestScore,
+        bestDistance: this.save.data.bestDistance,
+        totalCoins: this.save.data.totalCoins,
+        appearance: this.save.data.appearance,
+      },
+      settings: this.save.data.settings,
+      results: this.results,
+    };
+  }
+
+  private menuSnapshot() {
+    const appearance = appearanceById(this.appearanceId);
+    return {
+      bestScore: this.save.data.bestScore,
+      bestDistance: this.save.data.bestDistance,
+      totalCoins: this.save.data.totalCoins,
+      appearanceName: appearance.name,
+      appearanceCodename: appearance.codename,
+    };
+  }
+
+  /** 装配外观：立即用程序化模型占位，GLB 就绪后再替换（失败则保持程序化） */
+  private async applyAppearance(appearance: AppearanceDefinition): Promise<void> {
+    this.playerView.setCharacter(
+      buildProceduralCharacter(appearance, CONFIG.player.standHeight),
+      appearance,
+      'procedural',
+    );
+    const loaded = await this.assets.loadCharacter(appearance, CONFIG.player.standHeight);
+    // 加载期间用户可能又切了外观：只应用当前选中的
+    if (appearance.id !== this.appearanceId) return;
+    if (loaded.source === 'glb') {
+      this.playerView.setCharacter(loaded.root, appearance, 'glb');
+    }
+  }
+
+  // ======================================================================
+  // 玩法循环
+  // ======================================================================
+
+  /** 固定步长逻辑更新：先记录插值起点，再推进玩法。只有 playing 状态推进。 */
   private fixedUpdate(dt: number): void {
+    if (this.stateMachine.current !== 'playing') return;
+
     this.previousX = this.currentX;
     this.previousY = this.currentY;
     this.previousZ = this.currentZ;
@@ -245,8 +546,7 @@ export class App {
       grounded: this.player.isGrounded,
       bottomY: this.player.y,
     });
-    // 飞行物（P6 第二段）：生成 / 推进后把 hazard 盒交给碰撞世界；
-    // 维度过渡中、受击恢复中、换维切点附近都不生成（见 ProjectileSpawner）
+    // 飞行物：生成 / 推进后把 hazard 盒交给碰撞世界
     this.projectiles.update(dt, {
       playerZ: this.player.z,
       playerSpeed: this.player.forwardSpeed,
@@ -258,8 +558,7 @@ export class App {
       playerLane: this.lanes.index,
       upcomingSwitch: this.spawner.upcomingSwitch,
     });
-    // 缓拍登场：镜头 / 跑道按缓入缓出曲线（中段 30%、两端回到 100%）推进，角色按脚本速度跑；
-    // 角色比镜头多走的距离正好补足「切点构图 → 稳定构图」的相对位移。
+    // 缓拍登场：镜头 / 跑道按缓入缓出曲线推进，角色按脚本速度跑
     let forwardSpeedOverride: number | undefined;
     if (this.dimension.phase === 'entrance' && !this.player.isDead) {
       const slowSpeed = this.entranceSlowFactorAt(this.dimension.entranceTime) * this.run.speed;
@@ -279,7 +578,7 @@ export class App {
     this.currentZ = this.player.z;
     this.currentLead = this.player.lead;
 
-    // 拾取与计分（P6 第二段）：失败后不再收集、也不再得分
+    // 拾取与计分：失败后不再收集、也不再得分
     if (!this.player.isDead) {
       this.pickups.sync(this.spawner.chunks);
       this.pickups.update(
@@ -293,6 +592,7 @@ export class App {
         this.dimension.mode,
       );
       this.score.advanceTo(this.player.z);
+      this.maxMultiplierSeen = Math.max(this.maxMultiplierSeen, this.score.multiplier);
     }
 
     // HUD 预警：提前 1.5s，按当前速度把剩余距离换算成时间
@@ -306,14 +606,37 @@ export class App {
     if (warning !== null && this.dimensionWarning === null) {
       this.events.emit('dimension.warn', { mode: warning });
     }
-    if (plan !== null) this.dimensionWarningAdjustment = plan.adjustment;
+    if (plan !== null) {
+      this.dimensionWarningAdjustment = plan.adjustment;
+      this.switchCountdownZ = plan.distance;
+    }
     this.dimensionWarning = warning;
 
-    // 结算时机由 PlayerController 决定：镜头类失败要等镜头把角色甩出画面并停留后
+    // 本轮结束：镜头类失败要等镜头把角色甩出画面并停留后
     if (!this.resultsShown && this.player.resultsReady) {
       this.resultsShown = true;
-      this.ui.showResults(this.player.z, this.player.deadReason ?? 'fall');
+      this.finishRun();
     }
+  }
+
+  /** 结算：更新存档 → 快照 → 状态机 → Results 界面 */
+  private finishRun(): void {
+    const distance = this.player.z;
+    const beforeBest = this.save.data.bestScore;
+    const beforeDistance = this.save.data.bestDistance;
+    const scored = Math.floor(this.score.score);
+    this.save.recordRun({ score: scored, distance, coins: this.score.coins });
+    this.maxMultiplierSeen = Math.max(this.maxMultiplierSeen, this.score.multiplier);
+    this.newRecord = scored > beforeBest || Math.floor(distance) > beforeDistance;
+    this.results = {
+      distance,
+      coins: this.score.coins,
+      stars: this.score.stars,
+      maxMultiplier: this.maxMultiplierSeen,
+      score: this.score.score,
+    };
+    this.stateMachine.go('results');
+    this.ui.hud.element.hidden = true;
   }
 
   /** 登场相对位移：切点构图与稳定构图之间，角色需要比镜头多走的距离（m） */
@@ -342,12 +665,23 @@ export class App {
   }
 
   private render(alpha: number, frameDelta: number, logicSteps: number): void {
+    if (this.stateMachine.current === 'boot') {
+      // 加载页：先渲染首帧证明 WebGL 可用，再进主菜单
+      this.renderer.render(this.scene.scene, this.cameraRig.camera);
+      this.debug?.update(frameDelta, logicSteps, alpha);
+      if (!this.firstFrameRendered) {
+        this.firstFrameRendered = true;
+        this.events.emit('app:ready', { timestampMs: performance.now() });
+        this.bootToMenu();
+      }
+      return;
+    }
+
     const x = lerp(this.previousX, this.currentX, alpha);
     const y = lerp(this.previousY, this.currentY, alpha);
     const z = lerp(this.previousZ, this.currentZ, alpha);
     const lead = lerp(this.previousLead, this.currentLead, alpha);
-    // 维度快照插值：阶段 / 目标相同才插值进度与闪光；阶段切换（切点）直接取当前值，
-    // 避免出现半转镜半登场的中间态。
+    // 维度快照插值：阶段 / 目标相同才插值进度与闪光；阶段切换（切点）直接取当前值
     const previousDimension = this.previousDimension;
     const currentDimension = this.currentDimension;
     const interpolatable =
@@ -364,7 +698,6 @@ export class App {
       : currentDimension.flash;
     const phase = currentDimension.phase;
     const target2d = currentDimension.target2d;
-    // 连续混合只用于风线淡出：rotate 按进度，entrance / stable 直接取目标模式
     const blend2d =
       phase === 'rotate' ? (target2d ? rotateProgress : 1 - rotateProgress) : target2d ? 1 : 0;
     const windFactor = 1 - smoothStep(blend2d);
@@ -372,8 +705,6 @@ export class App {
     const clipHalfWidth = this.view2d
       ? CONFIG.world.sliceHalfWidth
       : CONFIG.camera.blendStages.clipOpenHalfWidth;
-    // 缓拍登场：镜头按「角色 z 减去相对位移 × 线性时间」推进；速度用缓入缓出曲线，
-    // 切点与结束帧的镜头速度都等于正常速度，避免急刹 / 猛加速。
     const cameraZ =
       phase === 'entrance'
         ? z - this.entranceRelativeZ() * entranceTime
@@ -399,21 +730,17 @@ export class App {
     );
     // 相机 / chunk 场景 / 风线跟随「角色 z + lead」；角色本体仍画在玩家 z
     this.chunkView.sync(this.spawner.chunks, this.spawner.revision);
-    // 2D 用扁平面代理呈现障碍侧视轮廓；3D 用真实几何（全宽横梁 / 侧车道障碍只在 3D 显示）
     this.chunkView.setView2d(this.view2d);
     this.chunkView.update(this.spawner.world.time);
-    // 飞行物 / 拾取物外观（P6 第二段）：2D 下飞行物收拢到中道，预警换成切片内侧面的代理
     this.viewTime += frameDelta;
     this.projectileView.update(this.projectiles.slots, {
       view2d: this.view2d,
       centerline: this.centerline,
-      slopeAt: (z) => this.spawner.slopeAt(z),
+      slopeAt: (z2) => this.spawner.slopeAt(z2),
       time: this.viewTime,
       playerZ: z,
     });
     this.pickupView.update(this.pickups.pickups, this.centerline, this.viewTime);
-    // 主题边界吸附到玩家所在 chunk 的起点；远景层跟随相机做视差平移；
-    // 2D 程度按转镜进度连续过渡（背景提亮 + 远景压低），不在切点硬跳
     this.theme.update(
       this.spawner.chunkAt(z)?.startZ ?? z,
       cameraZ,
@@ -423,54 +750,55 @@ export class App {
     );
     this.cameraRig.update(
       cameraZ,
-      {
-        phase,
-        rotateProgress,
-        target2d,
-        clipHalfWidth,
-      },
+      { phase, rotateProgress, target2d, clipHalfWidth },
       this.centerline,
     );
     this.speedLines.setOpacityFactor(windFactor);
     this.speedLines.update(cameraZ, cameraSpeed, speedRatio, frameDelta, this.centerline);
-    // 2D 侧视速度线：只画在画面上部（高于角色与障碍），2D 淡入、3D 淡出
     this.sideSpeedLines.update(z, speedRatio, blend2d, this.centerline);
-    this.ui.hud.update(
-      {
-        distance: z,
-        speed: this.player.forwardSpeed,
-        lane: this.lanes.index,
-        stumbling: this.run.isStumbling,
-        blocked: this.player.blockedBySolid,
-        dimensionBlend: this.view2d ? 1 : 0,
-        dimensionFlash,
-        dimensionTarget: this.dimension.mode,
-        dimensionWarning: this.dimensionWarning,
-        dimensionWarningAdjustment: this.dimensionWarningAdjustment,
-        score: this.score.score,
-        multiplier: this.score.multiplier,
-        coins: this.score.coins,
-        stars: this.score.stars,
-      },
-      frameDelta,
-    );
+
+    // 主菜单 / 暂停 / 结算时世界静止：HUD 只显示零值之外的真实状态，但在非 playing 状态隐藏
+    const active = this.stateMachine.current === 'playing';
+    this.ui.hud.element.hidden = !active;
+    if (active) {
+      this.ui.hud.update(
+        {
+          distance: z,
+          speed: this.player.forwardSpeed,
+          lane: this.lanes.index,
+          stumbling: this.run.isStumbling,
+          blocked: this.player.blockedBySolid,
+          dimensionBlend: this.view2d ? 1 : 0,
+          dimensionFlash,
+          dimensionTarget: this.dimension.mode,
+          dimensionWarning: this.dimensionWarning,
+          dimensionWarningAdjustment: this.dimensionWarningAdjustment,
+          score: this.score.score,
+          multiplier: this.score.multiplier,
+          coins: this.score.coins,
+          stars: this.score.stars,
+          secondsToSwitch:
+            this.switchCountdownZ === null ? Infinity : (this.switchCountdownZ - z) / this.run.speed,
+        },
+        frameDelta,
+      );
+    }
 
     this.renderer.render(this.scene.scene, this.cameraRig.camera);
     this.debug?.update(frameDelta, logicSteps, alpha);
-
-    if (!this.firstFrameRendered) {
-      this.firstFrameRendered = true;
-      this.ui.hideLoading();
-      this.events.emit('app:ready', { timestampMs: performance.now() });
-    }
   }
 
-  /** P3：W 跳跃、S 滑铲（一次按键滑一段）、A/D 变道、Esc 暂停、R 结算重开；无前进 / 停止 / 倒退键。 */
+  // ======================================================================
+  // 输入
+  // ======================================================================
+
+  /** W 跳跃、S 滑铲、A/D 变道、Esc 暂停、R 重开；无前进 / 停止 / 倒退键。 */
   private readonly handleAction = (action: InputAction, phase: InputPhase): void => {
-    // S 是一次性动作：按下触发一次滑铲，松开重新允许下一次；按住不会持续滑铲
+    const state = this.stateMachine.current;
+    // S 是一次性动作：按下触发一次滑铲，松开重新允许下一次
     if (action === 'slide') {
       if (phase === 'press') {
-        if (!this.paused && !this.player.isDead) this.player.requestSlide();
+        if (state === 'playing' && !this.player.isDead) this.player.requestSlide();
       } else {
         this.player.releaseSlide();
       }
@@ -480,20 +808,22 @@ export class App {
     if (phase !== 'press') return;
 
     if (action === 'pause') {
-      if (!this.player.isDead) this.togglePause();
+      this.handleEscape();
       return;
     }
 
-    // 失败后只响应 R 重开（临时结算；P7 换成完整结算界面）
-    if (this.player.isDead) {
-      if (action === 'restart') this.restartRun();
+    if (state === 'menu' && action === 'confirm') {
+      this.startFromMenu();
+      return;
+    }
+    if (state === 'results' && (action === 'restart' || action === 'confirm')) {
+      this.retryFromResults();
       return;
     }
 
-    // 暂停期间冻结玩法输入
-    if (this.paused) return;
+    if (state !== 'playing') return;
+    if (this.player.isDead) return;
     if (action === 'jump') this.player.requestJump();
-    // 2D 锁中道：A/D 无效；切回 3D 后等过渡结束才重新开放
     if ((action === 'laneLeft' || action === 'laneRight') && !this.dimension.laneInputEnabled) {
       return;
     }
@@ -501,25 +831,31 @@ export class App {
     if (action === 'laneRight') this.lanes.moveRight();
   };
 
-  /** Esc 最小暂停：停掉主循环（逻辑与计时一起冻结），再按一次从头计时恢复。 */
-  private togglePause(): void {
-    // 首帧渲染前（加载页）不响应，避免停在永远看不到的场景上
-    if (!this.firstFrameRendered) return;
-
-    if (this.paused) {
-      this.paused = false;
-      this.ui.hidePause();
-      this.loop.start();
+  private handleEscape(): void {
+    const state = this.stateMachine.current;
+    if (state === 'playing' && !this.player.isDead) {
+      this.stateMachine.go('paused');
       return;
     }
-
-    this.paused = true;
-    this.loop.stop();
-    this.ui.showPause();
+    if (state === 'paused') {
+      this.resumeFromPause();
+      return;
+    }
+    if (state === 'settings' || state === 'howto') {
+      this.closeOverlay(state);
+      return;
+    }
+    if (state === 'appearance') {
+      if (this.stateMachine.can('menu')) this.stateMachine.go('menu');
+    }
   }
 
-  /** 临时结算 → 重开：重置玩法、车道、维度、相机与插值状态（P7 换成完整流程） */
-  private restartRun(): void {
+  // ======================================================================
+  // 开局 / 重开
+  // ======================================================================
+
+  /** 重置所有玩法系统并开始新一轮（从主菜单、重试、暂停重开都要走这里） */
+  private beginRun(): void {
     this.run.reset();
     this.lanes.reset();
     this.player.reset();
@@ -536,10 +872,13 @@ export class App {
       this.player.warp(this.startDistance);
       this.score.warp(this.startDistance);
     }
+    this.results = null;
     this.resultsShown = false;
+    this.newRecord = false;
+    this.maxMultiplierSeen = 1;
     this.dimensionWarning = null;
     this.dimensionWarningAdjustment = 'normal';
-    this.ui.hideResults();
+    this.switchCountdownZ = null;
 
     this.previousX = 0;
     this.previousY = 0;
@@ -552,6 +891,9 @@ export class App {
     this.currentLead = 0;
     this.currentDimension = stable3dDimension();
     this.view2d = false;
+    this.ui.hideOverlays();
+    this.ui.hud.element.hidden = false;
+    this.loop.start();
   }
 
   private collectDebugStats(): DebugStats {
@@ -623,6 +965,8 @@ export class App {
       verticalSpeed: this.player.verticalSpeed,
       grounded: this.player.isGrounded,
       stumblePhase: this.run.stumblePhase,
+      appState: this.stateMachine.current,
+      appearance: this.playerView.currentAppearance,
     };
   }
 
@@ -634,4 +978,14 @@ export class App {
   get eventBus(): GameEventBus {
     return this.events;
   }
+
+  /** dev-only 冒烟辅助（发布构建里不存在）：直接触发一次坠落失败，让界面走完整结算流程 */
+  forceFailForSmoke(): void {
+    if (import.meta.env.DEV && this.stateMachine.current === 'playing') {
+      this.player.debugFailForSmoke();
+    }
+  }
 }
+
+// 绑定状态机监听（放在构造之外会丢失 this；在构造末尾绑定更稳妥）
+export type { AppearanceId };

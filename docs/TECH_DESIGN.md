@@ -81,10 +81,44 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 转镜进度 `rotateProgress` 仅在转镜阶段从 0 增到 1，登场 / 稳定态直接 0 / 1；
 `App` 用它派生的连续量（如风线淡出）计算风线强度，不再驱动投影或裁剪。
 
-### 3.3 StateMachine（P7 计划）
+### 3.3 StateMachine（P7 已落码）
 
-Boot → Menu → Appearance → Playing → Paused → Results。P4 不引入，避免与现有
-P2 最小暂停 / P3 临时结算重复实现；P7 接入时把 `App.paused` 与 `resultsShown` 收编。
+`src/app/StateMachine.ts`（纯类，不依赖 DOM / three，可单测）：把 `App` 原来的 `paused` / `resultsShown` 布尔收编为
+显式状态：`boot → menu → appearance → playing → paused → results`，另加 `settings` / `howto` 两个覆盖页。
+
+- 转移表（非法流转抛 `StateTransitionError` 且不改状态，绝不静默卡死）：
+  - `boot → menu`
+  - `menu → appearance | howto | settings | playing`
+  - `appearance → menu | playing`
+  - `playing ↔ paused`（Esc）；`paused → playing`（继续 / 重开）/ `menu` / `settings` / `howto`
+  - `playing → results | paused | menu | settings | howto`；`results → playing`（重试）/ `menu`
+  - `settings` / `howto` 是覆盖页：从 `menu` 或 `paused` 打开，`overlayOrigin` 记住来源，返回时回到来源态
+- `App` 中 `stateMachine.on(onStateChange)` 驱动界面显隐 + 主循环启停：
+  - `playing` 时 `loop.start()`；`paused` 时 `loop.stop()`（距离 / 速度 / 计时一起冻结）；`menu` 时 `loop.start()` 仅渲染（`fixedUpdate` 在非 playing 直接 return，世界静止）；
+  - `results` 由 `PlayerController.resultsReady` 触发 → `save.recordRun()` 写入存档 → `stateMachine.go('results')` → `ResultsScreen.show(snapshot)`。
+- 键位：`Esc` 在 `playing` 进入暂停 / 在 `paused` 继续 / 在 `settings` / `howto` 返回来源 / 在 `appearance` 返回主菜单；
+  `R` 在 `results` 重试（`Enter` 也可）；`Enter` 在 `menu` 开始跑酷；`W / S / A / D` 只在 `playing` 生效。
+- dev-only：`?skipMenu=1` 加载后直接进 `playing`（旧冒烟场景 p4/p5/p6/p6b/p6c 用；发布构建恒为 `false`）。
+- 校验：`tests/unit/app/stateMachine.test.ts`（转移表、非法流转、覆盖页来源、订阅 / 重置）。
+
+### 3.4 存档与设置（P7）
+
+- `src/app/SaveStore.ts`：localStorage 键 **`dimension-parkour.save.v1`**（`SAVE_KEY`）。
+  - 数据：`version`（=1）、`bestScore`、`bestDistance`、`totalCoins`、`appearance`、`settings`（`masterVolume` 0..1 / `screenShake` / `reduceMotion`）。
+  - 读：JSON 解析失败 → 重置并写回；`version` 缺失（v0）→ 迁移（保留可识别字段、写回 v1）；`version` 为未知值 → 安全重置；非法字段逐项回退默认值（非负、只接受已知外观 id、音量钳制 0..1）。
+  - 写：`storage.setItem` 抛错（隐私模式 / 配额满）忽略、保留内存状态；`storage` 可为 `null`（无 localStorage）。
+  - `recordRun({ score, distance, coins })`：最高分 / 最远距离取 max，累计金币累加（附录 A8：累计金币只做展示，三个外观全部默认解锁）。
+- `src/app/Settings.ts`：`DEFAULT_SETTINGS`（音量 0.8 / 屏幕震动开 / 减少动态效果关）、`sanitizeSettings`、`withSetting`。主音量 / 屏幕震动 / 减少动态效果**本阶段只保存与展示**，实际效果在 P8 由 `AudioManager` / `Effects` 读取。
+- `src/ui/texts.ts` 是全部界面文案的唯一来源（中文；外观名 / 英文代号来自 `appearances.json`）。
+
+### 3.5 外观（P7）
+
+- 数据：`src/gameplay/appearances.json` → `src/gameplay/appearanceCatalog.ts`（`APPEARANCES`、`appearanceById`、`resolveAppearanceId`、`APPEARANCE_FIELDS`）。只含视觉（`palette` 5 色 / `entrance` 风格 + 时长 + 贝塞尔 / `silhouette` / `model` 路径），**不含任何玩法数值**。
+- 三个外观共用同一套控制器与碰撞体（`CONFIG.player` 胶囊）；`tests/unit/gameplay/appearanceParity.test.ts` 断言三者参数完全一致（空世界 180 步轨迹逐位相同）。
+- 模型：`src/assets/AssetLoader.ts`（`GLTFLoader` 加载 `public/assets/models/<id>.glb` + `SkeletonUtils.clone` 克隆；失败 / 缺失返回 `procedural`）→ `src/assets/ProceduralCharacter.ts`（三个外观的程序化几何，几何由基础体拼装并同色合并）。
+- `PlayerView`（P7 改）：`group` 挂外观模型，`setCharacter(root, appearance, source)` 替换并收集 `MeshStandardMaterial`（受击闪红沿用）；滑铲纵向压缩、blob 阴影色调随外观。
+- 外观选择页三张卡：SVG 剪影 + 配色色点 + 出场动画（CSS keyframes：`slice` 切面展开 / `drop` 砸落 / `fade` 幽光淡入，时长与贝塞尔来自 json），**不显示任何数值条**。
+- 资产校验：`scripts/check-assets.ts`（零依赖解析 GLB：1 unit = 1m / 原点在脚底 / **面朝 +Z** / 无 animations & skins / 有网格）。规范与流程见 `docs/ASSET_PIPELINE.md`。
 
 ---
 

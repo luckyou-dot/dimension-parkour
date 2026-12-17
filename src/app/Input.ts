@@ -1,11 +1,18 @@
-/** 输入动作：只映射 W / S / A / D / Esc / R；没有前进、停止、倒退、手动切换维度的键。 */
-export type InputAction = 'jump' | 'slide' | 'laneLeft' | 'laneRight' | 'pause' | 'restart';
+/** 输入动作：映射 W / S / A / D / Esc / R / Enter；没有前进、停止、倒退、手动切换维度的键。 */
+export type InputAction =
+  | 'jump'
+  | 'slide'
+  | 'laneLeft'
+  | 'laneRight'
+  | 'pause'
+  | 'restart'
+  | 'confirm';
 
 export type InputPhase = 'press' | 'release';
 
 export type InputHandler = (action: InputAction, phase: InputPhase) => void;
 
-/** 物理键位表（用 event.code，与键盘布局无关） */
+/** 物理键位表（用 event.code，与键盘布局无关）；Enter 只在主菜单 / 结算用作「开始 / 重试」 */
 const KEY_BINDINGS: Readonly<Record<string, InputAction>> = {
   KeyW: 'jump',
   KeyS: 'slide',
@@ -13,6 +20,8 @@ const KEY_BINDINGS: Readonly<Record<string, InputAction>> = {
   KeyD: 'laneRight',
   Escape: 'pause',
   KeyR: 'restart',
+  Enter: 'confirm',
+  NumpadEnter: 'confirm',
 };
 
 /**
