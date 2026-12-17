@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import type { RawChunk } from '../../src/gameplay/chunks/ChunkTypes';
-import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
+import { CONFIG } from '../../../src/app/config';
+import type { RawChunk } from '../../../src/gameplay/chunks/ChunkTypes';
+import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
 
 function raw(data: unknown, source = 'test.json'): RawChunk {
   return { source, data };

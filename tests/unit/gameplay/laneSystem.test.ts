@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { CENTER_LANE, LANE_COUNT, LaneSystem, laneCenterAt } from '../../src/gameplay/LaneSystem';
+import { CONFIG } from '../../../src/app/config';
+import { CENTER_LANE, LANE_COUNT, LaneSystem, laneCenterAt } from '../../../src/gameplay/LaneSystem';
 
 describe('车道坐标', () => {
   it('三条车道，宽 2.5m，中心间距 2.5m', () => {

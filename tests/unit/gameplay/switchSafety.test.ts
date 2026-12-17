@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import type { ChunkObstacleDef } from '../../src/gameplay/chunks/ChunkTypes';
+import { CONFIG } from '../../../src/app/config';
+import type { ChunkObstacleDef } from '../../../src/gameplay/chunks/ChunkTypes';
 import {
   computeSwitchApproachLength,
   computeSwitchSafetyWindowLength,
@@ -9,7 +9,7 @@ import {
   switchProtectionDuration,
   type StagedChunk,
   type SwitchObstacle,
-} from '../../src/gameplay/switchSafety';
+} from '../../../src/gameplay/switchSafety';
 
 const R = CONFIG.player.radius;
 const PILLAR_HALF = R + CONFIG.obstacle.depth.pillar / 2;

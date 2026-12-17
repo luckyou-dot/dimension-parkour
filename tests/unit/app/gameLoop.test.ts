@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { FixedStepAccumulator } from '../../src/app/GameLoop';
+import { CONFIG } from '../../../src/app/config';
+import { FixedStepAccumulator } from '../../../src/app/GameLoop';
 
 describe('FixedStepAccumulator', () => {
   it('固定步长为 1/60s，单帧 delta 上限为 0.1s', () => {

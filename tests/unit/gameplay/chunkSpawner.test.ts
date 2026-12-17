@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import type { DimensionMode } from '../../src/core/collision/layers';
-import { ChunkSpawner, type SwitchPlan } from '../../src/gameplay/chunks/ChunkSpawner';
-import type { ChunkRuntime } from '../../src/gameplay/chunks/ChunkRuntime';
-import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
-import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
-import { isStraightCurve } from '../../src/gameplay/chunks/centerline';
-import type { ChunkManifest } from '../../src/gameplay/chunks/ChunkTypes';
+import { CONFIG } from '../../../src/app/config';
+import type { DimensionMode } from '../../../src/core/collision/layers';
+import { ChunkSpawner, type SwitchPlan } from '../../../src/gameplay/chunks/ChunkSpawner';
+import type { ChunkRuntime } from '../../../src/gameplay/chunks/ChunkRuntime';
+import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
+import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
+import { isStraightCurve } from '../../../src/gameplay/chunks/centerline';
+import type { ChunkManifest } from '../../../src/gameplay/chunks/ChunkTypes';
 import {
   computeSwitchApproachLength,
   computeSwitchSafetyWindowLength,
   hasObstacleInRange,
   type SwitchObstacle,
-} from '../../src/gameplay/switchSafety';
+} from '../../../src/gameplay/switchSafety';
 
 const SEED = 20261213;
 const APPROACH = computeSwitchApproachLength();

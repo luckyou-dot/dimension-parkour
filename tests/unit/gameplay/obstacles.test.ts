@@ -1,26 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import type { DimensionMode } from '../../src/core/collision/layers';
-import { replayPlan, solveChunk } from '../../src/gameplay/chunks/ChunkSolver';
-import type { ChunkDefinition } from '../../src/gameplay/chunks/ChunkTypes';
-import { createChunkRuntime } from '../../src/gameplay/chunks/ChunkRuntime';
-import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
-import { ChunkWorld } from '../../src/gameplay/chunks/ChunkWorld';
-import { CrumbleObstacle } from '../../src/gameplay/chunks/obstacles/Crumble';
+import { CONFIG } from '../../../src/app/config';
+import type { DimensionMode } from '../../../src/core/collision/layers';
+import { replayPlan, solveChunk } from '../../../src/gameplay/chunks/ChunkSolver';
+import type { ChunkDefinition } from '../../../src/gameplay/chunks/ChunkTypes';
+import { createChunkRuntime } from '../../../src/gameplay/chunks/ChunkRuntime';
+import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
+import { ChunkWorld } from '../../../src/gameplay/chunks/ChunkWorld';
+import { CrumbleObstacle } from '../../../src/gameplay/chunks/obstacles/Crumble';
 import {
   laserGateStateAt,
   resolveLaserGateParams,
-} from '../../src/gameplay/chunks/obstacles/LaserGate';
-import { movingBlockXAt } from '../../src/gameplay/chunks/obstacles/MovingBlock';
+} from '../../../src/gameplay/chunks/obstacles/LaserGate';
+import { movingBlockXAt } from '../../../src/gameplay/chunks/obstacles/MovingBlock';
 import {
   resolveSawParams,
   sawAngleAt,
   sawBladeBox,
   sawBladeCenter,
-} from '../../src/gameplay/chunks/obstacles/Saw';
-import { jumpPadLaunchSpeed } from '../../src/gameplay/jumpMetrics';
-import { PlayerController, type PlayerDeathReason } from '../../src/gameplay/PlayerController';
-import { RunManager } from '../../src/gameplay/RunManager';
+} from '../../../src/gameplay/chunks/obstacles/Saw';
+import { jumpPadLaunchSpeed } from '../../../src/gameplay/jumpMetrics';
+import { PlayerController, type PlayerDeathReason } from '../../../src/gameplay/PlayerController';
+import { RunManager } from '../../../src/gameplay/RunManager';
 
 const DT = CONFIG.loop.fixedDt;
 

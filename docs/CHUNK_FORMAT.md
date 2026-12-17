@@ -21,8 +21,8 @@ src/gameplay/chunks/data/
 - 文件名不参与校验（`id` 才是标识），但约定与 `id` 对应，便于定位。
 - 清单在 `ChunkSpawner` 构造时做**规则校验**：不通过的 chunk 记 `console.error` 并**跳过**，不会让整条轨道失败。
   池里没有任何 chunk 通过时，生成器回退到内置安全 chunk。
-- 无头求解（`verifyChunk`）不在运行时做（23 个 chunk 约 1.5s），由 `tests/unit/chunkSolver.test.ts`
-  与 `tests/unit/obstacles.test.ts` 对清单逐个验证。
+- 无头求解（`verifyChunk`）不在运行时做（23 个 chunk 约 1.5s），由 `tests/unit/gameplay/chunkSolver.test.ts`
+  与 `tests/unit/gameplay/obstacles.test.ts` 对清单逐个验证。
 
 ---
 

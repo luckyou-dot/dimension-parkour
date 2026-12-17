@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { laneCenterAt } from '../../src/gameplay/LaneSystem';
-import { missileBand } from '../../src/gameplay/projectiles/Missile';
+import { CONFIG } from '../../../src/app/config';
+import { laneCenterAt } from '../../../src/gameplay/LaneSystem';
+import { missileBand } from '../../../src/gameplay/projectiles/Missile';
 import {
   ProjectileSpawner,
   resolveLaunch,
   type Projectile,
-} from '../../src/gameplay/projectiles/ProjectileSpawner';
-import { PickupView } from '../../src/render/PickupView';
-import { ProjectileView } from '../../src/render/ProjectileView';
+} from '../../../src/gameplay/projectiles/ProjectileSpawner';
+import { PickupView } from '../../../src/render/PickupView';
+import { ProjectileView } from '../../../src/render/ProjectileView';
 
 const LAUNCH = resolveLaunch(CONFIG.run.speed, 0.5) as NonNullable<
   ReturnType<typeof resolveLaunch>

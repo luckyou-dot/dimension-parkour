@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { createAabb } from '../../src/core/collision/shapes';
+import { CONFIG } from '../../../src/app/config';
+import { createAabb } from '../../../src/core/collision/shapes';
 import {
   PlayerController,
   type CollisionWorld,
   type PlayerDeathReason,
-} from '../../src/gameplay/PlayerController';
-import { RunManager } from '../../src/gameplay/RunManager';
+} from '../../../src/gameplay/PlayerController';
+import { RunManager } from '../../../src/gameplay/RunManager';
 
 const DT = CONFIG.loop.fixedDt;
 

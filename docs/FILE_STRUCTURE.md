@@ -45,7 +45,7 @@ dimension-parkour/
 ├─ scripts/                            # 离线工具，node 直跑 .ts（见 §5 约束）
 │  ├─ smoke-browser.ts                 # P1 浏览器冒烟：无头 Chrome/Edge + CDP，页面状态 / F1 面板 / 控制台 / 截图；P3 加 --scenario p3（跳跃 / 一次性滑铲 / 低梁致命 / 撞上障碍结算 / R 重开）与 --scenario p3-pillar（立柱撞上即失败 / 失败慢镜头 / 被甩出画面）；P4 加 --scenario p4（240m 起跑触发的下一次 3D→2D→3D 自动切换 / 预警 / 过渡 / 锁中道）；P5 加 --scenario p5（自动加 dev-only ?god=1：chunk 标识随前进变化 / 碰撞体 / 弯道 yaw / 3D→2D 切换）与 --scenario p5-theme（自动加 ?god=1&startDistance=700，可用 --startDistance 覆盖：主题切换 / 过渡中间值 / 三角面数）；P6 第一段加 --scenario p6（自动加 ?god=1：每进入一个新 chunk 截图，核对 12 类障碍外观），P6 第二段加 --scenario p6b（自动加 ?god=1：计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图），P6 第三段加 --scenario p6c（自动加 ?god=1&startDistance=440：难度阶段在 500m 切换 / 喘息段 chunk）并删除 p3 / p3-pillar / p4-2d（调试轨道已删），p4 改跑正式轨道（自动加 ?god=1&startDistance=240）
 │  ├─ smoke-throttle.ts                # P1 CPU 降速验收：验证单帧逻辑步被 delta 上限钳制（≤6）
-│  ├─ validate-chunks.ts               # 尚未创建：批量校验 src/gameplay/chunks/data/**/*.json；P6 第一段的规则校验在 ChunkSpawner 构造时做一次，无头求解在 tests/unit/chunkSolver.test.ts
+│  ├─ validate-chunks.ts               # 尚未创建：批量校验 src/gameplay/chunks/data/**/*.json；P6 第一段的规则校验在 ChunkSpawner 构造时做一次，无头求解在 tests/unit/gameplay/chunkSolver.test.ts
 │  ├─ check-assets.ts                  # P7 校验 glb：1 unit = 1m、原点在脚底、面朝 +Z、无 root motion
 │  └─ sim-run.ts                       # P8 headless 整局模拟（与 tests/sim 等价，便于命令行跑 3000m）
 │
@@ -174,33 +174,38 @@ dimension-parkour/
 │        └─ Results.ts                 # P3 临时结算提示（失败原因 + 玩家距离 + R 重开）→ P7 完整结算
 │
 └─ tests/
-   ├─ unit/                            # 与 src 镜像的单元测试
-   │  ├─ gameLoop.test.ts              # P1 固定步长与 delta 钳制
-   │  ├─ speedCurve.test.ts            # 恒定 11 m/s、速度感比例（`[stumble.minSpeed, run.speed]`）、越界钳制
-   │  ├─ laneSystem.test.ts            # P2 变道方向、0.16s 插值、边界与反向重插值
-   │  ├─ cameraRig.test.ts             # P4 全程透视、3D 环绕 / 2D 正侧视位姿、角色横向稳定、A13 前视距离、切片裁剪；P5 裁剪中心跟随中心线与裁剪保留侧
-   │  ├─ jump.test.ts                  # P3 跳跃 / 二段跳 / 土狼 / 缓冲
-   │  ├─ stumble.test.ts               # P3 受击掉速、保持、恢复、连续受击
-   │  ├─ death.test.ts                 # P3 坠落失败与结算时延
-   │  ├─ playerController.test.ts      # P3 滑铲、变道、地面检测、低梁/立柱致命、轻障碍、失败慢镜头
-   │  ├─ switchSafety.test.ts          # P4 落地安全窗；2026-12-13 改为纯函数测试：窗长 / 进场段长度 / 区间相交 / 落地窗内障碍剔除（与生成器共用判定）
-   │  ├─ dimensionManager.test.ts      # P4 输入约束、x 收束、速度不变
-   │  ├─ chunkValidator.test.ts        # P5 字段、可解性、中心线与出入口净空校验
-   │  ├─ centerline.test.ts            # P5 Hermite 偏移 / 斜率与直线判定
-   │  ├─ chunkSpawner.test.ts          # P5 前瞻约 190m 与回收、C1 衔接、换维排期；2026-12-13 进场段追加与落地窗剔除（无扫描、无兜底硬切）、同种子可复现；P6 第三段删除空轨模式用例
-   │  ├─ themeCycle.test.ts            # P5 第二段 主题边界 0 / 800 / 1600 / 2400 与循环、非法值钳制、过渡进度；P6 第三段 主题变体（激光周期 / 崩塌平台长度）与变体后重新校验
-   │  ├─ obstacleDimension.test.ts     # P5 第二段 2D / 3D 障碍调色板逐键不同、材质风格与描边、2D 池直线 / 3D 池含弯与车道选择；P6 第三段 三个主题 × 两个维度的调色板与代理描边
-   │  ├─ score.test.ts                 # P6 第二段 计分公式与倍率
-   │  ├─ projectiles.test.ts           # P6 第二段 生成距离、弹速、≥1.4s 预警、会合区安全（含正式轨道）、三种躲法、2D 投影、连续受击；2026-12-16/17 三车道加权生成统计
-   │  ├─ pickups.test.ts               # P6 第二段 程序化生成的不变量（范围 / 不落在障碍里 / 2D 中道 / 可复现）、四类排法、收集判定
-   │  ├─ projectileView.test.ts        # P6 第二段 飞行物 / 拾取物外观：2D 收拢到中道且代理带白色描边、尾翼高度 = 判定盒高度；2026-12-16/17 3D 与弹体同高射线固定在本车道不追角色、2D 独立红线 + 红点射到角色（playerZ）
-   │  ├─ chunkView.test.ts             # 2026-12-17 ChunkView 槽位复用：槽位数 ≥ 4000m 轨道最大活跃 chunk 数、新 chunk 生成时已占用槽位不闪、0–700m 推进中可见槽位 == 活跃 chunk 数
-   │  ├─ difficulty.test.ts            # P6 第三段 难度阶段与密度上限、喘息排期、内容阶梯（只放出 stage ≤ 当前阶段）、滑窗兜底先剔除本阶段新增的；清单阶梯（阶段 0 只简单类型、3D 3/5/7/8、2D 3/4/4–5/5）；正式轨道上任意 100m 窗口不超上限（多种子）、曲线逐阶段上升、每 500m 一段喘息段、抽稀后可解
-   │  ├─ obstacles.test.ts             # P6 第一段 各障碍行为（crumble 0.6s/3s、laser 周期、saw 摆动、moving_block、phase_wall 维度、jump_pad 4m）与类型表 2D / 3D 解法
-   │  ├─ chunkSolver.test.ts           # P6 第一段 清单逐个求解（所有进入车道 / 进入状态 / 周期相位）+ 真实控制器回放；P6 第三段 纸雕 / 水墨两套主题变体下求解
-   │  ├─ save.test.ts                  # P7 读写、损坏数据、版本迁移
-   │  ├─ appearanceParity.test.ts      # P7 三个外观参数完全一致
-   │  └─ stateMachine.test.ts          # P7 状态流转
+   ├─ unit/                            # 与 src 分层镜像的单元测试（2026-12-17 按 core / app / gameplay / render 分子目录）
+   │  ├─ core/
+   │  │  └─ easing.test.ts             # P4 缓拍速度曲线 speedDipRatio（两端 1、中段 low、边界连续）
+   │  ├─ app/
+   │  │  └─ gameLoop.test.ts           # P1 固定步长与 delta 钳制
+   │  ├─ gameplay/
+   │  │  ├─ speedCurve.test.ts         # 恒定 11 m/s、速度感比例（`[stumble.minSpeed, run.speed]`）、越界钳制；2D 侧视速度线 SideSpeedLines
+   │  │  ├─ laneSystem.test.ts         # P2 变道方向、0.16s 插值、边界与反向重插值
+   │  │  ├─ jump.test.ts               # P3 跳跃 / 二段跳 / 土狼 / 缓冲
+   │  │  ├─ stumble.test.ts            # P3 受击掉速、保持、恢复、连续受击
+   │  │  ├─ death.test.ts              # P3 坠落失败与结算时延
+   │  │  ├─ playerController.test.ts   # P3 滑铲、变道、地面检测、低梁/立柱致命、轻障碍、失败慢镜头
+   │  │  ├─ switchSafety.test.ts       # P4 落地安全窗；2026-12-13 改为纯函数测试：窗长 / 进场段长度 / 区间相交 / 落地窗内障碍剔除（与生成器共用判定）
+   │  │  ├─ dimensionManager.test.ts   # P4 输入约束、x 收束、速度不变
+   │  │  ├─ chunkValidator.test.ts     # P5 字段、可解性、中心线与出入口净空校验
+   │  │  ├─ centerline.test.ts         # P5 Hermite 偏移 / 斜率与直线判定
+   │  │  ├─ chunkSpawner.test.ts       # P5 前瞻约 190m 与回收、C1 衔接、换维排期；2026-12-13 进场段追加与落地窗剔除（无扫描、无兜底硬切）、同种子可复现；P6 第三段删除空轨模式用例
+   │  │  ├─ themeCycle.test.ts         # P5 第二段 主题边界 0 / 800 / 1600 / 2400 与循环、非法值钳制、过渡进度；P6 第三段 主题变体（激光周期 / 崩塌平台长度）与变体后重新校验
+   │  │  ├─ score.test.ts              # P6 第二段 计分公式与倍率
+   │  │  ├─ projectiles.test.ts        # P6 第二段 生成距离、弹速、≥1.4s 预警、会合区安全（含正式轨道）、三种躲法、2D 投影、连续受击；2026-12-16/17 三车道加权生成统计
+   │  │  ├─ pickups.test.ts            # P6 第二段 程序化生成的不变量（范围 / 不落在障碍里 / 2D 中道 / 可复现）、四类排法、收集判定
+   │  │  ├─ difficulty.test.ts         # P6 第三段 难度阶段与密度上限、喘息排期、内容阶梯（只放出 stage ≤ 当前阶段）、滑窗兜底先剔除本阶段新增的；清单阶梯（阶段 0 只简单类型、3D 3/5/7/8、2D 3/4/4–5/5）；正式轨道上任意 100m 窗口不超上限（多种子）、曲线逐阶段上升、每 500m 一段喘息段、抽稀后可解
+   │  │  ├─ obstacles.test.ts          # P6 第一段 各障碍行为（crumble 0.6s/3s、laser 周期、saw 摆动、moving_block、phase_wall 维度、jump_pad 4m）与类型表 2D / 3D 解法
+   │  │  ├─ chunkSolver.test.ts        # P6 第一段 清单逐个求解（所有进入车道 / 进入状态 / 周期相位）+ 真实控制器回放；P6 第三段 纸雕 / 水墨两套主题变体下求解
+   │  │  ├─ save.test.ts               # P7 读写、损坏数据、版本迁移
+   │  │  ├─ appearanceParity.test.ts   # P7 三个外观参数完全一致
+   │  │  └─ stateMachine.test.ts       # P7 状态流转
+   │  └─ render/
+   │     ├─ cameraRig.test.ts          # P4 全程透视、3D 环绕 / 2D 正侧视位姿、角色横向稳定、A13 前视距离、切片裁剪；P5 裁剪中心跟随中心线与裁剪保留侧
+   │     ├─ obstacleDimension.test.ts  # P5 第二段 2D / 3D 障碍调色板逐键不同、材质风格与描边、2D 池直线 / 3D 池含弯与车道选择；P6 第三段 三个主题 × 两个维度的调色板与代理描边
+   │     ├─ projectileView.test.ts     # P6 第二段 飞行物 / 拾取物外观：2D 收拢到中道且代理带白色描边、尾翼高度 = 判定盒高度；2026-12-16/17 3D 与弹体同高射线固定在本车道不追角色、2D 独立红线 + 红点射到角色（playerZ）
+   │     └─ chunkView.test.ts          # 2026-12-17 ChunkView 槽位复用：槽位数 ≥ 4000m 轨道最大活跃 chunk 数、新 chunk 生成时已占用槽位不闪、0–700m 推进中可见槽位 == 活跃 chunk 数
    └─ sim/
       └─ run3000m.test.ts              # P8 headless 整局模拟 ≥3000m：无崩溃、无必死组合、无内存增长
 ```

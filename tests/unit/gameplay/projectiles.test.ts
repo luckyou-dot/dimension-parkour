@@ -1,17 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import type { DimensionMode } from '../../src/core/collision/layers';
-import { createRng, randomInt, randomRange } from '../../src/core/rng';
-import { createChunkRuntime, type ChunkRuntime } from '../../src/gameplay/chunks/ChunkRuntime';
-import { ChunkSpawner, type SwitchPlan } from '../../src/gameplay/chunks/ChunkSpawner';
-import type { ChunkDefinition, ChunkObstacleDef } from '../../src/gameplay/chunks/ChunkTypes';
-import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
-import { ChunkWorld } from '../../src/gameplay/chunks/ChunkWorld';
-import { obstacleLanes } from '../../src/gameplay/chunks/obstacles/ObstacleRegistry';
-import { jumpPadFlightDistance } from '../../src/gameplay/jumpMetrics';
-import { laneCenterAt } from '../../src/gameplay/LaneSystem';
-import { PlayerController, type PlayerDeathReason } from '../../src/gameplay/PlayerController';
-import { missileBand } from '../../src/gameplay/projectiles/Missile';
+import { CONFIG } from '../../../src/app/config';
+import type { DimensionMode } from '../../../src/core/collision/layers';
+import { createRng, randomInt, randomRange } from '../../../src/core/rng';
+import { createChunkRuntime, type ChunkRuntime } from '../../../src/gameplay/chunks/ChunkRuntime';
+import { ChunkSpawner, type SwitchPlan } from '../../../src/gameplay/chunks/ChunkSpawner';
+import type { ChunkDefinition, ChunkObstacleDef } from '../../../src/gameplay/chunks/ChunkTypes';
+import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
+import { ChunkWorld } from '../../../src/gameplay/chunks/ChunkWorld';
+import { obstacleLanes } from '../../../src/gameplay/chunks/obstacles/ObstacleRegistry';
+import { jumpPadFlightDistance } from '../../../src/gameplay/jumpMetrics';
+import { laneCenterAt } from '../../../src/gameplay/LaneSystem';
+import { PlayerController, type PlayerDeathReason } from '../../../src/gameplay/PlayerController';
+import { missileBand } from '../../../src/gameplay/projectiles/Missile';
 import {
   meteorTotalSpeed,
   ProjectileSpawner,
@@ -20,9 +20,9 @@ import {
   type ProjectileKind,
   type ProjectileLaunch,
   type ProjectileSpawnContext,
-} from '../../src/gameplay/projectiles/ProjectileSpawner';
-import { RunManager } from '../../src/gameplay/RunManager';
-import { computeSwitchSafetyWindowLength } from '../../src/gameplay/switchSafety';
+} from '../../../src/gameplay/projectiles/ProjectileSpawner';
+import { RunManager } from '../../../src/gameplay/RunManager';
+import { computeSwitchSafetyWindowLength } from '../../../src/gameplay/switchSafety';
 
 const DT = CONFIG.loop.fixedDt;
 const SPEED = CONFIG.run.speed;

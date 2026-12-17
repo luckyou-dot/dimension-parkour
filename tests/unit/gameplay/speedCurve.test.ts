@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { RunManager, speedAtDistance, speedRatioAt } from '../../src/gameplay/RunManager';
+import { CONFIG } from '../../../src/app/config';
+import { RunManager, speedAtDistance, speedRatioAt } from '../../../src/gameplay/RunManager';
 import {
   SIDE_STREAKS,
   SideSpeedLines,
   createSideStreakLayout,
   sideStreakOpacity,
-} from '../../src/render/SideSpeedLines';
+} from '../../../src/render/SideSpeedLines';
 
 describe('恒定速度 speedAtDistance', () => {
   it('全程恒定速度（起点与 3000m 处一致）', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { speedDipRatio } from '../../src/core/easing';
+import { speedDipRatio } from '../../../src/core/easing';
 
 describe('speedDipRatio 缓拍速度曲线', () => {
   const LOW = 0.3;

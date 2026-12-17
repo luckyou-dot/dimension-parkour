@@ -1,15 +1,15 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { OBSTACLE_KINDS, type ChunkObstacleDef } from '../../src/gameplay/chunks/ChunkTypes';
-import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
-import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
-import { CrumbleObstacle } from '../../src/gameplay/chunks/obstacles/Crumble';
-import { createObstacleRuntime } from '../../src/gameplay/chunks/obstacles/ObstacleRegistry';
-import type { ObstacleRuntime } from '../../src/gameplay/chunks/obstacles/ObstacleTypes';
-import { ObstacleViewFactory, type ObstacleDimension } from '../../src/render/ObstacleView';
-import { THEMES } from '../../src/render/themes';
-import { OBSTACLE_THEME_STYLES, obstaclePaletteFor } from '../../src/render/themes/obstaclePalette';
-import type { ThemeId } from '../../src/render/themes/types';
+import { OBSTACLE_KINDS, type ChunkObstacleDef } from '../../../src/gameplay/chunks/ChunkTypes';
+import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
+import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
+import { CrumbleObstacle } from '../../../src/gameplay/chunks/obstacles/Crumble';
+import { createObstacleRuntime } from '../../../src/gameplay/chunks/obstacles/ObstacleRegistry';
+import type { ObstacleRuntime } from '../../../src/gameplay/chunks/obstacles/ObstacleTypes';
+import { ObstacleViewFactory, type ObstacleDimension } from '../../../src/render/ObstacleView';
+import { THEMES } from '../../../src/render/themes';
+import { OBSTACLE_THEME_STYLES, obstaclePaletteFor } from '../../../src/render/themes/obstaclePalette';
+import type { ThemeId } from '../../../src/render/themes/types';
 
 /** 三个主题（霓虹折纸 / 纸雕白昼 / 水墨宣纸） */
 const THEME_IDS: readonly ThemeId[] = THEMES.map((theme) => theme.id);

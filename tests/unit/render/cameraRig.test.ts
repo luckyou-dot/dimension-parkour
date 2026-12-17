@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { CameraRig, type DimensionCameraState } from '../../src/render/CameraRig';
+import { CONFIG } from '../../../src/app/config';
+import { CameraRig, type DimensionCameraState } from '../../../src/render/CameraRig';
 
 const ASPECT = 16 / 9;
 const CHASE = CONFIG.camera.chase;

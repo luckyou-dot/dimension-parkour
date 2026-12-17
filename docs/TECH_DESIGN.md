@@ -273,7 +273,7 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
   3D 背景色服务于透视 + 雾，拿到正交侧视里会整屏偏暗；`ThemeManager.applyPalette` 按 2D 程度
   （转镜进度 `view2d`）把 `scene.background` 从 3D 背景色 lerp 到 `sky2d`，远景层纵向同步缩放到
   `BACKDROP_SCALE_2D = 0.3`（否则剪影占满整屏、看不到天际线）。
-  由 `tests/unit/themeCycle.test.ts` 锁定「每个主题的 2D 天空色都不比 3D 背景暗」。
+  由 `tests/unit/gameplay/themeCycle.test.ts` 锁定「每个主题的 2D 天空色都不比 3D 背景暗」。
 - **路侧只属于表现层**：不进碰撞层、不挂裁剪平面、不占用 `|x| < 2` 的中央切片，2D 切片视图下整体隐藏
   （`ChunkView.setView2d`）；2D 相机在 -X 侧，因此 2D 下只看得到 +X 侧远景。
 - **障碍双风格 + 主题变体**（`obstaclePalette.ts` + `ObstacleView`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光；
@@ -282,7 +282,7 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
   P6 第三段起每个**主题 × 维度**一套调色板（`OBSTACLE_THEME_STYLES`：霓虹 / 纸雕 / 水墨 × 3D / 2D 共 6 套，语义色不变，只换色相与明度），
   3D 真实几何的自发光强度按主题系数减弱（霓虹 1.0 / 纸雕 0.3 / 水墨 0.45）；`ObstacleViewFactory.create(obstacle, dimension, theme, centered)`
   按需创建并缓存每个「主题 × 维度」的整套材质。
-  由 `tests/unit/obstacleDimension.test.ts` 锁定。
+  由 `tests/unit/render/obstacleDimension.test.ts` 锁定。
   **2D 下所有障碍都用切片内侧面的扁平代理**（`userData.part = 'proxy'`，位于 `x = sliceHalfWidth − 0.05`、朝 −X、**一律带白色描边**），
   真实几何只在 3D 显示：2D 锁中道后三条车道都会撞上，而轻障碍的真实厚度只有 0.14–0.18m，侧视会退化成细线。
   代理的填充用深色、描边用白色：2D 背景可能是深色远景（霓虹）或浅色纸面（纸雕 / 水墨），只有「深色填充 + 白描边」在两者上都读得出来
@@ -303,7 +303,7 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
   因此 `clipKeepMaxX = Plane((-1, 0, 0), centerX + limit)` 保留 `x <= centerX + limit`，
   `clipKeepMinX = Plane((1, 0, 0), limit - centerX)` 保留 `x >= centerX - limit`，
   合起来只保留 `x ∈ [centerX − limit, centerX + limit]`。法线写反就会保留切片外、裁掉切片内
-  （表现为「2D 下没显示的障碍照样撞上」），保留侧由 `tests/unit/cameraRig.test.ts` 锁定。
+  （表现为「2D 下没显示的障碍照样撞上」），保留侧由 `tests/unit/render/cameraRig.test.ts` 锁定。
 - 碰撞投影在数据侧完成：`projectBox2d` 把车道障碍的 x 收到中央车道宽（全宽障碍保持原样）；
   `ChunkWorld` 作为 `CollisionSink` 在收集盒时按当前模式投影（`setMode('2d')`），不再预计算两套盒。
 - 显示由 `ObstacleView.setView2d` 切换：2D 隐藏全部真实几何、显示切片内侧面的扁平面代理

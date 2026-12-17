@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { DifficultyDirector } from '../../src/gameplay/DifficultyDirector';
-import { ChunkSpawner } from '../../src/gameplay/chunks/ChunkSpawner';
-import type { ChunkRuntime } from '../../src/gameplay/chunks/ChunkRuntime';
-import { verifyChunk } from '../../src/gameplay/chunks/ChunkSolver';
-import type { ChunkDefinition, ObstacleKind } from '../../src/gameplay/chunks/ChunkTypes';
-import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
-import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
+import { CONFIG } from '../../../src/app/config';
+import { DifficultyDirector } from '../../../src/gameplay/DifficultyDirector';
+import { ChunkSpawner } from '../../../src/gameplay/chunks/ChunkSpawner';
+import type { ChunkRuntime } from '../../../src/gameplay/chunks/ChunkRuntime';
+import { verifyChunk } from '../../../src/gameplay/chunks/ChunkSolver';
+import type { ChunkDefinition, ObstacleKind } from '../../../src/gameplay/chunks/ChunkTypes';
+import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
+import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
 
 const SEED = 20261213;
 const WINDOW = CONFIG.difficulty.densityWindow;

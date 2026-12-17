@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { PlayerController, type CollisionWorld } from '../../src/gameplay/PlayerController';
-import { RunManager } from '../../src/gameplay/RunManager';
+import { CONFIG } from '../../../src/app/config';
+import { PlayerController, type CollisionWorld } from '../../../src/gameplay/PlayerController';
+import { RunManager } from '../../../src/gameplay/RunManager';
 
 const DT = CONFIG.loop.fixedDt;
 

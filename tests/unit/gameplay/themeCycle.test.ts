@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
-import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
-import type { ChunkDefinition } from '../../src/gameplay/chunks/ChunkTypes';
+import { CONFIG } from '../../../src/app/config';
+import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
+import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
+import type { ChunkDefinition } from '../../../src/gameplay/chunks/ChunkTypes';
 import {
   applyThemeVariant,
   THEME_COUNT,
   themeBlendAt,
   themeIndexAt,
-} from '../../src/gameplay/themeCycle';
-import { THEMES } from '../../src/render/themes';
+} from '../../../src/gameplay/themeCycle';
+import { THEMES } from '../../../src/render/themes';
 
 /** 相对亮度（sRGB 近似权重），只用于比较两种颜色谁更亮 */
 function luminance(hex: number): number {

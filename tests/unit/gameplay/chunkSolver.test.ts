@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { replayPlan, solveChunk, verifyChunk } from '../../src/gameplay/chunks/ChunkSolver';
-import type { ChunkDefinition } from '../../src/gameplay/chunks/ChunkTypes';
-import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
-import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
-import { applyThemeVariant } from '../../src/gameplay/themeCycle';
+import { CONFIG } from '../../../src/app/config';
+import { replayPlan, solveChunk, verifyChunk } from '../../../src/gameplay/chunks/ChunkSolver';
+import type { ChunkDefinition } from '../../../src/gameplay/chunks/ChunkTypes';
+import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
+import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
+import { applyThemeVariant } from '../../../src/gameplay/themeCycle';
 
 /** 清单里通过规则校验的 chunk */
 function manifestChunks(): ChunkDefinition[] {

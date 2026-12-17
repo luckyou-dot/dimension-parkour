@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { DimensionManager } from '../../src/gameplay/DimensionManager';
-import { LaneSystem } from '../../src/gameplay/LaneSystem';
-import { RunManager, speedAtDistance } from '../../src/gameplay/RunManager';
+import { CONFIG } from '../../../src/app/config';
+import { DimensionManager } from '../../../src/gameplay/DimensionManager';
+import { LaneSystem } from '../../../src/gameplay/LaneSystem';
+import { RunManager, speedAtDistance } from '../../../src/gameplay/RunManager';
 
 const DT = CONFIG.loop.fixedDt;
 const ROTATE_2D = CONFIG.dimension.rotateDurationTo2d;

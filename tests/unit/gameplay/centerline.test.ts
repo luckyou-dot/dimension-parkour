@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
+import { CONFIG } from '../../../src/app/config';
 import {
   hermiteOffset,
   hermiteSlope,
   isStraightCurve,
-} from '../../src/gameplay/chunks/centerline';
-import { connectorDefinition } from '../../src/gameplay/chunks/SafeChunks';
+} from '../../../src/gameplay/chunks/centerline';
+import { connectorDefinition } from '../../../src/gameplay/chunks/SafeChunks';
 
 describe('中心线（三次 Hermite）', () => {
   it('端点：偏移 0 → dx，斜率等于入口 / 出口斜率', () => {

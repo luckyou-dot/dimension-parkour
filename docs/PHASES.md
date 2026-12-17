@@ -50,7 +50,7 @@
 - **已知问题 / 待办**：① 换维落地窗剔除后，3D→2D 切点后的第一个 2D chunk 只剩末尾一两个障碍；② `basic` 冒烟要等页面加载完（默认 `--wait 3000`），`--wait 500` 下读不到画布；③ 用户的 dev 服务器（5173）需要重启才能看到本轮改动；④ 阶梯里「两道墙」类组合在真实控制器回放里暴露过两次「求解器能过、真实控制器会撞」的紧局面（3d-straight-slide、3d-drift-right），已改内容避开；以后加组合先跑 `chunkSolver.test.ts` 的回放。
 
 **2026-12-16/17 追加调整（已提交 `94a6bd4`，未推送；用户已审核通过）**：
-- **ChunkView 槽位复用修复**（用户反馈「导弹袭来会导致一些障碍物消失」）：根因是 `ChunkView.sync()` 每次 `revision` 变化先全槽位 `visible=false` 再恢复、且槽位只有 16 个（`chunk.index % SLOT_COUNT` 冲突）。现在槽位数由配置推导（`ceil((lookAheadDistance + recycleBehindDistance) / minLength) + 2` = 14）、`sync` 改差异更新（只隐藏空出的旧槽位、占用槽位不动）；新增 `tests/unit/chunkView.test.ts` 3 个用例。
+- **ChunkView 槽位复用修复**（用户反馈「导弹袭来会导致一些障碍物消失」）：根因是 `ChunkView.sync()` 每次 `revision` 变化先全槽位 `visible=false` 再恢复、且槽位只有 16 个（`chunk.index % SLOT_COUNT` 冲突）。现在槽位数由配置推导（`ceil((lookAheadDistance + recycleBehindDistance) / minLength) + 2` = 14）、`sync` 改差异更新（只隐藏空出的旧槽位、占用槽位不动）；新增 `tests/unit/render/chunkView.test.ts` 3 个用例。
 - **3D→2D 登场缩短**：`entranceDurationTo2d` 1.30 → **0.95s**、`entranceSlowFactor` 0.3 → **0.2**、`entranceSlowRampIn/Out` 0.22/0.28 → **0.16/0.20s**；保护时长 2.30 → **1.95s**，3D→2D 落地窗 29.7 → **21.45m**（2D→3D 仍 1.25s / 18.2m）。
 - **导弹预警加强 + 修正**：`warnLeadTime` 1.2 → **1.4s**、`spawnMaxDistance` 45 → **50m**（弹速区间 20–26.5 → 20–24.7 m/s）；预警闪烁 6→18Hz 随进度、透明度 0.55–1.0；3D 预警是**与弹体同高、沿导弹所在车道固定水平射向会合点的红色激光射线**（带面 + 红色中心线 + 金色亮芯，**不追踪角色左右**，末端红点）——不再追着角色变道拐；2D 是切片内侧面同高条带 + **独立红线 + 亮芯 + 红点，一直射到角色身上（`playerZ`）**（之前双层旋转导致亮芯不可见、且只画到画面外的会合点）；导弹三车道都能出（玩家车道权重 2，其余各 1；首选车道被挡时随机回退）。`ProjectileViewContext` 新增 `playerZ`。
 - **质量门**：`tsc --noEmit` / `lint` / `test` **24 文件 281 用例** / `build` 全部通过。
@@ -117,7 +117,7 @@
    `p4` 自动加 `?startDistance=240`（仅 dev），在正式 chunk 轨道上等真实的下一次切换（60–90m 排期）：预警 → `换维 转镜 → 登场 → 无`（3D→2D 转镜 0.85s + 登场 1.30s）→ 2D 锁中道 / A/D 无效 → 切回 3D（无转镜 + 登场 1.10s）/ A/D 恢复。登场由 F1 `屏位` 校验（3D→2D 6% → 31%，2D→3D 切点 `--` → 50%）。注意：软件渲染下 canvas 与 DOM HUD 可能不是同一帧，截图里 HUD 徽章可能领先 canvas；正常 GPU 下两者同一帧更新。smoke 脚本已按 `换维 / 登场 / 屏位` 校验两种登场。
    `scripts/smoke-browser.ts` 在 F1 打开后立即执行场景脚本，`smoke-scene.png` 在场景结束后再截。
 6. **Blender MCP**：P1–P6 不依赖；P7 的角色 GLB 需要它（届时若仍未启动，先用程序化角色兜底）。
-7. **坐标与车道**：`laneCenters` 按屏幕左→右为 `[+2.5, 0, -2.5]`，A = 屏幕左（x 增大）、D = 屏幕右（x 减小）。P2 浏览器实测发现原顺序会让 A 视觉上向右，已修正并由 `tests/unit/laneSystem.test.ts` 锁定。P4 的 3D 追尾相机沿 +Z 看、屏幕右 = -X，因此该映射在 3D 继续成立；2D 正侧视下 A/D 锁定中道，不使用该映射。
+7. **坐标与车道**：`laneCenters` 按屏幕左→右为 `[+2.5, 0, -2.5]`，A = 屏幕左（x 增大）、D = 屏幕右（x 减小）。P2 浏览器实测发现原顺序会让 A 视觉上向右，已修正并由 `tests/unit/gameplay/laneSystem.test.ts` 锁定。P4 的 3D 追尾相机沿 +Z 看、屏幕右 = -X，因此该映射在 3D 继续成立；2D 正侧视下 A/D 锁定中道，不使用该映射。
 8. **P3 操作与失败镜头实现**：`RunManager` 维护速度钟（速度曲线）；`PlayerController` 推进玩家 z。**撞上横梁（`lethalHazards`）或立柱（同时是 world 实体 + hazard）立即失败**：横梁结算「撞上障碍」，立柱结算「被甩出画面」；失败后 `advanceDeathCamera` 让 `cameraLead` 按 Stumble 的减速曲线继续前移（35% / 下限 3 m/s / 保持 0.4s / 恢复 2.0s），走满 `death.maxLead = 7.5m` 后再停留 `resultsDelay` 才显示结算。跳跃：`y += v·dt − ½g·dt²`、土狼 0.12s、缓冲 0.15s；滑铲：一次性 0.6s、到时间自动站起、松开再按才会触发下一次、按住不延长；轻障碍受击由 `RunManager.applyStumble` 处理（同上曲线），**无无敌窗口**；同一个轻障碍只在进入时触发一次，速度未恢复时再次进入另一个轻障碍直接判「连续受击」失败。碰撞层与矩阵在 `src/core/collision/layers.ts`，扫掠检测在 `shapes.ts`。**P3 临时调试轨道（`debugTrack.ts` + `DebugTrackView.ts` + `?track=debug`）已在 P6 第三段删除**，正式内容一律走 chunk JSON。
 9. **F1 调试面板字段**：P3 起显示 `距离`（玩家实际 z）、`速度`（玩家前进速度；撞上实体或失败为 0）、`进度`（速度钟）、`落后`（cameraLead）、`拦截`、`世界速度`、`状态`、`脚底`、`碰撞高`、`受击`；P4 增加 `FOV`（追尾竖直 FOV）、`正交`（2D 半高）、`投影`（0 透视 / 1 正交）、`yaw / pitch`、`维度`（3D / 2D）、`混合`（视图混合，切点后直接 0 / 1）、`x`、`换维`（无 / 转镜 / 登场）、`登场`（0–100%）、`屏位`（角色屏幕横向百分比，不可见 `--`）、`切换 Xm 后 → 2D / 3D`、`预警`、`保护`；P5 增加 `chunk <id>`（当前 chunk 标识）与 `碰撞体 N`（当前碰撞体数量）；P5 第二段增加 `主题 <名称>` 与 `过渡 <0..1>`（主题过渡进度）；P6 第二段增加 `得分 / 金币 / 星星 / 拾取物` 与 `飞行物` 明细；P6 第三段增加 `难度 阶段 N | 上限 X 组/100m | 喘息 Ym`。`scripts/smoke-browser.ts` 依赖这些标签解析，改动时需同步。
 10. **相机 / 速度感 / 暂停 / 键位实装顺序**：P4 起只有一台 **PerspectiveCamera**（projectionMatrix 在透视 ↔ 正交之间渐变）；3D 是角色后方 10m、高 4.2m 的追尾相机（FOV 58°，看前方 18m），2D 是 -X 方向、正交半高 6.2、角色约 31% 的侧视。换维分两段：`rotate` 转镜（3D→2D 0.85s / 2D→3D 无转镜，相机沿绕角色的圆弧转到目标姿态，投影同步过渡到终点；2D→3D 瞬时切机位，由切点闪光遮盖）+ `entrance` 登场（3D→2D 1.30s / 2D→3D 1.10s，投影已固定，只调整目标构图）。切片裁剪、3D 网格 / 2D 代理可见性与 HUD 徽章在切点原子切换（3D 关闭裁剪 ↔ 2m，裁剪中心跟随中心线），切点闪光前后 0.10s / 0.15s；风线在转镜内淡出。2D 切片用材质级 localClipping，只裁边柱与障碍（保留 `normal·p + constant >= 0` 一侧、两平面取交集）；路面顶面 / 地板侧壁 / 虚线 / 速度带 / 边轨不裁。相机不追角色横移、不做第三人称自由环绕。3D 近景风线 64 条随速度比例变化（2026-12-13 由 44 条加密；P2 最小版，P8 完整化），2D 侧视速度线 24 条（`SideSpeedLines`，随 2D 混合度淡入 / 淡出）。Esc 是最小暂停（停主循环、显示提示），P7 换成完整暂停菜单。W/S 跳跃 / 滑铲已在 P3 实装，R 在 P3 临时结算中可用（P7 换成完整结算重开）。
@@ -284,20 +284,20 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 - [x] 不按任何键角色持续向 +Z 奔跑；没有前进 / 停止 / 倒退键（Esc 只负责暂停）。（`RunManager` 只有正向推进，没有负速度入口）
 - [x] 速度：0m 8.5 → 500m 10 → 1500m 12.5 → 2500m 14，之后固定 14。（单测 12 例；F1 长跑采样：504.8m→10.01、1495.2m→12.49、2505.8m→14.00、2618.9m→14.00 m/s）
-- [x] 相机位置 / 朝向与规范一致：位置目标为 `(player.x*0.5, 3.6, player.z-6.5)`，x 用 λ=12 指数平滑；看向平滑后的 `cameraX`，变道**只横向平移、不偏航**（无二次回正）。（`CameraRig` 逐帧按 config 计算；`tests/unit/cameraRig.test.ts` 断言过渡中视线 x 分量为 0；浏览器截图确认 A/D 变道后构图跟随）
+- [x] 相机位置 / 朝向与规范一致：位置目标为 `(player.x*0.5, 3.6, player.z-6.5)`，x 用 λ=12 指数平滑；看向平滑后的 `cameraX`，变道**只横向平移、不偏航**（无二次回正）。（`CameraRig` 逐帧按 config 计算；`tests/unit/render/cameraRig.test.ts` 断言过渡中视线 x 分量为 0；浏览器截图确认 A/D 变道后构图跟随）
 - [x] 三条车道在画面中清晰可辨。（虚线分隔 + 两侧边轨/边柱 + HUD 车道指示；无头截图见 `.screenshots/p2/`，已被 git 忽略）
-- [x] 速度感：FOV 从 60° 随速度拉宽到 64°，近景风线亮度 / 长度随速度比例增加；**不改速度曲线与验收数值**。（F1 起步 FOV 60.0–60.1；60→64 的映射与越界钳制由 `tests/unit/cameraRig.test.ts` 覆盖）
+- [x] 速度感：FOV 从 60° 随速度拉宽到 64°，近景风线亮度 / 长度随速度比例增加；**不改速度曲线与验收数值**。（F1 起步 FOV 60.0–60.1；60→64 的映射与越界钳制由 `tests/unit/render/cameraRig.test.ts` 覆盖）
 - [x] Esc 暂停 / 继续：暂停期间距离、速度、画面完全冻结，再按 Esc 从暂停处继续，不产生时间跳变。（浏览器实测：暂停 2.5s 距离保持 29.8m、HUD 冻结、暂停时 A 不生效、提示可见；恢复后 34.1m → 47.9m 继续增长）
 - [x] `pnpm typecheck / lint / test / build` 全部通过。（test 34 例：P1 8、速度曲线 12、车道 9、相机 5；build 553.86 kB / gzip 138.99 kB；生产预览（`vite preview`, 4173）下 HUD 正常且 `debugExists: false`）
 - [x] 控制台无 error。（当前构建 dev 冒烟 + 生产预览均无 exception，仅无头 SwiftShader 的 `ReadPixels` warning；速度曲线未改动，上一轮的 2618.9m 速度采样结论仍有效）
 
-> **实测发现并修正**：首轮浏览器验证时按 A 角色出现在画面**右侧**——相机朝 +Z 时屏幕右 = 世界 -X。已将 `laneCenters` 改为按屏幕左→右的 `[+2.5, 0, -2.5]`，A 左 / D 右恢复正确，`tests/unit/laneSystem.test.ts` 锁定该约定；详见 `docs/BALANCE.md` §3 与 §7。
+> **实测发现并修正**：首轮浏览器验证时按 A 角色出现在画面**右侧**——相机朝 +Z 时屏幕右 = 世界 -X。已将 `laneCenters` 改为按屏幕左→右的 `[+2.5, 0, -2.5]`，A 左 / D 右恢复正确，`tests/unit/gameplay/laneSystem.test.ts` 锁定该约定；详见 `docs/BALANCE.md` §3 与 §7。
 
 > **用户反馈补充（2026-12-06）**：8.5→14 m/s 的速度变化不明显。按确认方案只加**视觉反馈**——FOV 60→64 + 近景风线（`SpeedLines`），**速度曲线与验收数值不变**；动态模糊 / 音效等完整效果留到 P8。
 
 > **用户反馈补充（2026-12-06）**：镜头漂移有点晃。原因是变道时相机位置平滑滞后、`lookAt` 却用玩家瞬时目标，产生「先转向、再回正」的二次偏航。已把看向点改为**平滑后的相机 x**，变道只平移不偏航；稳定后仍与规范 `player.x*0.5` 等价，详见 `docs/BALANCE.md` §4 与 §7。
 
-**单测**：`tests/unit/speedCurve.test.ts`（分段线性插值、2500m 封顶、速度比例）、`tests/unit/laneSystem.test.ts`（变道方向、0.16s 插值、边界）、`tests/unit/cameraRig.test.ts`（相机位置/朝向、FOV 随速度、变道不偏航）。
+**单测**：`tests/unit/gameplay/speedCurve.test.ts`（分段线性插值、2500m 封顶、速度比例）、`tests/unit/gameplay/laneSystem.test.ts`（变道方向、0.16s 插值、边界）、`tests/unit/render/cameraRig.test.ts`（相机位置/朝向、FOV 随速度、变道不偏航）。
 
 **审查要点**：相机跟随手感、车道可读性、速度感、暂停提示是否清楚、键位是否符合规范（W/S 跳跃/滑铲、A/D 变道、Esc 暂停）。
 
@@ -330,8 +330,8 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 **验收（自测）——P3 已全部通过（2026-12-07），并已通过用户审查**
 
-- [x] W 跳跃最高约 2.2m；空中再按 W 二段跳；落地重置；土狼与缓冲生效（单测）。（垂直积分用 `y += v·dt − ½g·dt²`：首跳最高 2.204m、滞空 0.767s、双跳顶点接续最高 3.805m；土狼 0.12s、缓冲 0.15s 均由 `tests/unit/jump.test.ts` 6 例覆盖）
-- [x] S 滑铲：碰撞高度 0.9m、一次性 0.6s 后自动站起、按住不延长、松开再按才会再次触发、头顶有障碍时保持到通过、速度不变。（`tests/unit/playerController.test.ts` 锁定 0.6s 自动站起；浏览器实测滑铲姿态 `状态 Slide | 碰撞高 0.90m`，自动站起由单测覆盖）
+- [x] W 跳跃最高约 2.2m；空中再按 W 二段跳；落地重置；土狼与缓冲生效（单测）。（垂直积分用 `y += v·dt − ½g·dt²`：首跳最高 2.204m、滞空 0.767s、双跳顶点接续最高 3.805m；土狼 0.12s、缓冲 0.15s 均由 `tests/unit/gameplay/jump.test.ts` 6 例覆盖）
+- [x] S 滑铲：碰撞高度 0.9m、一次性 0.6s 后自动站起、按住不延长、松开再按才会再次触发、头顶有障碍时保持到通过、速度不变。（`tests/unit/gameplay/playerController.test.ts` 锁定 0.6s 自动站起；浏览器实测滑铲姿态 `状态 Slide | 碰撞高 0.90m`，自动站起由单测覆盖）
 - [x] A/D 0.16s 变道（沿用 P2 插值）、不越界、变道中可跳/滑。（P2 `laneSystem.test.ts` 9 例继续通过；P3 新增 `Slide+LaneChange`、`Jump+LaneChange`、`DoubleJump+LaneChange` 状态断言）
 - [x] **三车道低梁致命 + 失败慢镜头**：站立 / 跳跃撞上直接失败，结算原因「撞上障碍」；滑铲可以从梁下通过。失败后镜头按 Stumble 的减速曲线继续前移（35% 保持 0.4s → 2.0s 恢复）到 `death.maxLead = 7.5m`，再停留 0.9s；结算出现时角色与横梁都已离开画面。（`playerController.test.ts` 致命低梁用例；`death.test.ts` 撞上致命横梁后的镜头用例；浏览器实测 24m 处撞上低梁后 `落后 7.50m`、结算 `撞上障碍 / 距离 24m`，截图中角色与横梁均已消失，`exceptions: []`）
 - [x] **立柱撞上即失败（被甩出画面）**：接触立柱立即失败、角色停在接触面、前进速度为 0；与横梁共用同一失败慢镜头；接触前变道或跳过可以避开，撞上之后不能再脱身。（`playerController.test.ts` 实体阻挡 / 接触前跳过用例；`death.test.ts` 撞上立柱即失败用例；`p3-pillar` 浏览器实测 `拦截 是 / 速度 0.00 → 结算「被甩出画面 / 距离 44m」`。轻障碍的进入判定仍用 `lastHazard` + 0.02m 容差，避免在接触面逐帧重复触发）

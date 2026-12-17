@@ -1,11 +1,11 @@
 import type * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { ChunkSpawner } from '../../src/gameplay/chunks/ChunkSpawner';
-import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
-import type { ChunkRuntime } from '../../src/gameplay/chunks/ChunkRuntime';
-import { ChunkView } from '../../src/render/ChunkView';
-import { GameScene } from '../../src/render/SceneBuilder';
-import { ThemeManager } from '../../src/render/ThemeManager';
+import { ChunkSpawner } from '../../../src/gameplay/chunks/ChunkSpawner';
+import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
+import type { ChunkRuntime } from '../../../src/gameplay/chunks/ChunkRuntime';
+import { ChunkView } from '../../../src/render/ChunkView';
+import { GameScene } from '../../../src/render/SceneBuilder';
+import { ThemeManager } from '../../../src/render/ThemeManager';
 
 /** 测试里需要读到的 ChunkView 私有槽位 */
 interface SlotProbe {

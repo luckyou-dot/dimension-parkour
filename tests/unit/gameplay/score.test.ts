@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import { ScoreManager } from '../../src/gameplay/ScoreManager';
+import { CONFIG } from '../../../src/app/config';
+import { ScoreManager } from '../../../src/gameplay/ScoreManager';
 
 describe('计分', () => {
   it('初始为 0 分、1.0 倍率', () => {

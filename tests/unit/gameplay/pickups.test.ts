@@ -1,26 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { CONFIG } from '../../src/app/config';
-import type { DimensionMode } from '../../src/core/collision/layers';
-import type { Aabb, CapsuleBounds } from '../../src/core/collision/shapes';
-import { createChunkRuntime, type ChunkRuntime } from '../../src/gameplay/chunks/ChunkRuntime';
-import type { ChunkDefinition } from '../../src/gameplay/chunks/ChunkTypes';
-import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
-import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
-import { ChunkWorld } from '../../src/gameplay/chunks/ChunkWorld';
+import { CONFIG } from '../../../src/app/config';
+import type { DimensionMode } from '../../../src/core/collision/layers';
+import type { Aabb, CapsuleBounds } from '../../../src/core/collision/shapes';
+import { createChunkRuntime, type ChunkRuntime } from '../../../src/gameplay/chunks/ChunkRuntime';
+import type { ChunkDefinition } from '../../../src/gameplay/chunks/ChunkTypes';
+import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
+import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
+import { ChunkWorld } from '../../../src/gameplay/chunks/ChunkWorld';
 import {
   firstJumpHeight,
   jumpDistance,
   jumpPadFlightDistance,
-} from '../../src/gameplay/jumpMetrics';
-import { laneCenterAt } from '../../src/gameplay/LaneSystem';
+} from '../../../src/gameplay/jumpMetrics';
+import { laneCenterAt } from '../../../src/gameplay/LaneSystem';
 import {
   generatePickups,
   PickupManager,
   pickupBox,
   type Pickup,
-} from '../../src/gameplay/pickups/PickupManager';
-import { PlayerController } from '../../src/gameplay/PlayerController';
-import { RunManager } from '../../src/gameplay/RunManager';
+} from '../../../src/gameplay/pickups/PickupManager';
+import { PlayerController } from '../../../src/gameplay/PlayerController';
+import { RunManager } from '../../../src/gameplay/RunManager';
 
 const DT = CONFIG.loop.fixedDt;
 
