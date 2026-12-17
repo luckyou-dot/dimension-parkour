@@ -4,32 +4,29 @@
  *
  * 用法：
  *   node scripts/smoke-browser.ts [--url http://127.0.0.1:5173/] [--out <目录>] [--wait 3000]
- *                                 [--scenario basic|p3|p3-pillar|p4|p4-2d|p5|p5-theme|p6|p6b]
+ *                                 [--scenario basic|p4|p5|p5-theme|p6|p6b|p6c]
  *
  * - basic（默认）：打开页面 → 收集控制台消息与异常 → 读取页面状态 → F1 调试面板 → 截图。
- * - p3 / p3-pillar / p4 / p4-2d：自动加 `?track=debug`，跑在 P3 固定调试轨道（P5 起默认轨道是 chunk 内容）。
- * - p3：按 W / S 采样跳跃与一次性滑铲，然后站立撞上 25m 三车道低梁，验证「撞上障碍」失败、
- *   失败后镜头继续前移（落后 7.50m）与 R 重开。
- * - p3-pillar：滑铲过 25m 低梁 → 跳过 35m 护栏杆 → 直撞 45m 中道立柱，验证撞上立柱即失败 /
- *   失败慢镜头（cameraLead 增长）/ 「被甩出画面」结算。
- * - p4：从 240m 起跑（dev-only ?startDistance），等真实距离触发下一次 3D→2D→3D 切换（60–90m 随机间隔、吸附 20m 虚拟边界，实际 60/80/100m），验证
- *   1.5s 预警、两段式换维（转镜 + 登场）与过渡保护、3D→2D 登场起点 / 稳定屏位、
- *   2D→3D 切点（屏位 --）/ 稳定屏位、2D 锁中道 / A/D 无效、之后切回 3D 后 A/D 恢复与速度连续。验收命令：
+ * - p4：从 240m 起跑（dev-only ?startDistance，?god=1 不判定障碍），在正式 chunk 轨道上等下一次
+ *   3D→2D→3D 自动切换，验证 1.5s 预警、两段式换维（转镜 + 登场）与过渡保护、3D→2D 登场起点 /
+ *   稳定屏位、2D→3D 切点（屏位 --）/ 稳定屏位、2D 锁中道 / A/D 无效、之后切回 3D 后 A/D 恢复与速度连续。
  * - p5：默认 chunk 轨道（占位外观）：验证 chunk 标识随前进变化、碰撞体存在、弯道让 3D 相机 yaw 摆动、
  *   能触发 3D→2D 切换、无控制台异常；角色撞障碍失败后按 R 继续采样。验收命令：
  * - p5-theme（P5 第二段主题）：`?god=1&startDistance=700`（默认 700，可用 `--startDistance` 覆盖，如 1500）
  *   从主题边界前起跑，验证主题标签切换、0.5s 过渡的中间进度、过渡完成后稳定在新主题、
  *   三角面数高于下限（路侧 / 远景已绘制）、无控制台异常。验收命令：
+ * - p6（P6 第一段 12 类障碍）：`?god=1`，每进入一个新 chunk 截图，核对各类障碍的外观。
+ * - p6b（P6 第二段）：`?god=1`，计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图。
+ * - p6c（P6 第三段难度导演）：`?god=1&startDistance=440`，验证难度阶段在 500m 处切换、密度上限随之变化、
+ *   出现喘息段 chunk、无控制台异常。
  *
  *     pnpm dev
- *     node scripts/smoke-browser.ts --scenario p3 --wait 500 --out .screenshots/p3
- *     node scripts/smoke-browser.ts --scenario p3-pillar --wait 500 --out .screenshots/p3-pillar
  *     node scripts/smoke-browser.ts --scenario p4 --wait 500 --out .screenshots/p4
  *     node scripts/smoke-browser.ts --scenario p5 --wait 500 --out .screenshots/p5
  *     node scripts/smoke-browser.ts --scenario p5-theme --wait 500 --out .screenshots/p5-theme
  *     node scripts/smoke-browser.ts --scenario p5-theme --startDistance 1500 --wait 500 --out .screenshots/p5-theme-ink
  *
- * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p3 / p3Pillar / p4 / p5 / p5Theme）。
+ * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p4 / p5 / p5Theme / p6 / p6b / p6c）。
  * 说明：无头环境是软件渲染，FPS 不具参考性；本脚本只验证行为与状态。
  * 环境变量：CHROME_PATH 可指定浏览器路径；SMOKE_PORT 可指定调试端口（默认 9333）。
  */
@@ -71,29 +68,7 @@ interface PageState {
   debugHidden: boolean | null;
 }
 
-type Scenario = 'basic' | 'p3' | 'p3-pillar' | 'p4' | 'p4-2d' | 'p5' | 'p5-theme' | 'p6' | 'p6b';
-
-interface P3Result {
-  initial: string | null;
-  jump: string | null;
-  landing: string | null;
-  slide: string | null;
-  resultsText: string | null;
-  resultsDebug: string | null;
-  restart: string | null;
-  checks: Record<string, boolean>;
-  screenshots: string[];
-}
-
-interface P3PillarResult {
-  slide: string | null;
-  jump: string | null;
-  blocked: string | null;
-  blockSample: string | null;
-  resultsText: string | null;
-  checks: Record<string, boolean>;
-  screenshots: string[];
-}
+type Scenario = 'basic' | 'p4' | 'p5' | 'p5-theme' | 'p6' | 'p6b' | 'p6c';
 
 interface P4Result {
   start: string | null;
@@ -120,12 +95,6 @@ interface P4Result {
   stable3dScreenX: number | null;
   /** 屏位百分比摘要，便于人工核对 */
   screenPercents: Record<string, string>;
-  checks: Record<string, boolean>;
-  screenshots: string[];
-}
-
-interface P4PreviewResult {
-  debug: string | null;
   checks: Record<string, boolean>;
   screenshots: string[];
 }
@@ -191,6 +160,19 @@ interface P6bResult {
   screenshots: string[];
 }
 
+interface P6cResult {
+  /** 采样到的难度阶段与密度上限（去重，按首次出现顺序） */
+  stages: string[];
+  /** 采样到的 chunk 标识（去重） */
+  chunkIds: string[];
+  /** 进入喘息段时的 F1 面板文本 */
+  breatherDebug: string | null;
+  /** 采样结束时的 F1 面板文本 */
+  finalDebug: string | null;
+  checks: Record<string, boolean>;
+  screenshots: string[];
+}
+
 /** 三角面数下限：路侧元素 + 远景剪影 + 路面细节叠加后应明显高于只有赛道与障碍的基线 */
 const MIN_THEME_TRIANGLES = 2000;
 
@@ -251,14 +233,12 @@ function readArgs(argv: string[]): {
     if (key === '--startDistance') startDistance = Number(value);
     if (key === '--scenario') {
       scenario =
-        value === 'p3' ||
-        value === 'p3-pillar' ||
         value === 'p4' ||
-        value === 'p4-2d' ||
         value === 'p5' ||
         value === 'p5-theme' ||
         value === 'p6' ||
-        value === 'p6b'
+        value === 'p6b' ||
+        value === 'p6c'
           ? value
           : 'basic';
     }
@@ -283,31 +263,10 @@ async function fetchJson<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** 从 F1 调试面板文本中提取状态标签 */
-function stateOf(text: string): string {
-  return /状态 (\S+)/.exec(text)?.[1] ?? '';
-}
-
-/** 从 F1 调试面板文本中提取脚底高度 */
-function footYOf(text: string): number {
-  const match = /脚底 (-?\d+(?:\.\d+)?)m/.exec(text);
-  return match ? Number(match[1]) : Number.NaN;
-}
-
-/** 从 F1 调试面板文本中提取当前碰撞高度 */
-function bodyHeightOf(text: string): number {
-  const match = /碰撞高 (-?\d+(?:\.\d+)?)m/.exec(text);
-  return match ? Number(match[1]) : Number.NaN;
-}
-
 /** 从 F1 调试面板文本中提取距离 */
 function distanceOf(text: string): number {
   const match = /距离 (\d+(?:\.\d+)?)m/.exec(text);
   return match ? Number(match[1]) : Number.NaN;
-}
-
-function groundedOf(text: string): boolean {
-  return /地面 是/.test(text);
 }
 
 /** 从 F1 调试面板中提取换维阶段（'无' | '转镜' | '登场'） */
@@ -386,31 +345,26 @@ function numberOf(text: string, label: string): number {
   return match ? Number(match[1]) : Number.NaN;
 }
 
+/** 从 F1 调试面板中提取难度行：`难度 阶段 1 | 上限 9 组/100m | 喘息 750m` */
+function difficultyOf(text: string): string {
+  return /难度 阶段 (\d+) \| 上限 (\d+) 组/.exec(text)?.[0] ?? '';
+}
+
 async function main(): Promise<void> {
   const args = readArgs(process.argv.slice(2));
   const { outDir, waitMs, scenario, startDistance } = args;
   let { url } = args;
 
-  // P4 验证从 240m 起跑（dev-only，已越过临时调试轨道与 225m 断崖），等下一次 60/80/100m 排期切换
+  // P4 验证从 240m 起跑（dev-only），等下一次 60–90m 排期的真实切换
   if (scenario === 'p4' && !url.includes('startDistance')) {
     url = `${url}${url.includes('?') ? '&' : '?'}startDistance=240`;
   }
-  // 2D 视口方案预览：255m 起跑，等下一次 60/80/100m 排期切换，只截 2D 稳定帧
-  if (scenario === 'p4-2d' && !url.includes('startDistance')) {
-    url = `${url}${url.includes('?') ? '&' : '?'}startDistance=255`;
+  // P6 第三段难度导演：从 500m 阶段边界前起跑，观察阶段切换与喘息段
+  if (scenario === 'p6c' && !url.includes('startDistance')) {
+    url = `${url}${url.includes('?') ? '&' : '?'}startDistance=440`;
   }
-  // P3 / P4 回归跑在固定调试轨道上（P5 起默认轨道是数据驱动的 chunk 内容）
-  if (
-    (scenario === 'p3' || scenario === 'p3-pillar' || scenario === 'p4' || scenario === 'p4-2d') &&
-    !url.includes('track=')
-  ) {
-    url = `${url}${url.includes('?') ? '&' : '?'}track=debug`;
-  }
-  // P5：不操作角色就能走完 chunk 内容与换维，dev-only ?god=1 关闭障碍判定
-  if (
-    (scenario === 'p5' || scenario === 'p5-theme' || scenario === 'p6' || scenario === 'p6b') &&
-    !url.includes('god=')
-  ) {
+  // 除 basic 外都不操作角色：dev-only ?god=1 关闭障碍判定
+  if (scenario !== 'basic' && !url.includes('god=')) {
     url = `${url}${url.includes('?') ? '&' : '?'}god=1`;
   }
   // P5 第二段主题：从主题边界前起跑（默认 700m：霓虹折纸 → 纸雕白昼）
@@ -531,11 +485,6 @@ async function main(): Promise<void> {
     )) as boolean;
   }
 
-  async function readResultsText(): Promise<string | null> {
-    return (await evaluate(`document.querySelector('.results-screen')?.textContent ?? null`)) as
-      string | null;
-  }
-
   async function pressKey(code: string, key: string): Promise<void> {
     await evaluate(
       `window.dispatchEvent(new KeyboardEvent('keydown', { code: ${JSON.stringify(code)}, key: ${JSON.stringify(key)}, bubbles: true }))`,
@@ -574,147 +523,6 @@ async function main(): Promise<void> {
       await sleep(120);
     }
     return false;
-  }
-
-  async function waitForResults(
-    timeoutMs: number,
-  ): Promise<{ seen: boolean; text: string | null; debug: string | null }> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (await resultsVisible()) {
-        return { seen: true, text: await readResultsText(), debug: await readDebug() };
-      }
-      await sleep(150);
-    }
-    return { seen: false, text: null, debug: null };
-  }
-
-  async function runP3Scenario(): Promise<P3Result> {
-    const screenshots: string[] = [];
-    const shots: Record<string, string> = {};
-
-    const initial = await readDebug();
-
-    // 1) 跳跃采样：开局远离 25m 低梁，先做（避免截图耗时把角色推过横梁）
-    await pressKey('KeyW', 'w');
-    await releaseKey('KeyW', 'w');
-    const jump = await waitForDebug(
-      (text) => stateOf(text).includes('Jump') || footYOf(text) > 0.5,
-      2000,
-    );
-    shots.jump = await screenshot('p3-01-jump.png');
-    const landing = await waitForDebug(
-      (text) => groundedOf(text) && Math.abs(footYOf(text)) < 0.05,
-      4000,
-    );
-
-    // 2) 站立撞上 25m 三车道低梁：跳跃落地后不再输入，必定「撞上障碍」；失败镜头把角色甩出画面
-    const results = await waitForResults(20000);
-    if (results.seen) shots.results = await screenshot('p3-03-results.png');
-
-    // 3) 结算界面按 R 重开
-    await pressKey('KeyR', 'r');
-    await releaseKey('KeyR', 'r');
-    await sleep(700);
-    const restart = await readDebug();
-    const resultsAfterRestart = await resultsVisible();
-    shots.restart = await screenshot('p3-04-restart.png');
-
-    // 4) 滑铲采样：重开后立即按 S（约 5m 处，远离 25m 低梁；只验证姿态，之后是否撞梁不影响结果）
-    await pressKey('KeyS', 's');
-    const slide = await waitForDebug(
-      (text) => stateOf(text).includes('Slide') && Math.abs(bodyHeightOf(text) - 0.9) < 0.05,
-      2000,
-    );
-    shots.slide = await screenshot('p3-02-slide.png');
-    await releaseKey('KeyS', 's');
-
-    screenshots.push(...Object.values(shots));
-
-    const checks: Record<string, boolean> = {
-      jumpSeen: jump !== null,
-      landingSeen: landing !== null,
-      slideSeen: slide !== null,
-      resultsSeen: results.seen,
-      resultsReasonHitObstacle: results.text !== null && results.text.includes('撞上障碍'),
-      resultsTextShowsDistance: results.text !== null && /距离\s*\d+/.test(results.text),
-      // 撞上致命横梁后镜头继续前移：结算出现时 lead 已走满 maxLead
-      hitObstacleCameraPassed: results.debug !== null && /落后 7\.50m/.test(results.debug),
-      restartWorks: distanceOf(restart) >= 0 && distanceOf(restart) < 10 && !resultsAfterRestart,
-    };
-
-    return {
-      initial,
-      jump,
-      landing,
-      slide,
-      resultsText: results.text,
-      resultsDebug: results.debug,
-      restart,
-      checks,
-      screenshots,
-    };
-  }
-
-  async function runP3PillarScenario(): Promise<P3PillarResult> {
-    const shots: Record<string, string> = {};
-
-    // 1) 25m 三车道低梁：滑铲通过（0.6s 滑铲约 5.1m；从 21m 起滑可完整覆盖 24.6–25.4m 的横梁）
-    await waitForDebug((text) => distanceOf(text) > 21, 8000);
-    await pressKey('KeyS', 's');
-    await releaseKey('KeyS', 's');
-    const slide = await waitForDebug((text) => stateOf(text).includes('Slide'), 2000);
-
-    // 2) 35m 车道护栏杆：跳跃通过
-    await waitForDebug((text) => distanceOf(text) > 30.5, 6000);
-    await pressKey('KeyW', 'w');
-    await releaseKey('KeyW', 'w');
-    const jump = await waitForDebug((text) => stateOf(text).includes('Jump'), 2000);
-
-    // 3) 45m 中道立柱：不闪避，验证撞上即失败 + 失败慢镜头（cameraLead）+ 被甩出画面
-    const blocked = await waitForDebug((text) => /拦截 是/.test(text), 8000);
-    // F1 面板 10Hz；撞上瞬间的「落后」可能还是 0，等慢镜头开始前移再采样
-    await waitForDebug((text) => {
-      const match = /落后 (\d+(?:\.\d+)?)m/.exec(text);
-      return match !== null && Number(match[1]) > 0.1;
-    }, 5000);
-    const blockSample = await readDebug();
-    shots.block = await screenshot('p3-pillar-block.png');
-
-    let resultsText: string | null = null;
-    let resultsSeen = false;
-    const deadline = Date.now() + 15000;
-    while (Date.now() < deadline) {
-      if (await resultsVisible()) {
-        resultsSeen = true;
-        resultsText = await readResultsText();
-        shots.results = await screenshot('p3-pillar-results.png');
-        break;
-      }
-      await sleep(150);
-    }
-
-    const leadMatch = blockSample === null ? null : /落后 (\d+(?:\.\d+)?)m/.exec(blockSample);
-    const lead = leadMatch ? Number(leadMatch[1]) : 0;
-
-    const checks: Record<string, boolean> = {
-      slidUnderLowBar: slide !== null,
-      jumpedOverGuardrail: jump !== null,
-      pillarBlocked: blocked !== null,
-      speedZeroWhileBlocked: blockSample !== null && /速度 0\.00/.test(blockSample),
-      cameraLeadGrew: lead > 0.1,
-      leftBehindResults: resultsSeen && resultsText !== null && resultsText.includes('被甩出画面'),
-    };
-
-    return {
-      slide,
-      jump,
-      blocked,
-      blockSample,
-      resultsText,
-      checks,
-      screenshots: Object.values(shots),
-    };
   }
 
   async function runP4Scenario(): Promise<P4Result> {
@@ -873,26 +681,6 @@ async function main(): Promise<void> {
     };
   }
 
-  async function runP4PreviewScenario(): Promise<P4PreviewResult> {
-    // 2D 稳定态：换维结束（换维 无）+ 目标 2D + 屏位落在左侧 1/3
-    const mode2d = await waitForDebug((text) => {
-      const screenX = screenXOf(text);
-      return (
-        /维度 2D/.test(text) &&
-        transitionPhaseOf(text) === '无' &&
-        screenX !== null &&
-        screenX >= 0.29 &&
-        screenX <= 0.33
-      );
-    }, 20000);
-    const shot = await screenshot('view2d.png');
-    return {
-      debug: mode2d,
-      checks: { reached2d: mode2d !== null },
-      screenshots: [shot],
-    };
-  }
-
   /**
    * P5：默认 chunk 轨道（占位外观），dev-only `?god=1` 不判定障碍，只观察生成与换维：
    * chunk 标识随前进变化、碰撞体存在、弯道让 3D 相机 yaw 摆动、能切到 2D。
@@ -911,7 +699,8 @@ async function main(): Promise<void> {
     const start = await readDebug();
     screenshots.push(await screenshot('p5-01-start.png'));
 
-    const deadline = Date.now() + 90000;
+    // 软件渲染下游戏时间约为实时的 0.4–0.7 倍；首个弯道 chunk 在 600m 之后，留足时间
+    const deadline = Date.now() + 200000;
     while (Date.now() < deadline) {
       const text = await readDebug();
       const id = chunkIdOf(text);
@@ -1065,7 +854,7 @@ async function main(): Promise<void> {
 
   /**
    * P6 第二段（飞行物 + 金币 / 星星 + 计分 + HUD）：dev-only `?god=1` 不判定障碍，角色直行收集拾取物。
-   * 飞行物在场时按 Esc 定格再截图（软件渲染下截图约 1s，而飞行物 1.2s 就到）；同时读 HUD 的总分 / 倍率 / 计数。
+   * 飞行物在场时按 Esc 定格再截图（软件渲染下截图约 1s，而飞行物 1.4s 就到）；同时读 HUD 的总分 / 倍率 / 计数。
    */
   async function runP6bScenario(): Promise<P6bResult> {
     const screenshots: string[] = [];
@@ -1100,7 +889,7 @@ async function main(): Promise<void> {
         const want3d = mode === '3D' && shots3d < 3;
         const want2d = mode === '2D' && shots2d < 2;
         if (want3d || want2d) {
-          // 等它飞近一点再定格（生成后 1.2s 会合；等 0.55s 时大约还有 0.5s、15–20m）
+          // 等它飞近一点再定格（生成后 1.4s 会合；等 0.55s 时大约还有 0.85s、24–31m）
           await sleep(550);
           if (want3d) {
             shots3d += 1;
@@ -1166,6 +955,54 @@ async function main(): Promise<void> {
     };
   }
 
+  /**
+   * P6 第三段（难度导演）：dev-only `?god=1&startDistance=440`，验证 500m 处难度阶段与密度上限切换、
+   * 750m 排期点之后出现喘息段 chunk，并确认控制台无异常。
+   */
+  async function runP6cScenario(): Promise<P6cResult> {
+    const screenshots: string[] = [];
+    const stages: string[] = [];
+    const chunkIds: string[] = [];
+    let breatherDebug: string | null = null;
+
+    const start = await readDebug();
+    screenshots.push(await screenshot('p6c-01-start.png'));
+
+    const deadline = Date.now() + 150000;
+    let finalDebug: string | null = start;
+    while (Date.now() < deadline) {
+      const text = await readDebug();
+      finalDebug = text;
+      const stage = difficultyOf(text);
+      if (stage !== '' && !stages.includes(stage)) {
+        stages.push(stage);
+        if (stages.length === 2) screenshots.push(await screenshot('p6c-02-stage1.png'));
+      }
+      const id = chunkIdOf(text);
+      if (id !== '' && !chunkIds.includes(id)) chunkIds.push(id);
+      if (id === 'breather' && breatherDebug === null) {
+        breatherDebug = text;
+        screenshots.push(await screenshot('p6c-03-breather.png'));
+      }
+      if (breatherDebug !== null && distanceOf(text) > 800) break;
+      await sleep(100);
+    }
+
+    return {
+      stages,
+      chunkIds,
+      breatherDebug,
+      finalDebug,
+      checks: {
+        stage0AtStart: stages[0] === '难度 阶段 0 | 上限 6 组',
+        stage1After500m: stages.includes('难度 阶段 1 | 上限 9 组'),
+        breatherSeen: breatherDebug !== null,
+        noExceptions: exceptions.length === 0,
+      },
+      screenshots,
+    };
+  }
+
   await new Promise<void>((resolve) => {
     ws.addEventListener('open', () => {
       resolve();
@@ -1194,24 +1031,20 @@ async function main(): Promise<void> {
     `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1', bubbles: true }))`,
   );
 
-  // 场景脚本先执行：p3 / p3-pillar 对 25m 低梁的时机敏感，不能被开局截图耗时推过障碍
-  const p3 = scenario === 'p3' ? await runP3Scenario() : null;
-  const p3Pillar = scenario === 'p3-pillar' ? await runP3PillarScenario() : null;
+  // 场景脚本先执行：各场景自己轮询 F1 面板，软件渲染下截图会阻塞约 1s
   const p4 = scenario === 'p4' ? await runP4Scenario() : null;
-  const p4Preview = scenario === 'p4-2d' ? await runP4PreviewScenario() : null;
   const p5 = scenario === 'p5' ? await runP5Scenario() : null;
   const p5Theme = scenario === 'p5-theme' ? await runP5ThemeScenario() : null;
   const p6 = scenario === 'p6' ? await runP6Scenario() : null;
   const p6b = scenario === 'p6b' ? await runP6bScenario() : null;
+  const p6c = scenario === 'p6c' ? await runP6cScenario() : null;
   const scenarioShots =
-    p3?.screenshots ??
-    p3Pillar?.screenshots ??
     p4?.screenshots ??
-    p4Preview?.screenshots ??
     p5?.screenshots ??
     p5Theme?.screenshots ??
     p6?.screenshots ??
     p6b?.screenshots ??
+    p6c?.screenshots ??
     [];
 
   if (scenario === 'basic') await sleep(500);
@@ -1230,14 +1063,12 @@ async function main(): Promise<void> {
         consoleMessages,
         exceptions,
         screenshots: [sceneShot, ...scenarioShots],
-        p3,
-        p3Pillar,
         p4,
-        p4Preview,
         p5,
         p5Theme,
         p6,
         p6b,
+        p6c,
       },
       null,
       2,

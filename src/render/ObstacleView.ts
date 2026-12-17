@@ -8,7 +8,12 @@ import { phaseWallBand, phaseWallVariant } from '../gameplay/chunks/obstacles/Ph
 import { pillarHeight } from '../gameplay/chunks/obstacles/Pillar';
 import { SawObstacle } from '../gameplay/chunks/obstacles/Saw';
 import type { ObstacleRuntime } from '../gameplay/chunks/obstacles/ObstacleTypes';
-import { obstaclePaletteFor, type ObstaclePalette } from './themes/obstaclePalette';
+import {
+  obstaclePaletteFor,
+  OBSTACLE_THEME_STYLES,
+  type ObstaclePalette,
+} from './themes/obstaclePalette';
+import type { ThemeId } from './themes/types';
 
 /** 轻障碍 2D 可读性代理的最小可视 z 厚度（m）：避免侧视下退化成小点 / 细线 */
 const MIN_PROXY_DEPTH = 0.5;
@@ -83,12 +88,13 @@ interface BuildResult {
 }
 
 /**
- * 障碍外观工厂：chunk 场景与调试轨道共用。几何体与材质全部共享
+ * 障碍外观工厂：chunk 场景共用。几何体与材质全部共享
  * （单位盒 / 单位平面 / 单位圆锥按尺寸缩放），创建障碍只分配 Object3D。
  *
  * - 3D：真实几何（体积感材质 + 自发光），参与切片裁剪；
  * - 2D：切片内侧面上的扁平代理（白色描边），与 2D 碰撞投影一致——A/B/C 三车道的障碍
- *   投影到中央道后都会撞上，所以每个会碰撞的障碍在 2D 下都有可见代理。
+ *   投影到中央道后都会撞上，所以每个会碰撞的障碍在 2D 下都有可见代理；
+ * - 主题变体（P6 第三段）：每个主题 × 维度一套调色板与自发光强度，语义色不变。
  */
 export class ObstacleViewFactory {
   private readonly clipPlanes: THREE.Plane[];
@@ -105,18 +111,19 @@ export class ObstacleViewFactory {
   private readonly triangle = createTriangleGeometry();
   private readonly triangleEdges = new THREE.EdgesGeometry(this.triangle);
   private readonly outline = new THREE.LineBasicMaterial({ color: 0xffffff });
-  private readonly styles: Record<ObstacleDimension, ObstacleStyle>;
+  private readonly styles = new Map<string, ObstacleStyle>();
 
   constructor(clipPlanes: THREE.Plane[]) {
     this.clipPlanes = clipPlanes;
-    this.styles = {
-      '3d': this.createStyle(obstaclePaletteFor('3d'), false),
-      '2d': this.createStyle(obstaclePaletteFor('2d'), true),
-    };
   }
 
-  create(obstacle: ObstacleRuntime, dimension: ObstacleDimension, centered = false): ObstacleView {
-    const style = this.styles[dimension];
+  create(
+    obstacle: ObstacleRuntime,
+    dimension: ObstacleDimension,
+    theme: ThemeId,
+    centered = false,
+  ): ObstacleView {
+    const style = this.styleOf(dimension, theme);
     const root = new THREE.Group();
     const built = this.build(root, style, obstacle, centered);
     const applyVisibility =
@@ -185,13 +192,33 @@ export class ObstacleViewFactory {
     }
   }
 
+  /** 某个维度 × 主题的整套材质：首次用到时创建，之后复用 */
+  private styleOf(dimension: ObstacleDimension, theme: ThemeId): ObstacleStyle {
+    const key = `${theme}:${dimension}`;
+    let style = this.styles.get(key);
+    if (style === undefined) {
+      style = this.createStyle(
+        obstaclePaletteFor(dimension, theme),
+        dimension === '2d',
+        OBSTACLE_THEME_STYLES[theme].emissive,
+      );
+      this.styles.set(key, style);
+    }
+    return style;
+  }
+
   /** 3D 维度：体积感着色 + 自发光；2D 维度：不受光的扁平纸片（白色描边在 boxMesh 里加） */
-  private createStyle(palette: ObstaclePalette, flat: boolean): ObstacleStyle {
+  private createStyle(
+    palette: ObstaclePalette,
+    flat: boolean,
+    emissiveScale: number,
+  ): ObstacleStyle {
     const real = {} as Record<Role, THREE.Material>;
     const proxy = {} as Record<Role, THREE.Material>;
     for (const role of ROLES) {
       const color = palette[role];
       const translucent = role === 'wall';
+      const emissive = (role === 'beam' ? 0.9 : role === 'pad' ? 0.6 : 0.3) * emissiveScale;
       real[role] = this.clipped(
         flat
           ? new THREE.MeshBasicMaterial({
@@ -201,7 +228,7 @@ export class ObstacleViewFactory {
           : new THREE.MeshStandardMaterial({
               color,
               emissive: color,
-              emissiveIntensity: role === 'beam' ? 0.9 : role === 'pad' ? 0.6 : 0.3,
+              emissiveIntensity: emissive,
               roughness: 0.5,
               metalness: 0.1,
               ...(translucent ? { transparent: true, opacity: 0.6, depthWrite: false } : {}),

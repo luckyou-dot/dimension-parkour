@@ -81,6 +81,12 @@ export interface DebugStats {
   theme?: string;
   /** 主题过渡进度 0..1（1 = 已完全落到当前主题） */
   themeBlend?: number;
+  /** 难度阶段序号（P6 第三段：0 起，按距离分段） */
+  difficultyStage?: number;
+  /** 当前阶段的障碍密度上限（组 / 100m） */
+  densityCap?: number;
+  /** 下一次喘息段的起点距离（m） */
+  nextBreatherAt?: number;
 }
 
 /** 文本刷新节流：10Hz，既够看清跳动，也能在 1.1s 维度过渡中采到多个中间值 */
@@ -163,6 +169,7 @@ export class DebugPanel {
       `切换 ${number(stats.nextDimensionDistance)}m 后 → ${text(stats.nextDimensionMode)} | 预警 ${stats.dimensionWarning === undefined ? '-' : stats.dimensionWarning ? '是' : '否'} | 保护 ${stats.protection === undefined ? '-' : stats.protection ? '是' : '否'}`,
       `chunk ${text(stats.chunk)} | 飞行物 ${number(stats.projectiles)} | 碰撞体 ${number(stats.colliders)}${stats.projectileInfo ? ` | ${stats.projectileInfo}` : ''}`,
       `主题 ${text(stats.theme)} | 过渡 ${number(stats.themeBlend, 2)}`,
+      `难度 阶段 ${number(stats.difficultyStage)} | 上限 ${number(stats.densityCap)} 组/100m | 喘息 ${number(stats.nextBreatherAt)}m`,
     ].join('\n');
   }
 }

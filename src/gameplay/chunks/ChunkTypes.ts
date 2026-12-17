@@ -51,6 +51,11 @@ export interface ChunkObstacleDef {
   readonly z: number;
   /** 沿 z 的厚度；缺省取 `CONFIG.obstacle.depth[type]` */
   readonly depth?: number;
+  /**
+   * 最早出现的难度阶段（P6 第三段；缺省 0）：阶段 s 的变体只放出 `stage ≤ s` 的障碍。
+   * 完整 chunk（全部障碍）就是最难的变体，只校验 / 求解一次，子集自动合法。
+   */
+  readonly stage?: number;
   /** pillar：short / tall（缺省 short）；phase_wall：lower / upper（缺省 lower）；moving_block：low / high（缺省 low） */
   readonly variant?: ObstacleVariant;
   /** phase_wall：实体所在维度（缺省 = chunk 维度） */

@@ -5,9 +5,11 @@
   "curve": null,
   "obstacles": [
     { "type": "iron_frame", "lane": 2, "z": 5 },
-    { "type": "saw", "lane": 1, "z": 10 },
+    { "type": "saw", "lane": 1, "z": 10, "stage": 2 },
     { "type": "pillar", "lane": 0, "z": 19 },
-    { "type": "guardrail", "lane": 2, "z": 26 },
+    { "type": "guardrail", "lane": 1, "z": 19, "stage": 3 },
+    { "type": "guardrail", "lane": 2, "z": 26, "stage": 1 },
+    { "type": "pillar", "lane": 1, "z": 26, "stage": 2 },
     { "type": "spike", "lane": 0, "z": 33 }
   ]
 }

@@ -4,9 +4,10 @@
   "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "guardrail", "lane": 1, "z": 5 },
-    { "type": "spike", "lane": 1, "z": 13.5 },
-    { "type": "gap", "lane": null, "z": 24 },
-    { "type": "pillar", "lane": 0, "z": 34 }
+    { "type": "low_bar", "lane": null, "z": 3.6 },
+    { "type": "spike", "lane": 1, "z": 11 },
+    { "type": "low_bar", "lane": null, "z": 19.9, "stage": 1 },
+    { "type": "gap", "lane": null, "z": 28.1, "depth": 2.4 },
+    { "type": "laser_gate", "lane": null, "z": 37.5, "stage": 3 }
   ]
 }

@@ -21,6 +21,8 @@ export const PROJECTILE_ID_BASE = 1_000_000;
 /** 生成条件不满足时的重试间隔（s） */
 const SPAWN_RETRY_INTERVAL = 0.2;
 const DEFAULT_SEED = 20261214;
+/** 3D 车道加权：玩家当前车道的抽签权重（其余车道各 1）——三条车道都能出导弹，玩家车道更容易被选 */
+const PLAYER_LANE_WEIGHT = 2;
 
 /** flying = 飞行中（导弹有判定）；impact = 陨石已落地，冲击波有判定 */
 export type ProjectilePhase = 'flying' | 'impact';
@@ -87,7 +89,7 @@ export interface ProjectileLaunch {
  * 生成距离与弹速（附录 A4「预警先行 + 弹速自适应」）：
  * `距离 = (弹速 + 玩家速度) × warnLeadTime`，并要求距离 ∈ [35, 45]、弹速 ∈ [20, 28]。
  * 由此解出弹速的可行区间 `[max(speedMin, 35 / T − u), min(speedMax, 45 / T − u)]`
- * （u = 11 m/s、T = 1.2s 时为 20–26.5 m/s，对应距离 37.2–45m），预警恒为 1.2s。
+ * （u = 11 m/s、T = 1.4s 时为 20–24.7 m/s，对应距离 43.4–50m），预警恒为 1.4s。
  * 区间为空（玩家速度异常）时返回 null，不生成。
  */
 export function resolveLaunch(playerSpeed: number, fraction: number): ProjectileLaunch | null {
@@ -117,7 +119,7 @@ function obstacleFarEdge(obstacle: ObstacleRuntime): number {
 }
 
 /**
- * 飞行物生成器：固定容量的对象池，前方 35–45m 生成，弹速 20–28 m/s，预警 ≥ 1.2s。
+ * 飞行物生成器：固定容量的对象池，前方 35–50m 生成，弹速 20–28 m/s，预警 ≥ 1.4s。
  *
  * 只在**会合区安全**时生成：会合点前 `clearance.before`、后 `clearance.after` 的范围内，
  * 飞行物所在车道不能有固定障碍（2D 下所有车道的障碍都会投影到中道，一律算），
@@ -213,10 +215,13 @@ export class ProjectileSpawner {
     if (launch === null) return false;
     const meetZ = context.playerZ + context.playerSpeed * launch.leadTime;
 
-    // 先试玩家所在车道（更可能真的需要躲），再试其它车道；类型顺序随机
-    const lanes = context.mode === '2d' ? [CENTER_LANE] : this.laneOrder(context.playerLane);
-    for (const kind of this.shuffled(PROJECTILE_KINDS)) {
-      for (const lane of lanes) {
+    // 3D：三车道都能出导弹（任意车道），但玩家所在车道概率更高：
+    // 首选车道 = 玩家车道（权重 PLAYER_LANE_WEIGHT）与另外两条（各权重 1）的加权随机；
+    // 首选车道会合区被障碍挡住时，顺序回退到其余车道（顺序随机）。
+    const kindOrder = this.shuffled(PROJECTILE_KINDS);
+    const laneOrder = context.mode === '2d' ? [CENTER_LANE] : this.laneOrder(context.playerLane);
+    for (const lane of laneOrder) {
+      for (const kind of kindOrder) {
         if (!this.isZoneSafe(kind, lane, meetZ, context)) continue;
         this.spawn(kind, lane, launch, context.playerZ, meetZ);
         return true;
@@ -309,12 +314,19 @@ export class ProjectileSpawner {
     return true;
   }
 
+  /**
+   * 3D 车道顺序：三条车道都可能出导弹，权重上偏向玩家当前车道。
+   * 第一条 = `rng` 加权抽签（玩家车道权重 PLAYER_LANE_WEIGHT，其余各 1）；其余两条随机排序作回退。
+   */
   private laneOrder(playerLane: number): number[] {
-    const others: number[] = [];
-    for (let lane = 0; lane < LANE_COUNT; lane += 1) {
-      if (lane !== playerLane) others.push(lane);
-    }
-    return [playerLane, ...this.shuffled(others)];
+    const all: number[] = [];
+    for (let lane = 0; lane < LANE_COUNT; lane += 1) all.push(lane);
+    const others = all.filter((lane) => lane !== playerLane);
+    // 加权抽签：玩家车道占 PLAYER_LANE_WEIGHT 份，每一条其它车道各占 1 份
+    const pick = this.rng() * (PLAYER_LANE_WEIGHT + others.length);
+    const firstLane = pick < PLAYER_LANE_WEIGHT ? playerLane : this.shuffled(others)[0] ?? playerLane;
+    const rest = this.shuffled(all.filter((lane) => lane !== firstLane));
+    return [firstLane, ...rest];
   }
 
   private shuffled<T>(items: readonly T[]): T[] {

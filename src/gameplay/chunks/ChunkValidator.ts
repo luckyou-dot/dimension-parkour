@@ -25,7 +25,7 @@ export type ChunkValidation =
 
 const SLOPE_TOLERANCE = 1e-9;
 /** 每个障碍都有的通用字段；其余键必须属于该类型的专属字段 */
-const COMMON_FIELDS = ['type', 'lane', 'z', 'depth'] as const;
+const COMMON_FIELDS = ['type', 'lane', 'z', 'depth', 'stage'] as const;
 
 /**
  * chunk 校验：结构、取值范围、类型专属参数、中心线斜率、障碍净空、路线可通行性。
@@ -322,7 +322,20 @@ function parseObstacles(
       ...(depth === undefined ? {} : { depth }),
     };
     const parsed = definition.parseParams(entry, base, { field, dimension, errors });
-    if (parsed !== null) obstacles.push(parsed);
+    if (parsed === null) continue;
+
+    // 难度阶梯（P6 第三段）：stage 缺省 0（所有阶段都出现），必须是 0–最高阶段的整数
+    const stage = entry.stage;
+    if (stage !== undefined) {
+      const maxStage = CONFIG.difficulty.stages.length - 1;
+      if (typeof stage !== 'number' || !Number.isInteger(stage) || stage < 0 || stage > maxStage) {
+        errors.push(`${field}.stage 必须是 0–${maxStage} 的整数`);
+        continue;
+      }
+      obstacles.push({ ...parsed, stage });
+    } else {
+      obstacles.push(parsed);
+    }
   }
   return obstacles;
 }

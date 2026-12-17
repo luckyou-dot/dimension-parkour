@@ -29,8 +29,8 @@ const WINDOW_START = 100;
 const WINDOW_END = 132;
 
 describe('换维落地安全窗', () => {
-  it('保护时长：3D→2D≈2.30s，2D→3D≈1.25s', () => {
-    expect(switchProtectionDuration('2d')).toBeCloseTo(2.3, 6);
+  it('保护时长：3D→2D≈1.95s，2D→3D≈1.25s', () => {
+    expect(switchProtectionDuration('2d')).toBeCloseTo(1.95, 6);
     expect(switchProtectionDuration('3d')).toBeCloseTo(1.25, 6);
   });
 

@@ -4,9 +4,9 @@
   "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "crumble", "lane": null, "z": 7 },
-    { "type": "guardrail", "lane": 1, "z": 19.5 },
-    { "type": "low_bar", "lane": null, "z": 28 },
-    { "type": "spike", "lane": 1, "z": 36 }
+    { "type": "low_bar", "lane": null, "z": 4 },
+    { "type": "crumble", "lane": null, "z": 14.8, "stage": 1 },
+    { "type": "guardrail", "lane": 1, "z": 27.5 },
+    { "type": "spike", "lane": 1, "z": 36.3 }
   ]
 }

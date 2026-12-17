@@ -6,8 +6,11 @@
   "obstacles": [
     { "type": "guardrail", "lane": 1, "z": 5 },
     { "type": "pillar", "lane": 0, "z": 12 },
-    { "type": "phase_wall", "lane": 2, "z": 19, "variant": "lower", "phase": "3d" },
-    { "type": "iron_frame", "lane": 1, "z": 26 },
-    { "type": "spike", "lane": 0, "z": 33 }
+    { "type": "pillar", "lane": 1, "z": 12, "stage": 2 },
+    { "type": "phase_wall", "lane": 2, "z": 19, "variant": "lower", "phase": "3d", "stage": 1 },
+    { "type": "iron_frame", "lane": 1, "z": 26, "stage": 1 },
+    { "type": "guardrail", "lane": 2, "z": 26, "stage": 3 },
+    { "type": "spike", "lane": 0, "z": 33 },
+    { "type": "spike", "lane": 2, "z": 33, "stage": 2 }
   ]
 }

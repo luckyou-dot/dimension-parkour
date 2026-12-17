@@ -5,8 +5,8 @@
   "curve": null,
   "obstacles": [
     { "type": "low_bar", "lane": null, "z": 5 },
-    { "type": "laser_gate", "lane": null, "z": 12.5, "period": 2.4 },
-    { "type": "low_bar", "lane": null, "z": 19.6 },
+    { "type": "laser_gate", "lane": null, "z": 12.5, "period": 2.4, "stage": 1 },
+    { "type": "low_bar", "lane": null, "z": 19.6, "stage": 2 },
     { "type": "guardrail", "lane": 1, "z": 28.5 },
     { "type": "low_bar", "lane": null, "z": 37 }
   ]

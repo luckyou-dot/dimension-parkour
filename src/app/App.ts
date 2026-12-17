@@ -1,6 +1,7 @@
 import { smoothStep, speedDipRatio } from '../core/easing';
 import { lerp } from '../core/math';
 import type { DimensionMode } from '../core/collision/layers';
+import { DifficultyDirector } from '../gameplay/DifficultyDirector';
 import { DimensionManager, type DimensionPhase } from '../gameplay/DimensionManager';
 import { LaneSystem } from '../gameplay/LaneSystem';
 import { PickupManager } from '../gameplay/pickups/PickupManager';
@@ -12,7 +13,6 @@ import { ChunkSpawner, type SwitchAdjustment } from '../gameplay/chunks/ChunkSpa
 import { CHUNK_MANIFEST } from '../gameplay/chunks/data';
 import { CameraRig } from '../render/CameraRig';
 import { ChunkView } from '../render/ChunkView';
-import { DebugTrackView } from '../render/DebugTrackView';
 import { PickupView } from '../render/PickupView';
 import { PlayerView } from '../render/PlayerView';
 import { ProjectileView } from '../render/ProjectileView';
@@ -24,7 +24,6 @@ import { ThemeManager } from '../render/ThemeManager';
 import { UIRoot } from '../ui/UIRoot';
 import { CONFIG } from './config';
 import { DebugPanel, type DebugStats } from './DebugPanel';
-import { DebugTrack } from './debugTrack';
 import { EventBus, type GameEventBus } from './EventBus';
 import { GameLoop } from './GameLoop';
 import { Input, type InputAction, type InputPhase } from './Input';
@@ -58,11 +57,6 @@ function parseStartDistance(): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-/** `?track=debug`：改用 P3 固定调试轨道（生成器只铺无障碍直线 chunk）；P6 删除 */
-function parseDebugTrack(): boolean {
-  return new URLSearchParams(window.location.search).get('track') === 'debug';
-}
-
 /** dev-only：?god=1 不判定障碍与断崖，仅用于浏览器验证 chunk 内容与换维（发布构建恒为 false） */
 function parseGodMode(): boolean {
   if (!import.meta.env.DEV) return false;
@@ -90,7 +84,6 @@ export class App {
   private readonly cameraRig: CameraRig;
   private readonly chunkView: ChunkView;
   private readonly theme: ThemeManager;
-  private readonly debugTrackView: DebugTrackView | null;
   private readonly playerView: PlayerView;
   private readonly speedLines: SpeedLines;
   private readonly sideSpeedLines: SideSpeedLines;
@@ -98,12 +91,9 @@ export class App {
   private readonly run = new RunManager();
   private readonly lanes = new LaneSystem();
   private readonly dimension = new DimensionManager();
-  private readonly useDebugTrack = parseDebugTrack();
+  private readonly difficulty = new DifficultyDirector();
   private readonly godMode = parseGodMode();
-  private readonly spawner = new ChunkSpawner({
-    manifest: CHUNK_MANIFEST,
-    empty: this.useDebugTrack,
-  });
+  private readonly spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST });
   private readonly startDistance = parseStartDistance();
   private readonly player = new PlayerController(this.run, {
     onStumble: () => this.events.emit('player.stumble', { speed: this.run.speed }),
@@ -127,7 +117,6 @@ export class App {
   });
   private readonly projectileView: ProjectileView;
   private readonly pickupView: PickupView;
-  private readonly debugTrack = new DebugTrack();
   private readonly loop: GameLoop;
   private readonly debug: DebugPanel | null;
   private firstFrameRendered = false;
@@ -141,9 +130,8 @@ export class App {
   /** 中心线在世界 x 上的位置：弯道上渲染坐标 = 中心线 + 车道偏移 */
   private readonly centerline = (z: number): number => this.spawner.centerlineX(z);
 
-  /** 当前碰撞世界：正式内容用 chunk 生成器，`?track=debug` 用 P3 调试轨道，`?god=1` 不判定障碍 */
+  /** 当前碰撞世界：正式内容用 chunk 生成器，`?god=1` 不判定障碍 */
   private get world(): CollisionWorld {
-    if (this.useDebugTrack) return this.debugTrack;
     return this.godMode ? EMPTY_WORLD : this.spawner.world;
   }
 
@@ -172,10 +160,6 @@ export class App {
     this.theme = new ThemeManager(this.scene, this.cameraRig.clippingPlanes);
     // chunk 场景（路面 / 装饰 / 障碍）随生成器变化逐帧同步
     this.chunkView = new ChunkView(this.scene.scene, this.cameraRig.clippingPlanes, this.theme.track);
-    // 临时调试轨道只渲染一次；仅 `?track=debug` 下创建
-    this.debugTrackView = this.useDebugTrack
-      ? new DebugTrackView(this.scene.scene, this.debugTrack.obstacles, this.cameraRig.clippingPlanes)
-      : null;
     this.playerView = new PlayerView(this.scene.scene);
     // P6 第二段：飞行物 / 拾取物外观；飞行物生成器作为碰撞源挂进 chunk 世界（2D 投影规则相同）
     this.projectileView = new ProjectileView(this.scene.scene, this.cameraRig.clippingPlanes);
@@ -243,7 +227,6 @@ export class App {
       flash: this.dimension.flash,
     };
     // 2D：A/B/C 三车道的横向障碍全部投影到中央 2D 道，碰撞与视觉代理共用同一套投影
-    this.debugTrack.setProjected2d(this.dimension.mode === '2d');
     this.spawner.world.setMode(this.dimension.mode);
 
     // 速度钟始终按速度曲线前进；玩家 z 由 PlayerController 推进。
@@ -264,19 +247,17 @@ export class App {
     });
     // 飞行物（P6 第二段）：生成 / 推进后把 hazard 盒交给碰撞世界；
     // 维度过渡中、受击恢复中、换维切点附近都不生成（见 ProjectileSpawner）
-    if (!this.useDebugTrack) {
-      this.projectiles.update(dt, {
-        playerZ: this.player.z,
-        playerSpeed: this.player.forwardSpeed,
-        mode: this.dimension.mode,
-        chunks: this.spawner.chunks,
-        stable:
-          this.dimension.phase === 'stable' && !this.player.isDead && !this.player.blockedBySolid,
-        stumbling: this.run.isStumbling,
-        playerLane: this.lanes.index,
-        upcomingSwitch: this.spawner.upcomingSwitch,
-      });
-    }
+    this.projectiles.update(dt, {
+      playerZ: this.player.z,
+      playerSpeed: this.player.forwardSpeed,
+      mode: this.dimension.mode,
+      chunks: this.spawner.chunks,
+      stable:
+        this.dimension.phase === 'stable' && !this.player.isDead && !this.player.blockedBySolid,
+      stumbling: this.run.isStumbling,
+      playerLane: this.lanes.index,
+      upcomingSwitch: this.spawner.upcomingSwitch,
+    });
     // 缓拍登场：镜头 / 跑道按缓入缓出曲线（中段 30%、两端回到 100%）推进，角色按脚本速度跑；
     // 角色比镜头多走的距离正好补足「切点构图 → 稳定构图」的相对位移。
     let forwardSpeedOverride: number | undefined;
@@ -298,8 +279,8 @@ export class App {
     this.currentZ = this.player.z;
     this.currentLead = this.player.lead;
 
-    // 拾取与计分（P6 第二段）：失败后不再收集、也不再得分；调试轨道（?track=debug）不出拾取物
-    if (!this.useDebugTrack && !this.player.isDead) {
+    // 拾取与计分（P6 第二段）：失败后不再收集、也不再得分
+    if (!this.player.isDead) {
       this.pickups.sync(this.spawner.chunks);
       this.pickups.update(
         {
@@ -418,6 +399,7 @@ export class App {
     );
     // 相机 / chunk 场景 / 风线跟随「角色 z + lead」；角色本体仍画在玩家 z
     this.chunkView.sync(this.spawner.chunks, this.spawner.revision);
+    // 2D 用扁平面代理呈现障碍侧视轮廓；3D 用真实几何（全宽横梁 / 侧车道障碍只在 3D 显示）
     this.chunkView.setView2d(this.view2d);
     this.chunkView.update(this.spawner.world.time);
     // 飞行物 / 拾取物外观（P6 第二段）：2D 下飞行物收拢到中道，预警换成切片内侧面的代理
@@ -427,6 +409,7 @@ export class App {
       centerline: this.centerline,
       slopeAt: (z) => this.spawner.slopeAt(z),
       time: this.viewTime,
+      playerZ: z,
     });
     this.pickupView.update(this.pickups.pickups, this.centerline, this.viewTime);
     // 主题边界吸附到玩家所在 chunk 的起点；远景层跟随相机做视差平移；
@@ -448,8 +431,6 @@ export class App {
       },
       this.centerline,
     );
-    // 2D 用扁平面代理呈现障碍侧视轮廓；3D 用真实几何（全宽横梁 / 侧车道障碍只在 3D 显示）
-    this.debugTrackView?.setView2d(this.view2d);
     this.speedLines.setOpacityFactor(windFactor);
     this.speedLines.update(cameraZ, cameraSpeed, speedRatio, frameDelta, this.centerline);
     // 2D 侧视速度线：只画在画面上部（高于角色与障碍），2D 淡入、3D 淡出
@@ -577,7 +558,8 @@ export class App {
     const stats = this.renderer.getStats();
     const plan = this.spawner.upcomingSwitch;
     const chunk = this.spawner.chunkAt(this.player.z);
-    const colliders = this.useDebugTrack ? this.debugTrack : this.spawner.world;
+    const colliders = this.spawner.world;
+    const stage = this.difficulty.stageAt(this.player.z);
     return {
       drawCalls: stats.drawCalls,
       triangles: stats.triangles,
@@ -631,6 +613,9 @@ export class App {
       chunk: chunk?.definition.id,
       theme: this.theme.label,
       themeBlend: this.theme.blend,
+      difficultyStage: stage.index,
+      densityCap: stage.maxGroups,
+      nextBreatherAt: this.difficulty.nextBreatherAt(this.player.z),
       colliders: colliders.solids.length + colliders.hazards.length,
       playerState: this.player.stateLabel,
       playerY: this.player.y,

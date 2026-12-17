@@ -4,6 +4,7 @@ import { replayPlan, solveChunk, verifyChunk } from '../../src/gameplay/chunks/C
 import type { ChunkDefinition } from '../../src/gameplay/chunks/ChunkTypes';
 import { validateChunk } from '../../src/gameplay/chunks/ChunkValidator';
 import { CHUNK_MANIFEST } from '../../src/gameplay/chunks/data';
+import { applyThemeVariant } from '../../src/gameplay/themeCycle';
 
 /** 清单里通过规则校验的 chunk */
 function manifestChunks(): ChunkDefinition[] {
@@ -30,6 +31,20 @@ describe('chunk 无头求解', () => {
       expect(verification.failures, chunk.id).toEqual([]);
     }
   });
+
+  it(
+    '主题变体（激光周期 3.0s / 2.0s、崩塌平台 7.2m / 7.8m）下仍然存在无伤路线',
+    { timeout: 120_000 },
+    () => {
+      for (const chunk of manifestChunks()) {
+        for (const themeIndex of [1, 2]) {
+          const variant = applyThemeVariant(chunk, themeIndex);
+          const verification = verifyChunk(variant);
+          expect(verification.failures, `${chunk.id} 主题 ${themeIndex}`).toEqual([]);
+        }
+      }
+    },
+  );
 
   it('求解出的动作序列交给真实 PlayerController 回放：无受击、无失败', () => {
     for (const chunk of manifestChunks()) {

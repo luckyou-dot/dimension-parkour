@@ -3,6 +3,7 @@
 > 《折界跑酷 / Dimension Dash》的 chunk JSON 格式、校验规则与当前清单。
 > P6 第一段：12 类障碍的字段、判定语义与 2D / 3D 解法定稿；格式由 `validateChunk` 强制执行，
 > 「有没有无伤路线」由 `ChunkSolver` 的无头求解验证（单测对清单逐个求解）。
+> P6 第三段：JSON 是创作内容（authored）；生成器在创建运行时实例前会按主题改写两个参数、按难度阶段取变体并用滑窗兜底（§7），不改判定类型。
 > 管线与设计取舍见 `docs/TECH_DESIGN.md` §4 / §5，数值依据见 `docs/BALANCE.md`。
 
 ---
@@ -76,6 +77,7 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 | `lane`  | `0–2` 的整数或 `null`            | 见下 | `0 / 1 / 2` 对应 `laneCenters = [+2.5, 0, −2.5]`；`null` = 横跨整条赛道 |
 | `z`     | 数值                             | ✓    | 障碍**中心**相对 chunk 起点的距离（m）                     |
 | `depth` | 正数，≤ `chunk.maxObstacleDepth`(12) | —    | 沿 z 的厚度；缺省取 `CONFIG.obstacle.depth[type]`          |
+| `stage` | `0–3` 的整数                     | —    | 最早出现的难度阶段（P6 第三段，缺省 0）；见 §7              |
 
 `lane` 的约束按类型分三种（`ObstacleDefinition.laneMode`）：
 
@@ -151,8 +153,9 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 
 | 函数                              | 用途                                                                                 |
 | --------------------------------- | ------------------------------------------------------------------------------------ |
-| `safeChunkDefinition(id, length)` | 直线、无障碍。起点（`start`，40m）、清单全部校验失败时的回退、`?track=debug` 空轨（20m） |
+| `safeChunkDefinition(id, length)` | 直线、无障碍。起点（`start`，40m）、清单全部校验失败时的回退、换维进场段（`switch-approach`，6.6m，由 `ChunkSpawner` 构造） |
 | `connectorDefinition(entrySlope)` | 回到直线的衔接段：入口斜率 = 上一段出口斜率、出口斜率 0、`dx = entrySlope × length / 2`、无障碍 |
+| `breatherDefinition()`            | 喘息段（`breather`，35m）：直线、无障碍；每 500m 段的中点（250 / 750 / 1250m…）之后放一段 |
 
 衔接段的斜率从入口线性降到 0，全程不超过入口斜率，因此不会超上限，且与上一段在边界处 C1 连续。
 
@@ -182,6 +185,25 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 
 **2d（8）**：`hop` / `slide` / `mix` / `saw` / `crumble` / `phase` / `pad` / `moving`
 
-障碍数：3d 每 chunk 4–5 个（车道错位，每条车道仍满足净距规则），2d 每 chunk 4–5 个
-（所有障碍投影到中道、无法错位，按净距规则排布）；chunk 长度 36–40m。
-两个池覆盖全部 12 类障碍（高柱只在 3D）。
+障碍数按阶段阶梯（P6 第三段）：3d 每 chunk 3 / 5 / 7 / 8 个，2d 每 chunk 3 / 4 / 4–5 / 5 个（`stage` 标签，缺省 0）；
+chunk 长度 36–40m。两个池覆盖全部 12 类障碍（高柱只在 3D）。
+
+---
+
+## 7. 运行时改写（P6 第三段）
+
+清单里的 JSON 是创作内容；`ChunkSpawner.append` 在创建运行时实例之前按 chunk 起点的距离依次做两步改写，
+之后碰撞、表现、拾取物与无头求解都用改写后的定义。
+
+1. **主题变体**（`applyThemeVariant`，按 `themeIndexAt(startZ)`）：
+   - `laser_gate` 的 `period` ×（主题周期 ÷ 2.4s）：霓虹 2.4s / 纸雕 3.0s / 水墨 2.0s；没有 `period` 的常亮激光不变。
+   - `crumble` 的 `depth`（缺省 7.5m）×（主题长度 ÷ 7.5m），钳制在 `[7.2, 7.8]`：霓虹 7.5m / 纸雕 7.2m / 水墨 7.8m。
+2. **难度阶梯与滑窗兜底**（`DifficultyDirector.thin`，按 `stageAt(startZ)`）：
+   - 只放出 `stage ≤ 当前阶段` 的障碍（缺省 0）：完整 JSON 是最难的变体，阶段 s 的变体是它的子集；
+   - 任意 100m 窗口内的障碍数不超过当前阶段上限（0–500m 6、500–1500m 9、1500–2500m 12、2500m 后 13 组），
+     超限时按「stage 标签升序 → z 由近到远」逐个尝试保留，也就是先剔除本阶段新增的障碍。
+   - 只删障碍，不改参数。
+
+子集自动合法：删障碍不会产生新的必死组合，所以完整 chunk 只需过一次 `validateChunk` 与 `verifyChunk`。
+单测对三套主题变体重新跑 `validateChunk` 与 `verifyChunk`，并对抽稀后的 chunk 跑 `verifyChunk`。
+数值与实测曲线见 `docs/BALANCE.md` §12。

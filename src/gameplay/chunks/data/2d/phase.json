@@ -4,10 +4,24 @@
   "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "phase_wall", "lane": null, "z": 5, "variant": "lower", "phase": "2d" },
-    { "type": "phase_wall", "lane": null, "z": 13.5, "variant": "upper", "phase": "2d" },
-    { "type": "moving_block", "lane": 1, "z": 21, "variant": "high", "laneTo": 0 },
-    { "type": "guardrail", "lane": 1, "z": 29.2 },
-    { "type": "low_bar", "lane": null, "z": 37.8 }
+    { "type": "spike", "lane": 1, "z": 4 },
+    {
+      "type": "phase_wall",
+      "lane": null,
+      "z": 12.7,
+      "variant": "lower",
+      "phase": "2d",
+      "stage": 1
+    },
+    {
+      "type": "phase_wall",
+      "lane": null,
+      "z": 21.3,
+      "variant": "upper",
+      "phase": "2d",
+      "stage": 2
+    },
+    { "type": "guardrail", "lane": 1, "z": 28.3 },
+    { "type": "low_bar", "lane": null, "z": 36.8 }
   ]
 }

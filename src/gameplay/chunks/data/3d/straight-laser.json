@@ -4,9 +4,12 @@
   "length": 40,
   "curve": null,
   "obstacles": [
-    { "type": "laser_gate", "lane": null, "z": 5, "period": 2.4 },
+    { "type": "laser_gate", "lane": null, "z": 5, "period": 2.4, "stage": 1 },
     { "type": "pillar", "lane": 1, "z": 13 },
-    { "type": "laser_gate", "lane": 0, "z": 20 },
+    { "type": "spike", "lane": 0, "z": 13, "stage": 3 },
+    { "type": "laser_gate", "lane": 0, "z": 20, "stage": 1 },
+    { "type": "laser_gate", "lane": 2, "z": 20, "stage": 2 },
+    { "type": "guardrail", "lane": 0, "z": 27, "stage": 2 },
     { "type": "spike", "lane": 2, "z": 27 },
     { "type": "guardrail", "lane": 1, "z": 34 }
   ]

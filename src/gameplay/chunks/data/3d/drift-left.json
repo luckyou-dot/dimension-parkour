@@ -5,9 +5,12 @@
   "curve": { "dx": -3, "entrySlope": -0.1, "exitSlope": -0.1 },
   "obstacles": [
     { "type": "gap", "lane": null, "z": 6 },
-    { "type": "laser_gate", "lane": 1, "z": 16, "period": 2.4 },
+    { "type": "laser_gate", "lane": 1, "z": 16, "period": 2.4, "stage": 1 },
+    { "type": "guardrail", "lane": 2, "z": 16, "stage": 2 },
+    { "type": "iron_frame", "lane": 0, "z": 16, "stage": 3 },
     { "type": "spike", "lane": 0, "z": 25 },
-    { "type": "pillar", "lane": 2, "z": 25 },
+    { "type": "pillar", "lane": 1, "z": 25, "stage": 2 },
+    { "type": "pillar", "lane": 2, "z": 25, "stage": 1 },
     { "type": "gap", "lane": null, "z": 35.5 }
   ]
 }

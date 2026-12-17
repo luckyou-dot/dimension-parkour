@@ -142,7 +142,7 @@ function runAt(
 }
 
 describe('飞行物：生成距离、弹速与预警', () => {
-  it('弹速自适应：距离 ∈ [35, 45]m、弹速 ∈ [20, 28] m/s、预警 ≥ 1.2s', () => {
+  it('弹速自适应：距离 ∈ [35, 50]m、弹速 ∈ [20, 28] m/s、预警 ≥ 1.4s', () => {
     const { spawnMinDistance, spawnMaxDistance, speedMin, speedMax, warnLeadTime } =
       CONFIG.projectiles;
     for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
@@ -170,9 +170,11 @@ describe('飞行物：生成距离、弹速与预警', () => {
     }
   });
 
-  it('玩家速度异常（被挡 / 失败 / 过渡脚本速度）时区间为空，不生成', () => {
-    expect(resolveLaunch(0, 0.5)).toBeNull();
+  it('玩家速度异常（过渡脚本速度）时区间为空，不生成', () => {
+    // 速度 30：下限 max(20, 35 / 1.4 − 30) = 20、上限 min(28, 50 / 1.4 − 30) = 5.71 → 空
     expect(resolveLaunch(30, 0.5)).toBeNull();
+    // 速度 40：上限 50 / 1.4 − 40 = −4.29 < 20 → 空
+    expect(resolveLaunch(40, 0.5)).toBeNull();
   });
 
   it('空旷世界里按间隔生成：起跑 60m 内不生成，三类都会出现，池不溢出', () => {
@@ -215,7 +217,7 @@ describe('飞行物：生成距离、弹速与预警', () => {
       if (projectile.z <= z) metAt = z;
     }
     expect(metAt).not.toBeNull();
-    // 会合发生在生成后 leadTime（≥ 1.2s），会合点与预警标的位置一致
+    // 会合发生在生成后 leadTime（≥ warnLeadTime），会合点与预警标的位置一致
     expect(metAt ?? 0).toBeCloseTo(MEET_Z, 0);
     expect(projectile.elapsed).toBeGreaterThanOrEqual(CONFIG.projectiles.warnLeadTime - DT);
   });
@@ -243,13 +245,25 @@ describe('飞行物：会合区安全（不与固定障碍重叠成必死组合�
 
   it('会合区（前 before / 后 after）内同车道有固定障碍时不在该车道生成', () => {
     // 障碍落在所有类型的最小区间 [MEET − 4.3, MEET + 4.7] 内：任何类型都不会选这条车道
-    const blocked = attempt([around('3d', [{ type: 'guardrail', lane: 1, z: MEET - 100 }])]);
+    const blocked = attempt([around('3d', [{ type: 'guardrail', lane: 0, z: MEET - 100 }])]);
     expect(blocked).not.toBeNull();
-    expect(blocked?.lane).not.toBe(1);
+    expect(blocked?.lane).not.toBe(0);
 
-    // 障碍在所有类型的最大区间之外：优先在玩家所在车道生成
-    const free = attempt([around('3d', [{ type: 'guardrail', lane: 1, z: MEET - 100 - 8 }])]);
-    expect(free?.lane).toBe(1);
+    // 障碍在会合区之外：三条车道都可以被选中（2026-12-16 起任意车道出导弹），玩家车道权重更高
+    const counts = [0, 0, 0];
+    for (let seed = 1; seed <= 60; seed += 1) {
+      const spawner = new ProjectileSpawner({}, seed);
+      spawner.update(
+        CONFIG.projectiles.intervalMin + 0.1,
+        contextOf(100, SPEED, '3d', [around('3d', [{ type: 'guardrail', lane: 1, z: MEET - 100 - 8 }])]),
+      );
+      const lane = spawner.slots.find((slot) => slot.active)?.lane;
+      if (lane !== undefined) counts[lane] = (counts[lane] ?? 0) + 1;
+    }
+    // 三车道都能出（玩家车道 1 权重 2，其余各 1 → 约 50% / 25% / 25%）
+    expect(counts.every((count) => count > 0)).toBe(true);
+    expect(counts[1] ?? 0).toBeGreaterThan(counts[0] ?? 0);
+    expect(counts[1] ?? 0).toBeGreaterThan(counts[2] ?? 0);
   });
 
   it('随机摆放障碍：每次生成的会合区里，同车道都没有固定障碍', () => {

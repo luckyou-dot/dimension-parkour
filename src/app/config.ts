@@ -107,8 +107,8 @@ export const CONFIG = {
     switchApproachLead: 0.6,
     /** 3D→2D 的转镜时长（s，0.85s）：相机绕角色从追尾转到侧视，放慢使旋转更柔和 */
     rotateDurationTo2d: 0.85,
-    /** 3D→2D 的登场时长（s，1.30s）：投影已固定为 2D，角色从左边缘滑到左侧 1/3 */
-    entranceDurationTo2d: 1.3,
+    /** 3D→2D 的登场时长（s，0.95s）：投影已固定为 2D，角色从左边缘滑到左侧 1/3 */
+    entranceDurationTo2d: 0.95,
     /** 2D→3D 取消转镜（0 = 切换瞬间直接进入登场，瞬时投影 / 机位切换由切点闪光遮盖） */
     rotateDurationTo3d: 0,
     /** 2D→3D 的登场时长（s，1.1s）：无转镜，相机从侧视切回追尾，角色从画面下缘追上来 */
@@ -287,10 +287,10 @@ export const CONFIG = {
      * 缓拍登场：登场中段跑道 / 镜头按当前速度的该比例推进，两端（缓入 / 缓出）平滑回到 100%；
      * 角色按脚本速度跑，在慢下来的世界里从切点构图滑入稳定构图，结束帧与稳定构图精确对齐。
      */
-    entranceSlowFactor: 0.3,
+    entranceSlowFactor: 0.2,
     /** 缓拍两端的过渡时长（s）：起点由 100% 平滑降到 slowFactor，终点平滑回到 100%，避免急刹 / 猛加速 */
-    entranceSlowRampIn: 0.22,
-    entranceSlowRampOut: 0.28,
+    entranceSlowRampIn: 0.16,
+    entranceSlowRampOut: 0.2,
     /**
      * 失败慢镜头的相机前移倍率：2D 身后约 6m、3D 追尾在角色后 10m，
      * 玩法 lead 7.5m 放大 1.2 倍即可让角色离开画面；玩法数值不变。
@@ -302,6 +302,17 @@ export const CONFIG = {
     /** 每种风格覆盖的距离 */
     segmentLength: 800,
     transitionDuration: 0.5,
+    /**
+     * 主题变体的少量参数，按 `themeIndexAt` 的序号排列（0 霓虹折纸 / 1 纸雕白昼 / 2 水墨宣纸）；
+     * 外观变体在 `render/themes/obstaclePalette.ts`。不新增判定类型，只改这两个参数。
+     * - `laserPeriod`：周期激光的周期（s）；chunk JSON 里的 `period` 按「它 ÷ `obstacle.laser.period`」等比缩放
+     * - `crumbleLength`：崩塌平台长度（m）；覆盖 chunk JSON 的 `depth`，取值必须落在 `obstacle.crumble` 的长度范围内
+     */
+    variants: [
+      { laserPeriod: 2.4, crumbleLength: 7.5 },
+      { laserPeriod: 3.0, crumbleLength: 7.2 },
+      { laserPeriod: 2.0, crumbleLength: 7.8 },
+    ],
   },
 
   score: {
@@ -316,25 +327,37 @@ export const CONFIG = {
   },
 
   difficulty: {
-    /** 障碍密度（组 / 100m）按距离分段；2500m 后封顶 5 组 */
-    densityStages: [
-      { fromDistance: 0, minGroups: 1, maxGroups: 2 },
-      { fromDistance: 500, minGroups: 2, maxGroups: 3 },
-      { fromDistance: 1500, minGroups: 3, maxGroups: 5 },
-      { fromDistance: 2500, minGroups: 5, maxGroups: 5 },
+    /**
+     * 难度阶段：按距离分段。速度全程恒定（`run.speed`），阶段只决定两件事：
+     * - **内容变体**：chunk JSON 里每个障碍有 `stage`（最早出现的阶段，缺省 0），阶段 s 只放出 `stage ≤ s` 的障碍；
+     * - **密度上限** `maxGroups`：任意 `densityWindow` 米内最多有几组障碍（1 组 = 1 个障碍占位）；2500m 后封顶，不再增加。
+     * 超限时由 `DifficultyDirector.thin` 兜底剔除，优先剔除本阶段新增的障碍。
+     */
+    stages: [
+      { fromDistance: 0, maxGroups: 6 },
+      { fromDistance: 500, maxGroups: 9 },
+      { fromDistance: 1500, maxGroups: 12 },
+      { fromDistance: 2500, maxGroups: 13 },
     ],
-    /** 每 500m 至少安排一次喘息段 */
+    /** 密度统计窗口（m）：「组 / 100m」里的 100 */
+    densityWindow: 100,
+    /** 每 500m 至少安排一次喘息段：排在 500m 整数倍之后最近的 chunk 边界（起点段算第 0 段） */
     breatherInterval: 500,
     breatherLength: 35,
   },
 
   projectiles: {
     spawnMinDistance: 35,
-    spawnMaxDistance: 45,
+    /** 生成距离上限（m）：2026-12-16 由 45 提到 50，给 `warnLeadTime: 1.4` 留出弹速可行区间 */
+    spawnMaxDistance: 50,
     speedMin: 20,
     speedMax: 28,
-    /** 预警提前量；弹速需自适应以保证该预警时长（见 docs/BALANCE.md） */
-    warnLeadTime: 1.2,
+    /**
+     * 预警提前量；弹速需自适应以保证该预警时长（见 docs/BALANCE.md）。
+     * 2026-12-16 由 1.2s 提到 1.4s（`spawnMaxDistance` 同步 45→50 保持弹速区间非空）：
+     * 可行区间 20–[min(28, 50/1.4−11=24.7)] → 20–24.7 m/s，距离 43.4–50m。
+     */
+    warnLeadTime: 1.4,
     /** 对象池容量：同时存在的飞行物上限 */
     poolSize: 4,
     /** 两次生成之间的间隔范围（s） */

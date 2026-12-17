@@ -5,9 +5,12 @@
   "curve": null,
   "obstacles": [
     { "type": "pillar", "lane": 0, "z": 5 },
-    { "type": "phase_wall", "lane": 2, "z": 12, "variant": "lower", "phase": "3d" },
-    { "type": "phase_wall", "lane": null, "z": 21, "variant": "upper", "phase": "3d" },
+    { "type": "phase_wall", "lane": 2, "z": 12, "variant": "lower", "phase": "3d", "stage": 1 },
+    { "type": "phase_wall", "lane": 1, "z": 12, "variant": "lower", "phase": "3d", "stage": 2 },
+    { "type": "phase_wall", "lane": null, "z": 21, "variant": "upper", "phase": "3d", "stage": 1 },
     { "type": "guardrail", "lane": 1, "z": 28 },
-    { "type": "spike", "lane": 0, "z": 35 }
+    { "type": "pillar", "lane": 2, "z": 28, "stage": 2 },
+    { "type": "spike", "lane": 0, "z": 35 },
+    { "type": "spike", "lane": 2, "z": 35, "stage": 3 }
   ]
 }

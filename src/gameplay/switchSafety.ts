@@ -6,7 +6,7 @@ import { obstacleHalfSpan } from './chunks/obstacles/ObstacleRegistry';
 /**
  * 换维「落地安全窗」与「切点前净空」的判定：纯函数，便于单测。
  *
- * 为什么需要：换维有约 1.25–2.30s 过渡保护，期间玩家以巡航速度前进且不判定障碍；
+ * 为什么需要：换维有约 1.25–1.95s 过渡保护，期间玩家以巡航速度前进且不判定障碍；
  * 保护结束时正前方若正好有障碍，就会「切换后落地即撞 / 掉坑」。因此净空由**构造**保证：
  * - 切点后：定案时把暂存（pending）目标模式内容里与落地安全窗相交的障碍剔除；
  * - 切点前：候选边界前「速度 × switchApproachLead」内有障碍时，在该边界补一段无障碍进场段。
@@ -32,7 +32,7 @@ export interface StagedChunk {
 
 /**
  * 某个换维方向的过渡保护时长（s）：`max(transitionInvincibleDuration, 转镜 + 登场 + 余量)`，
- * 与 `DimensionManager.beginSwitch` 的公式保持一致（3D→2D≈2.30s、2D→3D≈1.25s）。
+ * 与 `DimensionManager.beginSwitch` 的公式保持一致（3D→2D≈1.95s、2D→3D≈1.25s）。
  */
 export function switchProtectionDuration(mode: DimensionMode): number {
   const rotate =

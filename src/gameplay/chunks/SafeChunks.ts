@@ -3,13 +3,21 @@ import type { ChunkDefinition } from './ChunkTypes';
 
 /**
  * 内置兜底 chunk：直线、无障碍。
- * 用于起点、清单校验全部失败时的回退，以及 `?track=debug` 的空轨。
+ * 用于起点、清单校验全部失败时的回退。
  */
 export function safeChunkDefinition(
   id = 'builtin-safe',
   length: number = CONFIG.chunk.maxLength,
 ): ChunkDefinition {
   return { id, dimension: 'safe', length, curve: null, obstacles: [] };
+}
+
+/**
+ * 喘息段（P6 第三段）：直线、无障碍，长度取 `difficulty.breatherLength`（35m）。
+ * 生成器每 `difficulty.breatherInterval`（500m）至少放一段；它没有障碍，密度窗口因此腾出余量。
+ */
+export function breatherDefinition(): ChunkDefinition {
+  return safeChunkDefinition('breather', CONFIG.difficulty.breatherLength);
 }
 
 /**

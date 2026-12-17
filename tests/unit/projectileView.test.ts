@@ -19,11 +19,12 @@ function isMesh(node: THREE.Object3D): node is THREE.Mesh {
   return node instanceof THREE.Mesh;
 }
 
-/** 自身与到 root 为止的祖先都可见的网格 */
+/** 自身与到 root 为止的所有祖先都可见的网格（含自身隐藏的情况） */
 function visibleMeshes(root: THREE.Object3D): THREE.Mesh[] {
   const result: THREE.Mesh[] = [];
   root.traverse((node) => {
     if (!isMesh(node)) return;
+    // 自身与到 root 为止的所有祖先都可见才绘制
     let current: THREE.Object3D | null = node;
     while (current !== null && current !== root) {
       if (!current.visible) return;
@@ -46,7 +47,7 @@ interface Rig {
   update(view2d: boolean): void;
 }
 
-function rigOf(kind?: 'missile_low' | 'missile_high' | 'meteor', lane = 1): Rig {
+function rigOf(kind?: 'missile_low' | 'missile_high' | 'meteor', lane = 1, playerZ = 0): Rig {
   const spawner = new ProjectileSpawner();
   if (kind !== undefined) expect(spawner.spawn(kind, lane, LAUNCH, 0, 13.2)).not.toBeNull();
   const scene = new THREE.Scene();
@@ -58,7 +59,13 @@ function rigOf(kind?: 'missile_low' | 'missile_high' | 'meteor', lane = 1): Rig 
     scene,
     root,
     update: (view2d) =>
-      view.update(spawner.slots, { view2d, centerline: () => 0, slopeAt: () => 0, time: 0.3 }),
+      view.update(spawner.slots, {
+        view2d,
+        centerline: () => 0,
+        slopeAt: () => 0,
+        time: 0.3,
+        playerZ,
+      }),
   };
 }
 
@@ -69,28 +76,42 @@ describe('飞行物外观', () => {
     expect(visibleMeshes(rig.root)).toHaveLength(0);
   });
 
-  it('3D：按车道摆放，导弹有贴地轨迹带、陨石有落点圈；不显示 2D 代理', () => {
+  it('3D：按车道摆放，导弹有与弹体同高的激光射线、陨石有落点圈；不显示 2D 代理', () => {
     const missile = rigOf('missile_low', 0);
     missile.update(false);
     expect(missile.root.children[0]?.position.x).toBe(laneCenterAt(0));
     const in3d = visibleMeshes(missile.root);
     expect(in3d.some((mesh) => mesh.userData.part === 'proxy')).toBe(false);
-    // 轨迹带：贴地、从弹体延伸到会合点之后
+    // 导弹激光射线：与弹体中心同高（低空 lowBottom + lowHeight/2），沿导弹所在车道延伸到会合点
     const strip = missile.root.children[2];
     expect(strip?.visible).toBe(true);
-    const positions = (strip as THREE.Mesh).geometry.getAttribute('position');
-    const first = positions.getX(0);
-    const last = positions.getX(positions.count - 1);
-    // 顶点存在 Float32Array 里：贴地高度按 float32 精度比较
-    expect(positions.getY(0)).toBeCloseTo(0.03, 6);
-    expect(Math.min(first, last)).toBeCloseTo(
-      laneCenterAt(0) - (CONFIG.projectiles.missile.radius + CONFIG.player.radius),
-      6,
+    const band = (strip as THREE.Mesh).geometry.getAttribute('position');
+    const centerY = CONFIG.projectiles.missile.lowBottom + CONFIG.projectiles.missile.lowHeight / 2;
+    for (let i = 0; i < band.count; i += 1) {
+      expect(band.getY(i), '3D 轨迹带高度应等于弹体中心').toBeCloseTo(centerY, 5);
+    }
+    // 全程留在导弹所在车道（lane 0 中心 ± 半宽）：不追踪角色左右
+    const halfSpan = CONFIG.projectiles.missile.radius + CONFIG.player.radius;
+    expect(band.getX(0)).toBeCloseTo(laneCenterAt(0) - halfSpan, 5);
+    expect(band.getX(1)).toBeCloseTo(laneCenterAt(0) + halfSpan, 5);
+    expect(band.getX(band.count - 2)).toBeCloseTo(laneCenterAt(0) - halfSpan, 5);
+    expect(band.getX(band.count - 1)).toBeCloseTo(laneCenterAt(0) + halfSpan, 5);
+    // 激光红线（ray）与亮芯（rayBand）同高
+    const ray = strip?.children.find((child) => child instanceof THREE.Line);
+    expect(ray).toBeDefined();
+    const rayPositions = (ray as THREE.Line).geometry.getAttribute('position');
+    expect(rayPositions.count).toBeGreaterThan(1);
+    for (let i = 0; i < rayPositions.count; i += 1) {
+      expect(rayPositions.getY(i)).toBeCloseTo(centerY + 0.02, 5);
+    }
+    const rayBand = strip?.children.find(
+      (child) => child instanceof THREE.Mesh && child.userData.part === 'ray',
     );
-    expect(Math.max(first, last)).toBeCloseTo(
-      laneCenterAt(0) + (CONFIG.projectiles.missile.radius + CONFIG.player.radius),
-      6,
-    );
+    expect(rayBand).toBeDefined();
+    const corePositions = (rayBand as THREE.Mesh).geometry.getAttribute('position');
+    for (let i = 0; i < corePositions.count; i += 1) {
+      expect(corePositions.getY(i)).toBeCloseTo(centerY + 0.02, 5);
+    }
 
     const meteor = rigOf('meteor', 2);
     meteor.update(false);
@@ -98,23 +119,51 @@ describe('飞行物外观', () => {
     expect(meteor.root.children[2]?.visible).toBe(false);
     expect(meteor.root.children[3]?.visible).toBe(true);
     expect(meteor.root.children[4]?.visible).toBe(false);
-    expect(meteor.root.children[5]?.visible).toBe(false);
   });
 
-  it('2D：飞行物收拢到中道，预警换成切片内侧面的代理（带白色描边）', () => {
+  it('2D：收拢中道，代理带白色描边；导弹有一条与本体同高的独立红线一路射到角色身上', () => {
     for (const kind of ['missile_low', 'missile_high', 'meteor'] as const) {
-      const rig = rigOf(kind, 0);
+      const rig = rigOf(kind, 0, 0);
       rig.update(true);
       // 弹体 / 陨石画在中道（碰撞盒在 2D 下也投影到中道）
       expect(rig.root.children[0]?.position.x, kind).toBe(0);
       // 3D 预警（轨迹带 / 落点圈）隐藏
       expect(rig.root.children[2]?.visible, kind).toBe(false);
       expect(rig.root.children[3]?.visible, kind).toBe(false);
-      const proxies = visibleMeshes(rig.root).filter((mesh) => mesh.userData.part === 'proxy');
+      const proxies = visibleMeshes(rig.root).filter(
+        (mesh) =>
+          mesh.userData.part === 'proxy' &&
+          (mesh.parent === rig.root || mesh.parent?.userData.part === 'proxy'),
+      );
       expect(proxies.length, kind).toBeGreaterThan(0);
       for (const proxy of proxies) {
-        expect(hasOutline(proxy), `${kind} 的 2D 代理缺白色描边`).toBe(true);
-        expect(proxy.position.x).toBeCloseTo(CONFIG.world.sliceHalfWidth - 0.05, 9);
+        if (proxy.userData.part === 'proxy' && proxy.parent === rig.root) {
+          expect(hasOutline(proxy), `${kind} 的 2D 代理缺白色描边`).toBe(true);
+          expect(proxy.position.x).toBeCloseTo(CONFIG.world.sliceHalfWidth - 0.05, 9);
+        }
+      }
+      // 2D 独立红线 + 红点：导弹有、陨石没有（root.children: 0 group / 1 shock / 2 strip /
+      // 3 ring / 4 proxyBand / 5 proxyRay / 6 proxyDot / 7 proxyLanding）
+      const ray = rig.root.children[5] as THREE.Mesh;
+      const dot = rig.root.children[6] as THREE.Mesh;
+      const centerY =
+        kind === 'missile_high'
+          ? CONFIG.projectiles.missile.highBottom + CONFIG.projectiles.missile.highHeight / 2
+          : CONFIG.projectiles.missile.lowBottom + CONFIG.projectiles.missile.lowHeight / 2;
+      if (kind === 'meteor') {
+        expect(ray.visible, kind).toBe(false);
+        expect(dot.visible, kind).toBe(false);
+      } else {
+        expect(ray.visible, kind).toBe(true);
+        expect(ray.position.y, `${kind} 2D 红线高度应等于弹体中心`).toBeCloseTo(centerY, 5);
+        // 射线一路射到角色（playerZ = 0）：长度 = 0 − z（负 = 朝玩家方向），末端在角色 z
+        const z = rig.spawner.slots[0]?.z ?? 0;
+        expect(ray.scale.x, kind).toBeCloseTo(-z, 4);
+        expect(ray.position.z, kind).toBeCloseTo(z / 2, 4);
+        // 红点：落在角色身上（playerZ = 0）、高度同弹体中心
+        expect(dot.visible, kind).toBe(true);
+        expect(dot.position.y, `${kind} 2D 红点高度应等于弹体中心`).toBeCloseTo(centerY, 5);
+        expect(dot.position.z, kind).toBeCloseTo(0, 5);
       }
     }
   });

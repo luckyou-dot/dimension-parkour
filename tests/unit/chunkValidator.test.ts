@@ -172,4 +172,29 @@ describe('chunk 校验器', () => {
     );
     expect(result.ok).toBe(true);
   });
+
+  it('难度阶梯 stage：缺省不写，越界 / 非整数被拒绝', () => {
+    const result = validateChunk(
+      raw({
+        ...valid3d(),
+        obstacles: [
+          { type: 'pillar', lane: 0, z: 10 },
+          { type: 'low_bar', lane: null, z: 22, stage: 2 },
+        ],
+      }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.chunk.obstacles[0]?.stage).toBeUndefined();
+    expect(result.chunk.obstacles[1]?.stage).toBe(2);
+
+    const maxStage = CONFIG.difficulty.stages.length - 1;
+    const message = `test.json: obstacles[0].stage 必须是 0–${maxStage} 的整数`;
+    for (const stage of [maxStage + 1, -1, 1.5, '1']) {
+      expect(
+        errorsOf({ ...valid3d(), obstacles: [{ type: 'pillar', lane: 0, z: 10, stage }] }),
+        String(stage),
+      ).toContain(message);
+    }
+  });
 });

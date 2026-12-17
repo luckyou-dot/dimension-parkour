@@ -2,14 +2,23 @@ import * as THREE from 'three';
 import { CONFIG } from '../app/config';
 import { createRng, randomRange } from '../core/rng';
 import type { ChunkRuntime } from '../gameplay/chunks/ChunkRuntime';
+import { themeIndexAt } from '../gameplay/themeCycle';
 import type { TrackMaterials } from './ThemeManager';
 import { ObstacleViewFactory, type ObstacleView } from './ObstacleView';
 import { themeAt } from './themes';
-import { themeIndexAt } from './themes/themeCycle';
 import type { ThemeDefinition } from './themes/types';
 
-/** 渲染槽位数：覆盖「身后 40m + 前方 190m」内最短 20m 的 chunk（最多 12 个），留余量 */
-const SLOT_COUNT = 16;
+/**
+ * 渲染槽位数：必须不小于任意时刻可能同时激活的 chunk 数，否则两个 chunk 会落到同一个
+ * 槽位（`index % SLOT_COUNT` 冲突），后 sync 的那个会把前一个的障碍和路面覆盖掉。
+ * 存活范围 = 前方 `chunk.lookAheadDistance` + 身后 `chunk.recycleBehindDistance`，最短 chunk
+ * 是 `chunk.minLength`；再加 2 段余量（进场段 / 喘息段等内置 chunk 更短）。
+ */
+const SLOT_COUNT =
+  Math.ceil(
+    (CONFIG.chunk.lookAheadDistance + CONFIG.chunk.recycleBehindDistance) /
+      CONFIG.chunk.minLength,
+  ) + 2;
 const SEGMENTS = Math.ceil(CONFIG.chunk.maxLength / CONFIG.chunk.sampleStep);
 const ROWS = SEGMENTS + 1;
 
@@ -57,7 +66,7 @@ interface Slot {
 }
 
 /**
- * chunk 场景视图：按 `chunk.index % SLOT_COUNT` 复用槽位，
+ * chunk 场景视图：按 `chunk.index % SLOT_COUNT` 复用槽位，冲突时线性探查到空闲槽位；
  * 每个槽位是一段沿中心线铺设的路面 ribbon（顶面 + 两侧地板侧壁 + 两条边线 + 路面细节 overlay）
  * 加实例化的车道虚线 / 速度带 / 边柱 / 路侧元素；障碍由 `ObstacleViewFactory` 创建。
  *
@@ -138,18 +147,51 @@ export class ChunkView {
     scene.add(this.root);
   }
 
-  /** chunk 集合变化时（`spawner.revision` 变化）重建对应槽位 */
-  sync(chunks: readonly ChunkRuntime[], revision: number): void {
-    if (revision === this.revision) return;
+  /**
+   * chunk 集合变化时（`spawner.revision` 变化）按差异更新槽位：
+   * 不再「先全部隐藏、再逐个打开」——那会在每次生成 / 回收的那一帧把在场障碍整屏闪掉，
+   * 而且槽位不够时后 sync 的 chunk 会覆盖前一个（障碍与路面一起消失）。
+   * 这里只隐藏真正被回收的旧槽位，重复 chunk 不会重写。
+   * 返回本次被隐藏 / 重写的槽位数（正常为 0；> 0 说明有旧 chunk 被回收）。
+   */
+  sync(chunks: readonly ChunkRuntime[], revision: number): number {
+    if (revision === this.revision) return 0;
     this.revision = revision;
 
-    for (const slot of this.slots) slot.group.visible = false;
+    // 当前帧占用表：槽位 → 本帧的 chunk；同槽位冲突时保留较靠前（贴近玩家）的 chunk
+    const occupied = new Map<number, ChunkRuntime>();
     for (const chunk of chunks) {
-      const slot = this.slots[chunk.index % SLOT_COUNT];
+      let slot = chunk.index % this.slots.length;
+      let guard = 0;
+      // 冲突时线性探查到空闲槽位；槽位表不小于最大同时激活数，正常不会探测失败
+      while (occupied.has(slot) && guard < this.slots.length) {
+        slot = (slot + 1) % this.slots.length;
+        guard += 1;
+      }
+      if (guard >= this.slots.length) continue;
+      occupied.set(slot, chunk);
+    }
+
+    let hidden = 0;
+    for (let i = 0; i < this.slots.length; i += 1) {
+      const slot = this.slots[i];
       if (slot === undefined) continue;
-      if (slot.chunkIndex !== chunk.index) this.assign(slot, chunk);
+      const chunk = occupied.get(i);
+      if (chunk === undefined) {
+        if (slot.chunkIndex !== -1) {
+          slot.group.visible = false;
+          slot.chunkIndex = -1;
+          hidden += 1;
+        }
+        continue;
+      }
+      if (slot.chunkIndex !== chunk.index) {
+        if (slot.chunkIndex !== -1) hidden += 1;
+        this.assign(slot, chunk);
+      }
       slot.group.visible = true;
     }
+    return hidden;
   }
 
   setView2d(value: boolean): void {
@@ -207,7 +249,7 @@ export class ChunkView {
     const dimension = chunk.definition.dimension === '2d' ? '2d' : '3d';
     for (const obstacle of chunk.obstacles) {
       // 2D 段的障碍在 3D 视图里居中显示（切过去之后它们全部投影到中道），不按车道、不横移
-      const visual = this.factory.create(obstacle, dimension, dimension === '2d');
+      const visual = this.factory.create(obstacle, dimension, theme.id, dimension === '2d');
       // 障碍放在「中心线 + 车道偏移」处并绕 Y 旋转中心线切线角，碰撞中心与显示严格对齐
       visual.root.position.set(chunk.centerX(obstacle.z), 0, obstacle.z);
       visual.root.rotation.y = Math.atan(chunk.slopeAt(obstacle.z));

@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { CONFIG } from '../app/config';
 import { lerp } from '../core/math';
 import type { GameScene } from './SceneBuilder';
+import { themeBlendAt, themeIndexAt } from '../gameplay/themeCycle';
 import { THEMES, themeAt } from './themes';
-import { themeBlendAt, themeIndexAt } from './themes/themeCycle';
 import { BACKDROP_LENGTH, type BackdropLayer } from './themes/types';
 
 /**

@@ -1,6 +1,7 @@
 import { CONFIG } from '../../app/config';
 import type { DimensionMode } from '../../core/collision/layers';
 import { createRng, randomInt, randomPick, type Rng } from '../../core/rng';
+import { DifficultyDirector } from '../DifficultyDirector';
 import {
   computeSwitchApproachLength,
   computeSwitchSafetyWindowLength,
@@ -8,11 +9,12 @@ import {
   hasObstacleInRange,
   type StagedChunk,
 } from '../switchSafety';
+import { applyThemeVariant, themeIndexAt } from '../themeCycle';
 import { createChunkRuntime, type ChunkRuntime } from './ChunkRuntime';
 import type { ChunkDefinition, ChunkManifest, RawChunk } from './ChunkTypes';
 import { validateChunk } from './ChunkValidator';
 import { ChunkWorld } from './ChunkWorld';
-import { connectorDefinition, safeChunkDefinition } from './SafeChunks';
+import { breatherDefinition, connectorDefinition, safeChunkDefinition } from './SafeChunks';
 
 const DEFAULT_SEED = 20261213;
 /** 单次 update 的生成步数上限（正常情况下 190m / 20m ≈ 10 步 + 衔接 / 进场 / 暂存） */
@@ -34,8 +36,6 @@ export interface SwitchPlan {
 export interface ChunkSpawnerOptions {
   readonly manifest: ChunkManifest;
   readonly seed?: number;
-  /** 调试空轨：只生成无障碍直线 chunk，碰撞仍由调试轨道提供 */
-  readonly empty?: boolean;
 }
 
 /**
@@ -54,6 +54,11 @@ export interface ChunkSpawnerOptions {
  *    - 否则直接定案：用**目标模式**暂存覆盖落地安全窗的 chunk，剔除窗内的障碍后提交，
  *      记录切点。
  *
+ * 每个 chunk 在提交前经过两道按距离决定的改写（都不改变判定类型）：
+ * - **主题变体**（`themeCycle.applyThemeVariant`）：激光周期 / 崩塌平台长度按 chunk 所属主题取值；
+ * - **难度阶梯与密度兜底**（`DifficultyDirector.thin`）：只放出 `stage ≤ 当前阶段` 的障碍，并保证任意 100m 内不超上限。
+ * 此外每 500m（500、1000、1500m…）放一段无障碍的喘息段；起点段算第 0 段。
+ *
  * 同一随机种子下，生成事件序列（补 chunk / 暂存 / 提交）与玩家推进节奏无关，可重放。
  */
 export class ChunkSpawner {
@@ -61,8 +66,8 @@ export class ChunkSpawner {
   public readonly world = new ChunkWorld();
 
   private readonly pools: Readonly<Record<DimensionMode, readonly ChunkDefinition[]>>;
-  private readonly empty: boolean;
   private readonly seed: number;
+  private readonly difficulty = new DifficultyDirector();
 
   private rng: Rng;
   private active: ChunkRuntime[] = [];
@@ -80,9 +85,12 @@ export class ChunkSpawner {
   /** 本次排期是否已追加过切点前进场段：进场段本身无障碍，因此最多推迟一次 */
   private approachAdded = false;
   private deferred = false;
+  /** 已保留障碍的世界 z：难度抽稀的滑窗统计 */
+  private densityHistory: number[] = [];
+  /** 下一次喘息段的起点距离（m） */
+  private nextBreatherAt = 0;
 
   constructor(options: ChunkSpawnerOptions) {
-    this.empty = options.empty ?? false;
     this.seed = options.seed ?? DEFAULT_SEED;
     this.pools = {
       '3d': this.loadPool(options.manifest['3d']),
@@ -120,6 +128,8 @@ export class ChunkSpawner {
     this.pendingInterval = this.drawInterval();
     this.approachAdded = false;
     this.deferred = false;
+    this.densityHistory = [];
+    this.nextBreatherAt = this.difficulty.nextBreatherAt(startDistance);
     this.world.reset();
     // 起点：一段无障碍直线，给玩家起跑反应时间
     this.append(safeChunkDefinition('start'));
@@ -134,7 +144,7 @@ export class ChunkSpawner {
       const frontier = this.frontierZ();
       if (frontier < this.anchor + this.pendingInterval) {
         if (frontier >= horizon) return;
-        this.append(this.pick(this.mode, this.slope, this.lastId));
+        this.append(this.draw(this.mode, this.slope, this.lastId, frontier));
         continue;
       }
       this.resolveCandidate(frontier);
@@ -212,9 +222,26 @@ export class ChunkSpawner {
     return this.active[this.active.length - 1]?.endX ?? 0;
   }
 
+  /**
+   * 前沿之后该放什么：到喘息段排期点（500m 整数倍）时放喘息段，否则从当前模式的池里选一个。
+   * 喘息段必须直线：前沿还在弯道上时先补一段回到直线的衔接 chunk（它本身也是无障碍的）。
+   */
+  private draw(
+    mode: DimensionMode,
+    slope: number,
+    lastId: string,
+    startZ: number,
+  ): ChunkDefinition {
+    if (startZ >= this.nextBreatherAt) {
+      if (slope !== 0) return connectorDefinition(slope);
+      this.nextBreatherAt = this.difficulty.nextBreatherAt(startZ);
+      return breatherDefinition();
+    }
+    return this.pick(mode, slope, lastId);
+  }
+
   /** 选一个入口斜率与前沿匹配的 chunk；池里没有匹配项时用衔接 chunk 回到直线 */
   private pick(mode: DimensionMode, slope: number, lastId: string): ChunkDefinition {
-    if (this.empty) return safeChunkDefinition('debug-empty', CONFIG.chunk.minLength);
     const candidates = this.pools[mode].filter(
       (definition) => (definition.curve?.entrySlope ?? 0) === slope,
     );
@@ -224,12 +251,11 @@ export class ChunkSpawner {
   }
 
   private append(definition: ChunkDefinition): ChunkRuntime {
-    const runtime = createChunkRuntime(
-      definition,
-      this.nextIndex,
-      this.frontierZ(),
-      this.frontierX(),
-    );
+    const startZ = this.frontierZ();
+    // 主题变体（激光周期 / 崩塌平台长度）→ 难度阶梯与密度兜底，之后才创建运行时实例
+    const themed = applyThemeVariant(definition, themeIndexAt(startZ));
+    const thinned = this.difficulty.thin(themed, startZ, this.densityHistory);
+    const runtime = createChunkRuntime(thinned, this.nextIndex, startZ, this.frontierX());
     this.nextIndex += 1;
     this.active.push(runtime);
     this.slope = runtime.exitSlope;
@@ -314,7 +340,7 @@ export class ChunkSpawner {
     let slope = this.slope;
     let lastId = this.lastId;
     while (startZ < needed) {
-      const definition = this.pick(mode, slope, lastId);
+      const definition = this.draw(mode, slope, lastId, startZ);
       staged.push({ definition, startZ });
       startZ += definition.length;
       slope = definition.curve?.exitSlope ?? 0;

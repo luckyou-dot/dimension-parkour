@@ -254,8 +254,9 @@ describe('ChunkSpawner', () => {
   it('切点前有障碍：追加等长无障碍进场段，切点落在其末端且记为 deferred（最多推迟一次）', () => {
     // 每个 chunk 的障碍都在出口前 3m：任何候选边界前净空都不足
     const spawner = new ChunkSpawner({ manifest: probeManifest(20, 17), seed: SEED });
-    const observed = advance(spawner, 0, 600, 5);
-    expect(observed.length).toBeGreaterThan(3);
+    // 只看 500m 喘息段之前的切点：候选边界落在喘息段末端时前净空本来就够，不需要进场段
+    const observed = advance(spawner, 0, 450, 5).filter((item) => item.plan.distance < 480);
+    expect(observed.length).toBeGreaterThan(2);
 
     for (const item of observed) {
       expect(item.plan.adjustment).toBe('deferred');
@@ -334,20 +335,5 @@ describe('ChunkSpawner', () => {
       const fullWidth = box.maxX - box.minX >= CONFIG.world.trackWidth - 0.01;
       expect(fullWidth || (box.minX === -half && box.maxX === half)).toBe(true);
     }
-  });
-
-  it('调试空轨：20m 无障碍直线 chunk，边界保持 20m 整数倍', () => {
-    const spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST, seed: SEED, empty: true });
-    advance(spawner, 0, 600, 10);
-    expect(spawner.chunks.length).toBeGreaterThan(5);
-    for (const chunk of spawner.chunks) {
-      expect(chunk.definition.obstacles).toHaveLength(0);
-      expect(chunk.endZ - chunk.startZ).toBe(CONFIG.chunk.minLength);
-      expect(chunk.startZ % CONFIG.chunk.minLength).toBe(0);
-      expect(chunk.centerX(chunk.startZ)).toBe(0);
-    }
-    expect(spawner.world.solids).toHaveLength(0);
-    expect(spawner.world.hazards).toHaveLength(0);
-    expect(spawner.upcomingSwitch).not.toBeNull();
   });
 });

@@ -124,7 +124,7 @@ describe('DimensionManager 模式与两段式阶段', () => {
     expect(manager.isProtected).toBe(true);
 
     const protection = protectionOf(ROTATE_2D, ENTRANCE_2D);
-    expect(protection).toBeCloseTo(2.3, 12);
+    expect(protection).toBeCloseTo(1.95, 12);
     manager.update(protection - (ROTATE_2D + ENTRANCE_2D));
     expect(manager.isProtected).toBe(false);
     expect(manager.obstacleChecksEnabled).toBe(true);
