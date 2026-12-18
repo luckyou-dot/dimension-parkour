@@ -1,8 +1,15 @@
 :root {
-  --color-bg: #070b16;
-  --color-text: #f4f7ff;
-  --color-accent: #37f5d4;
-  --color-danger: #ff3b30;
+  /* 纸雕白昼主题（P7 画质升级）：米白纸面 + 墨色文字 + 朱红 / 藏青点缀 */
+  --color-bg: #f3ead8;
+  --color-text: #2b2118;
+  --color-ink-soft: rgb(43 33 24 / 62%);
+  --color-ink-faint: rgb(43 33 24 / 42%);
+  --color-accent: #c2452d;
+  --color-accent-2: #2f5d8a;
+  --color-danger: #b3261e;
+  --paper-card: rgb(255 251 243 / 86%);
+  --paper-border: rgb(43 33 24 / 16%);
+  --paper-shadow: 0 12px 32px rgb(70 45 20 / 18%);
   --font-sans:
     system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC',
     sans-serif;
@@ -61,19 +68,39 @@ body {
 
 .loading-screen,
 .unsupported-screen {
-  background: var(--color-bg);
+  background:
+    radial-gradient(circle at 50% 38%, rgb(255 255 255 / 55%), transparent 58%),
+    linear-gradient(180deg, #a9cfe2 0%, #dbeadf 46%, #f3ead8 100%);
+}
+
+.loading-screen h1,
+.unsupported-screen h1 {
+  margin: 0;
+  font-size: clamp(40px, 7vw, 72px);
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-indent: 0.22em;
+  color: #2b2118;
+  text-shadow: 0 2px 0 rgb(255 255 255 / 65%);
 }
 
 .loading-subtitle {
   margin: 0;
   letter-spacing: 0.3em;
-  color: var(--color-accent);
+  color: var(--color-accent-2);
+  font-weight: 650;
   text-transform: uppercase;
 }
 
 .loading-hint {
   margin: 24px 0 0;
+  letter-spacing: 0.12em;
   opacity: 0.7;
+}
+
+.unsupported-screen p {
+  max-width: 520px;
+  line-height: 1.8;
 }
 
 /* 暂停 / 结算 / 主菜单 / 外观 / 说明 / 设置的样式在 screens.css（P7） */
@@ -87,7 +114,7 @@ body {
   margin: 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: rgb(0 0 0 / 60%);
+  background: rgb(0 0 0 / 62%);
   color: #d7f9f2;
   font:
     12px/1.5 var(--font-mono),

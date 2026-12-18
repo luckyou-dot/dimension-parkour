@@ -23,7 +23,7 @@ const CHUNK_JSON = 0x4e4f534a; // "JSON"
 const CHUNK_BIN = 0x004e4942; // "BIN\0"
 
 const MODELS_DIR = join(process.cwd(), 'public', 'assets', 'models');
-const EXPECTED = ['prism', 'anchor', 'wisp'];
+const EXPECTED = ['prism'];
 
 const HEIGHT_MIN = 1.4;
 const HEIGHT_MAX = 2.3;

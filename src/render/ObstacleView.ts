@@ -126,6 +126,14 @@ export class ObstacleViewFactory {
     const style = this.styleOf(dimension, theme);
     const root = new THREE.Group();
     const built = this.build(root, style, obstacle, centered);
+    // 实时阴影（P7 画质升级）：3D 真实几何投射 / 接收阴影；贴地洞面与 2D 代理不投影
+    root.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      const part = node.userData.part as string | undefined;
+      if (part !== 'real' || node.material === style.hole) return;
+      node.castShadow = true;
+      node.receiveShadow = true;
+    });
     const applyVisibility =
       built.setView2d ??
       ((value: boolean): void => {

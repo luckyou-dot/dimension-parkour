@@ -299,20 +299,16 @@ export const CONFIG = {
   },
 
   theme: {
-    /** 每种风格覆盖的距离 */
-    segmentLength: 800,
-    transitionDuration: 0.5,
     /**
-     * 主题变体的少量参数，按 `themeIndexAt` 的序号排列（0 霓虹折纸 / 1 纸雕白昼 / 2 水墨宣纸）；
-     * 外观变体在 `render/themes/obstaclePalette.ts`。不新增判定类型，只改这两个参数。
-     * - `laserPeriod`：周期激光的周期（s）；chunk JSON 里的 `period` 按「它 ÷ `obstacle.laser.period`」等比缩放
+     * 纸雕白昼（唯一主题，2026-12-17 起霓虹折纸 / 水墨宣纸两套主题已删除）的障碍参数变体：
+     * 不新增判定类型，只改这两个参数（外观变体在 `render/themes/obstaclePalette.ts`）。
+     * - `laserPeriod`：周期激光的周期（s）；chunk JSON 里的 `period` 按「它 ÷ `obstacle.laser.period`」等比缩放，常亮激光保持常亮
      * - `crumbleLength`：崩塌平台长度（m）；覆盖 chunk JSON 的 `depth`，取值必须落在 `obstacle.crumble` 的长度范围内
      */
-    variants: [
-      { laserPeriod: 2.4, crumbleLength: 7.5 },
-      { laserPeriod: 3.0, crumbleLength: 7.2 },
-      { laserPeriod: 2.0, crumbleLength: 7.8 },
-    ],
+    variant: {
+      laserPeriod: 3.0,
+      crumbleLength: 7.2,
+    },
   },
 
   score: {

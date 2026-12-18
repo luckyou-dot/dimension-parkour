@@ -4,17 +4,32 @@ import type { Pickup } from '../gameplay/pickups/PickupManager';
 /** 实例化容量：激活 chunk（≤ 16 个）里金币 / 星星的上限 */
 const COIN_CAPACITY = 512;
 const STAR_CAPACITY = 64;
-const COIN_RADIUS = 0.3;
+/** 星星的外径缩放（金币车削轮廓的外径已是 0.3） */
 const STAR_RADIUS = 0.48;
 /** 自转速度（rad/s）与上下浮动幅度（m） */
 const SPIN_SPEED = 3.2;
 const BOB_AMPLITUDE = 0.06;
 
-/** 五角星轮廓：外径 1、内径 0.45，位于 XY 平面 */
+/** 金币：车削出的带圆边硬币（轴向 +Z），比圆柱更立体，泛光下边缘有高光 */
+function createCoinGeometry(): THREE.BufferGeometry {
+  const profile = [
+    new THREE.Vector2(0, 0.055),
+    new THREE.Vector2(0.24, 0.055),
+    new THREE.Vector2(0.3, 0.03),
+    new THREE.Vector2(0.3, -0.03),
+    new THREE.Vector2(0.24, -0.055),
+    new THREE.Vector2(0, -0.055),
+  ];
+  const geometry = new THREE.LatheGeometry(profile, 24);
+  geometry.rotateX(Math.PI / 2);
+  return geometry;
+}
+
+/** 五角星：带倒角的立体星（外径 1、内径 0.47，正面朝 +Z） */
 function createStarGeometry(): THREE.BufferGeometry {
   const shape = new THREE.Shape();
   for (let i = 0; i < 10; i += 1) {
-    const radius = i % 2 === 0 ? 1 : 0.45;
+    const radius = i % 2 === 0 ? 1 : 0.47;
     const angle = (i / 10) * Math.PI * 2 + Math.PI / 2;
     const x = Math.cos(angle) * radius;
     const y = Math.sin(angle) * radius;
@@ -22,11 +37,21 @@ function createStarGeometry(): THREE.BufferGeometry {
     else shape.lineTo(x, y);
   }
   shape.closePath();
-  return new THREE.ShapeGeometry(shape);
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.16,
+    bevelEnabled: true,
+    bevelThickness: 0.05,
+    bevelSize: 0.05,
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+  geometry.translate(0, 0, -0.08);
+  return geometry;
 }
 
 /**
- * 金币 / 星星外观：两个实例化网格（硬币绕竖轴自转，星星是自转的五角星）。
+ * 金币 / 星星外观（P7 画质升级：立体造型 + 自发光材质，泛光下更醒目）：
+ * 两个实例化网格（硬币绕竖轴自转并轻微脉动，星星是自转的立体五角星）。
  * 每帧按拾取物列表重写实例矩阵；已收集的不再绘制。不参与任何判定。
  */
 export class PickupView {
@@ -35,23 +60,28 @@ export class PickupView {
   private readonly dummy = new THREE.Object3D();
 
   constructor(scene: THREE.Scene, clipPlanes: THREE.Plane[]) {
-    const coinGeometry = new THREE.CylinderGeometry(COIN_RADIUS, COIN_RADIUS, 0.08, 20).rotateX(
-      Math.PI / 2,
-    );
-    const coinMaterial = new THREE.MeshBasicMaterial({
-      color: 0xffd23f,
+    const coinMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffce3a,
+      emissive: 0xffb300,
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+      metalness: 0.45,
       clippingPlanes: clipPlanes,
     });
-    const starMaterial = new THREE.MeshBasicMaterial({
-      color: 0xa8f9ff,
-      side: THREE.DoubleSide,
+    const starMaterial = new THREE.MeshStandardMaterial({
+      color: 0x9be9ff,
+      emissive: 0x4fd6ff,
+      emissiveIntensity: 0.7,
+      roughness: 0.3,
+      metalness: 0.2,
       clippingPlanes: clipPlanes,
     });
-    this.coins = new THREE.InstancedMesh(coinGeometry, coinMaterial, COIN_CAPACITY);
+    this.coins = new THREE.InstancedMesh(createCoinGeometry(), coinMaterial, COIN_CAPACITY);
     this.stars = new THREE.InstancedMesh(createStarGeometry(), starMaterial, STAR_CAPACITY);
     for (const mesh of [this.coins, this.stars]) {
       mesh.count = 0;
       mesh.frustumCulled = false;
+      mesh.castShadow = true;
       scene.add(mesh);
     }
   }
@@ -67,9 +97,10 @@ export class PickupView {
       const index = isStar ? stars : coins;
       if (index >= (isStar ? STAR_CAPACITY : COIN_CAPACITY)) continue;
       const bob = Math.sin(time * 3 + pickup.z * 0.6) * BOB_AMPLITUDE;
+      const pulse = 1 + Math.sin(time * 4.2 + pickup.z * 0.9) * 0.05;
       dummy.position.set(centerline(pickup.z) + pickup.x, pickup.y + bob, pickup.z);
       dummy.rotation.set(0, time * SPIN_SPEED + pickup.z * 0.35, 0);
-      dummy.scale.setScalar(isStar ? STAR_RADIUS : 1);
+      dummy.scale.setScalar((isStar ? STAR_RADIUS : 1) * pulse);
       dummy.updateMatrix();
       if (isStar) {
         this.stars.setMatrixAt(index, dummy.matrix);

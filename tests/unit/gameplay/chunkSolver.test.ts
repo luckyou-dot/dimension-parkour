@@ -4,7 +4,7 @@ import { replayPlan, solveChunk, verifyChunk } from '../../../src/gameplay/chunk
 import type { ChunkDefinition } from '../../../src/gameplay/chunks/ChunkTypes';
 import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
 import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
-import { applyThemeVariant } from '../../../src/gameplay/themeCycle';
+import { applyThemeVariant } from '../../../src/gameplay/themeVariant';
 
 /** 清单里通过规则校验的 chunk */
 function manifestChunks(): ChunkDefinition[] {
@@ -33,15 +33,13 @@ describe('chunk 无头求解', () => {
   });
 
   it(
-    '主题变体（激光周期 3.0s / 2.0s、崩塌平台 7.2m / 7.8m）下仍然存在无伤路线',
+    '主题变体（纸雕白昼：激光周期 3.0s、崩塌平台 7.2m）下仍然存在无伤路线',
     { timeout: 120_000 },
     () => {
       for (const chunk of manifestChunks()) {
-        for (const themeIndex of [1, 2]) {
-          const variant = applyThemeVariant(chunk, themeIndex);
-          const verification = verifyChunk(variant);
-          expect(verification.failures, `${chunk.id} 主题 ${themeIndex}`).toEqual([]);
-        }
+        const variant = applyThemeVariant(chunk);
+        const verification = verifyChunk(variant);
+        expect(verification.failures, `${chunk.id} 纸雕白昼变体`).toEqual([]);
       }
     },
   );

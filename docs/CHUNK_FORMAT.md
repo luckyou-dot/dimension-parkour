@@ -195,9 +195,9 @@ chunk 长度 36–40m。两个池覆盖全部 12 类障碍（高柱只在 3D）�
 清单里的 JSON 是创作内容；`ChunkSpawner.append` 在创建运行时实例之前按 chunk 起点的距离依次做两步改写，
 之后碰撞、表现、拾取物与无头求解都用改写后的定义。
 
-1. **主题变体**（`applyThemeVariant`，按 `themeIndexAt(startZ)`）：
-   - `laser_gate` 的 `period` ×（主题周期 ÷ 2.4s）：霓虹 2.4s / 纸雕 3.0s / 水墨 2.0s；没有 `period` 的常亮激光不变。
-   - `crumble` 的 `depth`（缺省 7.5m）×（主题长度 ÷ 7.5m），钳制在 `[7.2, 7.8]`：霓虹 7.5m / 纸雕 7.2m / 水墨 7.8m。
+1. **主题变体**（`applyThemeVariant`，2026-12-17 起只有纸雕白昼一套参数）：
+   - `laser_gate` 的 `period` ×（`CONFIG.theme.variant.laserPeriod` 3.0s ÷ 2.4s）；没有 `period` 的常亮激光不变。
+   - `crumble` 的 `depth`（缺省 7.5m）×（`crumbleLength` 7.2m ÷ 7.5m），钳制在 `[7.2, 7.8]`。
 2. **难度阶梯与滑窗兜底**（`DifficultyDirector.thin`，按 `stageAt(startZ)`）：
    - 只放出 `stage ≤ 当前阶段` 的障碍（缺省 0）：完整 JSON 是最难的变体，阶段 s 的变体是它的子集；
    - 任意 100m 窗口内的障碍数不超过当前阶段上限（0–500m 6、500–1500m 9、1500–2500m 12、2500m 后 13 组），

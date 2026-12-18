@@ -84,19 +84,19 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 ### 3.3 StateMachine（P7 已落码）
 
 `src/app/StateMachine.ts`（纯类，不依赖 DOM / three，可单测）：把 `App` 原来的 `paused` / `resultsShown` 布尔收编为
-显式状态：`boot → menu → appearance → playing → paused → results`，另加 `settings` / `howto` 两个覆盖页。
+显式状态：`boot → menu → playing → paused → results`，另加 `settings` / `howto` 两个覆盖页。
+（2026-12-18 单外观后移除 `appearance` 状态与外观选择界面；主菜单不再有外观选择入口。）
 
 - 转移表（非法流转抛 `StateTransitionError` 且不改状态，绝不静默卡死）：
   - `boot → menu`
-  - `menu → appearance | howto | settings | playing`
-  - `appearance → menu | playing`
+  - `menu → howto | settings | playing`
   - `playing ↔ paused`（Esc）；`paused → playing`（继续 / 重开）/ `menu` / `settings` / `howto`
   - `playing → results | paused | menu | settings | howto`；`results → playing`（重试）/ `menu`
   - `settings` / `howto` 是覆盖页：从 `menu` 或 `paused` 打开，`overlayOrigin` 记住来源，返回时回到来源态
 - `App` 中 `stateMachine.on(onStateChange)` 驱动界面显隐 + 主循环启停：
   - `playing` 时 `loop.start()`；`paused` 时 `loop.stop()`（距离 / 速度 / 计时一起冻结）；`menu` 时 `loop.start()` 仅渲染（`fixedUpdate` 在非 playing 直接 return，世界静止）；
   - `results` 由 `PlayerController.resultsReady` 触发 → `save.recordRun()` 写入存档 → `stateMachine.go('results')` → `ResultsScreen.show(snapshot)`。
-- 键位：`Esc` 在 `playing` 进入暂停 / 在 `paused` 继续 / 在 `settings` / `howto` 返回来源 / 在 `appearance` 返回主菜单；
+- 键位：`Esc` 在 `playing` 进入暂停 / 在 `paused` 继续 / 在 `settings` / `howto` 返回来源；
   `R` 在 `results` 重试（`Enter` 也可）；`Enter` 在 `menu` 开始跑酷；`W / S / A / D` 只在 `playing` 生效。
 - dev-only：`?skipMenu=1` 加载后直接进 `playing`（旧冒烟场景 p4/p5/p6/p6b/p6c 用；发布构建恒为 `false`）。
 - 校验：`tests/unit/app/stateMachine.test.ts`（转移表、非法流转、覆盖页来源、订阅 / 重置）。
@@ -107,18 +107,19 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
   - 数据：`version`（=1）、`bestScore`、`bestDistance`、`totalCoins`、`appearance`、`settings`（`masterVolume` 0..1 / `screenShake` / `reduceMotion`）。
   - 读：JSON 解析失败 → 重置并写回；`version` 缺失（v0）→ 迁移（保留可识别字段、写回 v1）；`version` 为未知值 → 安全重置；非法字段逐项回退默认值（非负、只接受已知外观 id、音量钳制 0..1）。
   - 写：`storage.setItem` 抛错（隐私模式 / 配额满）忽略、保留内存状态；`storage` 可为 `null`（无 localStorage）。
-  - `recordRun({ score, distance, coins })`：最高分 / 最远距离取 max，累计金币累加（附录 A8：累计金币只做展示，三个外观全部默认解锁）。
+  - `recordRun({ score, distance, coins })`：最高分 / 最远距离取 max，累计金币累加（附录 A8：累计金币只做展示；2026-12-18 起只保留棱镜一个外观，默认解锁）。
 - `src/app/Settings.ts`：`DEFAULT_SETTINGS`（音量 0.8 / 屏幕震动开 / 减少动态效果关）、`sanitizeSettings`、`withSetting`。主音量 / 屏幕震动 / 减少动态效果**本阶段只保存与展示**，实际效果在 P8 由 `AudioManager` / `Effects` 读取。
 - `src/ui/texts.ts` 是全部界面文案的唯一来源（中文；外观名 / 英文代号来自 `appearances.json`）。
 
-### 3.5 外观（P7）
+### 3.5 外观（P7；2026-12-18 起只保留棱镜）
 
 - 数据：`src/gameplay/appearances.json` → `src/gameplay/appearanceCatalog.ts`（`APPEARANCES`、`appearanceById`、`resolveAppearanceId`、`APPEARANCE_FIELDS`）。只含视觉（`palette` 5 色 / `entrance` 风格 + 时长 + 贝塞尔 / `silhouette` / `model` 路径），**不含任何玩法数值**。
-- 三个外观共用同一套控制器与碰撞体（`CONFIG.player` 胶囊）；`tests/unit/gameplay/appearanceParity.test.ts` 断言三者参数完全一致（空世界 180 步轨迹逐位相同）。
-- 模型：`src/assets/AssetLoader.ts`（`GLTFLoader` 加载 `public/assets/models/<id>.glb` + `SkeletonUtils.clone` 克隆；失败 / 缺失返回 `procedural`）→ `src/assets/ProceduralCharacter.ts`（三个外观的程序化几何，几何由基础体拼装并同色合并）。
-- `PlayerView`（P7 改）：`group` 挂外观模型，`setCharacter(root, appearance, source)` 替换并收集 `MeshStandardMaterial`（受击闪红沿用）；滑铲纵向压缩、blob 阴影色调随外观。
-- 外观选择页三张卡：SVG 剪影 + 配色色点 + 出场动画（CSS keyframes：`slice` 切面展开 / `drop` 砸落 / `fade` 幽光淡入，时长与贝塞尔来自 json），**不显示任何数值条**。
-- 资产校验：`scripts/check-assets.ts`（零依赖解析 GLB：1 unit = 1m / 原点在脚底 / **面朝 +Z** / 无 animations & skins / 有网格）。规范与流程见 `docs/ASSET_PIPELINE.md`。
+- **2026-12-18 用户决定只保留「棱镜 · Prism」**：重锚 Anchor / 幽狐 Wisp 已删除（`anchor.glb` / `wisp.glb` 删除），`AppearanceId = 'prism'`、`APPEARANCES` 单条；`resolveAppearanceId` 把旧存档里的 `anchor` / `wisp` / 中文名 / 未知值一律安全回退到 `prism`。
+- 外观只影响表现：碰撞体与操作共用同一套控制器与碰撞胶囊（`CONFIG.player`）；`tests/unit/gameplay/appearanceParity.test.ts` 锁定单外观目录、旧 id 回退与空世界 180 步轨迹逐位一致。
+- 模型：`src/assets/AssetLoader.ts`（`GLTFLoader` 加载 `public/assets/models/prism.glb` + `SkeletonUtils.clone` 克隆；失败 / 缺失返回 `procedural`）→ `src/assets/ProceduralCharacter.ts`（只保留棱镜程序化几何，由基础体拼装并同色合并）。
+- `PlayerView`：`group` 挂外观模型，`setCharacter(root, appearance, source)` 替换并收集 `MeshStandardMaterial`（受击闪红沿用）；滑铲纵向压缩、blob 阴影色调随外观；画质 2.0 起另持 `aura`（加色柔光 Sprite + 3 枚绕身浮游八面体晶片，不随身体压缩，颜色取 `palette.primary` / `accent`）。
+- **2026-12-18 单外观后移除外观选择入口与界面**：主菜单只保留「开始跑酷 / 操作说明 / 设置」；`AppearanceScreen`（`src/ui/screens/Appearance.ts`）、`appearance` 状态、对应 `TEXTS.appearance` / CSS（`.appearance-*`）与 UI 动作回调（`onOpenAppearance` / `onSelectAppearance` / `onCloseAppearance`）已删除；主菜单仅展示「当前外观 棱镜 · Prism」。
+- 资产校验：`scripts/check-assets.ts`（零依赖解析 GLB：1 unit = 1m / 原点在脚底 / **面朝 +Z** / 无 animations & skins / 有网格；`EXPECTED = ['prism']`）。规范与流程见 `docs/ASSET_PIPELINE.md`。
 
 ---
 
@@ -285,42 +286,41 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
 | 地板侧壁 | 近 / 远两侧各一条 ribbon（`floorWidth = 30m` 两侧，从地面到 `floorThickness`）；2D 侧视下近侧侧壁是地面厚度的主要表现 |
 | 边轨     | 赛道两侧各一条细 ribbon（`trackWidth` 边缘内缩 0.05m）                                          |
 | 车道虚线 | `InstancedMesh`，周期 3m（虚线长 1.6m），沿**绝对 z** 摆放；相邻 chunk 在边界处斜率相同 → 无缝衔接 |
-| 速度带   | `InstancedMesh`，周期 4m，横跨赛道                                                             |
+| 速度带   | `InstancedMesh`，周期 6m，**V 形纸雕箭头**（`createChevronGeometry`，指向 +Z），横跨赛道 86%、长 1.3m |
 | 边柱     | `InstancedMesh`，周期 12m，赛道外沿（`postOffset = 4.06m`）；挂裁剪平面 → 位于 2D 切片（±2m）之外，2D 下被裁掉、只在 3D 可见 |
 | 路面细节 | 贴地 overlay ribbon（`y = groundY + 0.006`，材质 `polygonOffset -1`，虚线 / 速度带为 `-2` 保持最高对比度）；纹理是纯代码生成的 `DataTexture`（512² RGBA、Repeat、mipmap、sRGB，不依赖 canvas / DOM），UV 的 `u` 跨地板宽 0→1、`v = z / 30` 取**绝对 z** → 相邻 chunk 无缝 |
-| 路侧元素 | 绝对 z 每 10m 一个槽位、左右各一个，`|offset| ∈ [10, 13]` 沿中心线法向摆放（10m 起保证 3D 下不贴脸），缩放 0.8–1.25；由 chunk 序号 + 槽位序号派生的确定性随机数决定是否摆放（25% 留空）与类型；每类元素一个 `InstancedMesh`，几何 / 材质随 chunk 所属主题切换 |
-| 远景层   | 每主题 2–3 层剪影（YZ 平面几何），每层 4 个 mesh（±X 两侧各两份副本）；`wrap = (parallax·cameraZ) mod L`、`z0 = cameraZ − L/2 − wrap`（`L = 240`），x = `centerline(cameraZ) ± offset`；不进雾（颜色已按主题背景预混），靠透明度做主题交叉淡入；2D 下纵向缩放 `BACKDROP_SCALE_2D = 0.3`（正交画面只有约 12.4m 高，不缩放会占满整屏、看不到天际线） |
+| 路侧元素 | 绝对 z 每 10m 一个槽位、左右各一个，`|offset| ∈ [10, 13]` 沿中心线法向摆放（10m 起保证 3D 下不贴脸），缩放 0.8–1.25；由 chunk 序号 + 槽位序号派生的确定性随机数决定是否摆放（25% 留空）与类型；每类元素一个 `InstancedMesh`（画质 2.0 起 **10 类**：拱门 / 剪纸树 / 樱花纸树 / 纸箱堆 / 纸房子 / 纸风车 / 纸旗杆 / 热气球 / 纸灯塔 / 彩旗架） |
+| 前景元素 | 画质 2.0 新增近景低矮层：绝对 z 每 6m 一个槽位、左右各一个，`|offset| ∈ [6.2, 8.8]`，缩放 0.78–1.2，32% 留空；**4 类**（花丛 / 草丛 / 矮栅栏 / 蘑菇）；只属表现层，2D 下与路侧一起隐藏；投射并接收实时阴影 |
+| 远景层   | 纸雕白昼 **5 层**剪影（offset 62 / 52 / 44 / 36 / 27m，视差 0.14 / 0.30 / 0.48 / 0.68 / 0.85，含 `treeLine()` 树线层）；每层 4 个 mesh（±X 两侧各两份副本）；`wrap = (parallax·cameraZ) mod L`、`z0 = cameraZ − L/2 − wrap`（`L = 240`），x = `centerline(cameraZ) ± offset`；不进雾（颜色已按主题背景预混）；2D 下纵向缩放 `BACKDROP_SCALE_2D = 0.3`（正交画面只有约 12.4m 高，不缩放会占满整屏、看不到天际线） |
 | 障碍     | `ObstacleViewFactory`（P6 第一段起，取代 `ObstacleVisual`）：共享单位盒 / 单位平面 / 圆锥 / 圆盘与材质，创建只分配 `Object3D`；根节点放在「中心线 x + 车道偏移」并绕 Y 旋转中心线切线角，碰撞中心与显示严格对齐；动态障碍（激光 / 摆锤 / 移动块 / 崩塌平台）每帧 `update(worldTime)` 同步 |
 
-**主题循环与归属**（`src/gameplay/themeCycle.ts`，纯函数、有单测；P6 第三段由 `render/themes/` 移到玩法侧，因为主题变体要改障碍参数）：
+**主题与归属**（2026-12-17 起收敛为单一主题「纸雕白昼」；原三主题循环 / 800m 切换 / 0.5s 过渡已按用户要求删除）：
 
-- `themeIndexAt(d) = floor(d / CONFIG.theme.segmentLength) % 3`（0 霓虹折纸 → 1 纸雕白昼 → 2 水墨宣纸，循环；
-  负值与非有限值夹 0），`themeBlendAt(elapsed) = clamp(elapsed / CONFIG.theme.transitionDuration)`（0.5s）。
-- 主题边界吸附 chunk 边界：玩家所在 chunk 的 `startZ` 跨过 800 / 1600 / 2400m 时进入新主题，
-  背景 / 雾（颜色 + near / far）/ 半球光 / 主光 / 6 个共享赛道材质在 0.5s 内线性过渡。
-- 路侧与路面细节按**绝对 z** 归属（`themeIndexAt(chunk.startZ)`），所以新主题会提前出现在前方；
-  远景不按 z 归属，在边界处做 0.5s 透明度交叉淡入淡出。
+- 只有一个主题：`src/render/themes/PaperDaylight.ts`（`THEMES = [PAPER_DAYLIGHT]`、`themeAt(0)` 恒返回它）；
+  霓虹折纸 / 水墨宣纸两套主题、主题切换过渡与 `p5-theme` 冒烟场景均已删除。
 - 主题定义在 `src/render/themes/`：`types.ts`（`ThemePalette` / `RoadsideElement` / `BackdropLayer`）、
-  `geometry.ts`（`mergeParts` / `tintByHeight` / 阶梯与山脊剪影）、`surfaceTextures.ts`（折痕 / 拼贴 / 墨晕三张可平铺纹理）、
-  三个主题文件与 `index.ts`（`THEMES` + `themeAt(index)`）。
-- **2D 天空色 `sky2d`**：`ThemePalette` 的必填字段（霓虹 `0x3350b0` / 纸雕 `0xf3ead8` / 水墨 `0xe6e1d6`）。
-  3D 背景色服务于透视 + 雾，拿到正交侧视里会整屏偏暗；`ThemeManager.applyPalette` 按 2D 程度
-  （转镜进度 `view2d`）把 `scene.background` 从 3D 背景色 lerp 到 `sky2d`，远景层纵向同步缩放到
-  `BACKDROP_SCALE_2D = 0.3`（否则剪影占满整屏、看不到天际线）。
-  由 `tests/unit/gameplay/themeCycle.test.ts` 锁定「每个主题的 2D 天空色都不比 3D 背景暗」。
+  `geometry.ts`（`mergeParts` 支持顶点色 / `createRidgeSilhouette` 山脊剪影）、
+  `surfaceTextures.ts`（可平铺拼贴纸贴图 `createCollageTexture` + 天空渐变贴图 `createPaperSkyTexture`）、
+  `PaperDaylight.ts` 与 `index.ts`。
+- `ThemeManager` 构造时一次性应用调色板：`scene.background = 天空渐变贴图`（画质 2.0：256² 四段渐变天蓝 → 软青 → 暖米白 + 12 道放射光芒 + 太阳圆盘 + 5 朵带冷色投影的层叠剪纸云 + 3 只纸鸟）、
+  雾（`0xf2e7d2` 42–165）、半球光 1.02 / 太阳光 2.55、6 个共享赛道材质；`reset()` / `update(cameraZ, centerline, view2d)` 只更新远景视差与 2D 缩放。
+- 路侧、前景与路面细节取 `themeAt(0)` 按绝对 z 摆放（`ChunkView`）；远景 **5 层**（远山灰蓝 62m / 青灰山 52m / 树线剪影 44m / 中绿山 36m / 近绿山 27m，视差 0.14 / 0.30 / 0.48 / 0.68 / 0.85）按相机循环平移，2D 下纵向缩放到 `BACKDROP_SCALE_2D = 0.3`。
+- **2D 天空色 `sky2d`**（`0xf3ead8`）：单主题下背景始终是天空渐变贴图，`sky2d` 字段保留给单测「2D 天空不比 3D 背景暗」的约束（`themeVariant.test.ts`）。
 - **路侧只属于表现层**：不进碰撞层、不挂裁剪平面、不占用 `|x| < 2` 的中央切片，2D 切片视图下整体隐藏
   （`ChunkView.setView2d`）；2D 相机在 -X 侧，因此 2D 下只看得到 +X 侧远景。
-- **障碍双风格 + 主题变体**（`obstaclePalette.ts` + `ObstacleView`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光；
+- **路侧元素（P7 画质升级 → 画质 2.0）**：**10 类**纸雕元素（拱门 / 剪纸树 / 樱花纸树 / 纸箱堆 / 纸房子 / 纸风车 / 纸旗杆 / 热气球 / 纸灯塔 / 彩旗架），多色零件用顶点色烘焙进同一几何，
+  共享一个 `MeshStandardMaterial({ vertexColors: true, side: DoubleSide, roughness: 0.95 })`；每类一个 `InstancedMesh`，
+  投射并接收实时阴影；另设 **4 类近景前景**（花丛 / 草丛 / 矮栅栏 / 蘑菇，见上表）；路面积木 `receiveShadow = true`、边柱与前景 `castShadow = true`。
+- **障碍双风格**（`obstaclePalette.ts` + `ObstacleView`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光；
   2D 维度 = `MeshBasicMaterial` 扁平纸片 + 白色描边（`EdgesGeometry` 的 `LineSegments` 作为盒体子节点）+ 另一套调色板
-  （致命色仍最醒目：低梁 / 立柱 / 移动块 / 相位墙 / 激光束 / 断崖警示边；轻障碍用黄 / 青绿；弹跳板与崩塌平台用与危险色明显不同的颜色）。
-  P6 第三段起每个**主题 × 维度**一套调色板（`OBSTACLE_THEME_STYLES`：霓虹 / 纸雕 / 水墨 × 3D / 2D 共 6 套，语义色不变，只换色相与明度），
-  3D 真实几何的自发光强度按主题系数减弱（霓虹 1.0 / 纸雕 0.3 / 水墨 0.45）；`ObstacleViewFactory.create(obstacle, dimension, theme, centered)`
-  按需创建并缓存每个「主题 × 维度」的整套材质。
+  （致命色最醒目：低梁 / 立柱 / 移动块 / 相位墙 / 激光束 / 断崖警示边；轻障碍用黄 / 青绿；弹跳板与崩塌平台与危险色明显不同）。
+  只剩纸雕白昼一套主题（`OBSTACLE_THEME_STYLES.paper`：3D / 2D 两套调色板，3D 自发光系数 0.3）；
+  `ObstacleViewFactory.create(obstacle, dimension, theme = 'paper', centered)` 仍按「维度」缓存整套材质；3D 真实几何 `castShadow / receiveShadow = true`（洞面与 2D 代理除外）。
   由 `tests/unit/render/obstacleDimension.test.ts` 锁定。
   **2D 下所有障碍都用切片内侧面的扁平代理**（`userData.part = 'proxy'`，位于 `x = sliceHalfWidth − 0.05`、朝 −X、**一律带白色描边**），
   真实几何只在 3D 显示：2D 锁中道后三条车道都会撞上，而轻障碍的真实厚度只有 0.14–0.18m，侧视会退化成细线。
-  代理的填充用深色、描边用白色：2D 背景可能是深色远景（霓虹）或浅色纸面（纸雕 / 水墨），只有「深色填充 + 白描边」在两者上都读得出来
-  （2026-12-14 修复：摆锤锯与地刺的代理此前没有描边，在深蓝远景上等于隐身却照样触发 Stumble；由 `obstacleDimension.test.ts` 锁定每个代理都有描边）。
+  代理的填充用深色、描边用白色：在浅色纸面上只有「深色填充 + 白描边」读得出来
+  （2026-12-14 修复：摆锤锯与地刺的代理此前没有描边，曾等于隐身却照样触发 Stumble；由 `obstacleDimension.test.ts` 锁定每个代理都有描边）。
   相位墙只在自身维度显示（另一个维度下既不阻挡也不显示）。
   **切点之后 2D 段的障碍在 3D 视图里一律居中显示**（`ObstacleViewFactory.create(..., centered = true)`：不按车道摆放、移动块不横移），
   作为「切过去之后的样子」的预告——2D 段在切点前约 190m 就生成好了，若在 3D 里按车道画，玩家会把它当成可以变道躲的 3D 障碍
@@ -374,8 +374,8 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
   `lerp(0.14, 0.5, speedRatio) × smoothStep(view2d)`（2D 淡入、3D 淡出，`view2d = 0` 时 `visible = false`）；
   `AdditiveBlending`、`depthWrite: false`、**不挂裁剪平面**、不参与任何判定；
   由 `App` 每帧调用 `update(playerZ, speedRatio, blend2d, centerline)`。
-- **2D 速度参照**：车道虚线（3m）+ 速度带（4m）+ 近侧地板侧壁 + +X 侧远景剪影 + 2D 侧视速度线；
-  边柱在切片外被裁掉、路侧元素在 2D 整体隐藏；2D 视差仍留到 P8。
+- **2D 速度参照**：车道虚线（3m）+ 速度带（6m V 形箭头）+ 近侧地板侧壁 + +X 侧远景剪影 + 2D 侧视速度线；
+  边柱在切片外被裁掉、路侧 / 前景元素在 2D 整体隐藏；2D 视差仍留到 P8。
 - **2D 投影与可读性代理**：A/B/C 三车道的横向障碍在 2D 下都投影到中央道：
   `ChunkWorld.setMode` 决定收集盒时是否投影，碰撞数组与显示代理共用同一份投影规则。
   2D 下所有障碍都显示切片内侧面的扁平面代理，真实几何全部隐藏。
@@ -509,12 +509,12 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 `ChunkSpawner.draw` 在前沿第一次到达或越过排期点时放一段 35m 无障碍直线（`breatherDefinition`，id `breather`），
 前沿在弯道上时先补一段回到直线的衔接 chunk。起点段（`start`）算第 0 段；每个 `[k·500, (k+1)·500)` 段（k ≥ 1）里正好一段。
 
-**主题变体**（`src/gameplay/themeCycle.ts` 的 `applyThemeVariant(definition, themeIndex)`）：
+**主题变体**（`src/gameplay/themeVariant.ts` 的 `applyThemeVariant(definition)`；2026-12-17 起只保留纸雕白昼一套参数）：
 
-- 周期激光：JSON 的 `period` ×（主题周期 ÷ `obstacle.laser.period`）——霓虹 2.4s / 纸雕 3.0s / 水墨 2.0s；常亮激光保持常亮。
-- 崩塌平台：JSON 的 `depth`（缺省 7.5m）×（主题长度 ÷ 7.5m）并钳制在 `[7.2, 7.8]`——霓虹 7.5m / 纸雕 7.2m / 水墨 7.8m。
-- 变体在 `ChunkSpawner.append` 创建运行时实例**之前**按 chunk 起点的 `themeIndexAt(startZ)` 应用，
-  碰撞、表现、拾取物与无头求解用同一份参数；`chunkSolver.test.ts` 对纸雕 / 水墨两套变体逐个求解。
+- 周期激光：JSON 的 `period` ×（`CONFIG.theme.variant.laserPeriod` 3.0s ÷ `obstacle.laser.period` 2.4s）；常亮激光保持常亮。
+- 崩塌平台：JSON 的 `depth`（缺省 7.5m）×（`crumbleLength` 7.2m ÷ 7.5m）并钳制在 `[7.2, 7.8]`。
+- 变体在 `ChunkSpawner.append` 创建运行时实例**之前**应用，
+  碰撞、表现、拾取物与无头求解用同一份参数；`chunkSolver.test.ts` 对纸雕白昼变体逐个求解，`themeVariant.test.ts` 锁定数值与清单重校验。
 
 实测密度与上限见 `docs/BALANCE.md` §12。
 
@@ -537,7 +537,7 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 | 拾取物来源            | 程序化生成（按 chunk 障碍推导），不写进 chunk JSON                                               | 用户 2026-12-14 选择；障碍参数在第三段被难度导演 / 主题变体改动时不会失效；剔除规则 + 单测保证不落在障碍里                |
 | 难度落地              | 内容阶梯（chunk JSON 每个障碍标 `stage`，阶段 s 只放出 `stage ≤ s` 的障碍）+ 严格滑窗兜底 | 用户 2026-12-14 选定。第一版只做运行时抽稀，实测后段密度远低于上限、难度曲线是平的，且抽稀会留下半截 chunk；阶梯让密度真正逐阶段上升（实测 4.2 / 6.7 / 7.7 / 8.7），子集自动合法，滑窗只兜底保证不超上限 |
 | 阶梯的子集性质        | 完整 chunk 是最难的变体，只校验 / 求解一次，各阶段变体是它的子集                                    | 删障碍不会产生新的必死组合，所以四个阶段共用一份 JSON、一次求解；`difficulty.test.ts` 另对抽稀后的 chunk 跑无头求解 |
-| 主题变体参数放在玩法侧 | `themeCycle` 移到 `src/gameplay/`，`applyThemeVariant` 在创建运行时实例前改写 chunk 定义     | 激光周期 / 崩塌平台长度参与判定，必须与碰撞、拾取物、无头求解用同一份参数；`gameplay` 不得 import `render` |
+| 主题变体参数放在玩法侧 | `themeVariant`（原 `themeCycle`，2026-12-17 单主题化改名）在 `src/gameplay/`，`applyThemeVariant` 在创建运行时实例前改写 chunk 定义 | 激光周期 / 崩塌平台长度参与判定，必须与碰撞、拾取物、无头求解用同一份参数；`gameplay` 不得 import `render` |
 | 主题变体只改两个参数   | 激光周期等比缩放、崩塌平台长度等比缩放并钳制；不新增判定类型、不改判定盒                      | 用户 2026-12-13 确认范围 = 外观 + 少量参数；钳制保证平台不会长到跳不过去                     |
 | 弯道                 | 中心线用三次 Hermite，斜率 ≤ 0.2、单段横移 ≤ 6m；2D / safe 段必须直线                      | 缓弯只做「温和横移」，不引入分叉 / 岔路；渲染、相机、裁剪、碰撞共用一条中心线                    |
 | 2D 锁中道的 x 所有权 | `DimensionManager` 管插值，`LaneSystem` 立即归中                                                       | 切回 3D 不弹回旧车道；收束可单测，不依赖渲染                                                           |
@@ -567,3 +567,43 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 | `scripts/smoke-throttle.ts` | CPU 降速 6×，验证固定步长钳制                                                                      |
 
 浏览器冒烟测试用无头 Chrome + DevTools 协议（零依赖）；无头环境是软件渲染，FPS 不具参考性。
+
+---
+
+## 画质升级（2026-12-18，含同日第二批「画质 2.0」）
+
+用户 2026-12-18 决定：**主题只保留「纸雕白昼」**（删除霓虹折纸 / 水墨宣纸及主题切换）；**角色外观只保留「棱镜 · Prism」**（删除重锚 / 幽狐）；并做**全方位画质提升**（渲染与后期、材质贴图与光照、场景与对象造型、动态特效与界面）；用户同意启用实时阴影与 three 自带后期 addons（不新增 npm 依赖）。
+
+### 渲染管线（`src/render/Renderer.ts`）
+
+- 抗锯齿：合成器 HalfFloat 渲染目标 `samples: 2`（MSAA 2x）+ 像素比上限 2。
+- 色调映射：`NeutralToneMapping`（保色相 PBR 中性映射），`toneMappingExposure = 1.05`，`OutputPass` 输出 sRGB。
+- 后期链：`RenderPass → UnrealBloomPass(strength 0.30, radius 0.68, threshold 0.74) → 纸雕色调分级 ShaderPass → OutputPass`；
+  `EffectComposer` 首次 `render()` 时创建，构造失败自动退回直接渲染；`webgl.info.autoReset = false`，F1 的绘制调用 / 三角面为整帧累计（含各 pass）。
+- 纸雕色调分级 Shader（`PaperGradeShader`，线性空间）：饱和度 1.08 / 亮部暖调 +3.5%、暗部微冷 / 暗角 0.58 / 纸纤维静态颗粒 0.022；
+  **高速边缘径向拉伸**（`uSpeed` 0..1，5 次径向采样 `0.008·uSpeed·(0.3+edge)`，中心保持清晰）；
+  **受击红色边缘晕影**（`uDamage` 0..1，只染画面边缘）。
+  `Renderer.setGradeState({ speed, damage })` 由 `App.render` 每帧调用：`speed = speedRatioAt(cameraSpeed)`（仅 playing；受击掉速回落）、`damage = player.hurtFlash > 0 ? 1 : 0`，两者用 `damp` 指数平滑；重开时 `damageFx` 清零。
+- 实时阴影：`shadowMap.enabled = true`、`PCFShadowMap`（three r187 已移除 PCFSoftShadowMap，用 PCF 避免告警）；太阳方向光 **2048²** 阴影贴图、正交 ±26m（每纹素约 2.5cm）、near 1 / far 120、bias −0.0006 / normalBias 0.04；`App.render` 每帧把光位设为「锚点 + (16, 30, −4)」、目标设为「锚点 + (0, 0, 14)」（锚点 = `centerline(cameraZ)`，z = `cameraZ − 4` / `+14`）。
+- 补光（画质 2.0）：`SceneBuilder` 新增 `fill` 冷色方向光（`0xaecbff`、强度 0.42，从左前上方照、不投影），压低阴影面死黑，形成冷暖对比。
+- 接收 / 投射阴影：路面顶面 `receiveShadow`；路侧 10 类 + 前景 4 类 `castShadow + receiveShadow`；边柱 `castShadow`；3D 障碍真实几何 `castShadow + receiveShadow`（贴地洞面与 2D 代理除外）；角色（GLB / 程序化）`castShadow + receiveShadow`；金币 / 星星 `castShadow`。
+- blob 接触阴影（`BlobShadow`）：64×64 径向渐变软边 `DataTexture`，角色脚下不透明度 0.06–0.30 随离地高度衰减，色调跟随外观。
+- dev-only `?fx=low|nobloom|nomsaa|high`（发布构建恒为 high）：仅供无头冒烟 / 性能排查切换档位（low = 不启用合成器与阴影）。
+
+### 主题与场景（纸雕白昼）
+
+- 天空：`surfaceTextures.createPaperSkyTexture()` 256² 四段竖向渐变（天蓝 → 软青 → 暖米白）+ 12 道放射光芒 + 太阳圆盘 + 5 朵带冷色投影的层叠剪纸云 + 3 只纸鸟，作为 `scene.background`（3D / 2D 都使用）。
+- 调色板：背景 `0xcfe3ea` / `sky2d` `0xf3ead8` / 雾 `0xf2e7d2`（42–165）/ 半球光 1.02（天 `0xfff6e4` / 地 `0xd8c4a0`）/ 太阳光 2.55（`0xfff1d4`）；路面顶 `0xe9dcc3`、侧 `0xb9a98c`、虚线 `0x2f5d8a`、速度带 `0xd0b98f`、边轨 `0xc2452d`、边柱 `0x2f5d8a`。
+- 拼贴路面贴图：纸纤维噪点 + 每张纸片明暗差 + 加宽接缝，opacity 0.75。
+- 路侧 10 类多色纸雕元素 + 近景前景 4 类（花丛 / 草丛 / 矮栅栏 / 蘑菇）；远景 5 层（offset 62 / 52 / 44 / 36 / 27m，视差 0.14 / 0.30 / 0.48 / 0.68 / 0.85，含树线剪影层）；速度带为 V 形纸雕箭头（周期 6m、横跨赛道 86%）。
+- 障碍、拾取物、飞行物材质沿用调色板语义色；拾取物升级为车削圆边硬币与带倒角立体五角星（MeshStandard 自发光，泛光下有高光）。
+- 角色 GLB：`art-source/blender/build_characters.py` **只导出棱镜**（六棱下身 / 倒锥上身 / 肩部八面体 / 双臂 / 背后浮游棱片；高 1.85m / 126 三角面），仍满足 1 unit = 1m、脚底原点、面朝 +Z、无 root motion。
+
+### 动态表现与界面
+
+- `PlayerView` 程序化动画（仅表现，不参与判定）：跑动起伏、空中拉伸、落地压缩回弹、滑铲前倾、变道侧倾；受击 0.25s 闪红保留；
+  **棱镜光环（画质 2.0）**：加色柔光 Sprite（64² 径向平方衰减贴图，呼吸脉动 opacity 0.22–0.32）+ 3 枚绕身浮游八面体晶片（`OctahedronGeometry(0.085)`，轨道半径 0.62m、高度约 0.95m 上下浮动并自转，`emissive 1.25`），`aura` 组只跟随脚底位置、不随身体压缩变形，颜色取外观 `palette.primary / accent`。
+- `ParticleFx`（`src/render/ParticleFx.ts`）：InstancedMesh 池 128 片纸屑，事件 `coin / star / land / hit`（金币 7 / 星星 12 / 落地 6 / 受击 10），重力 11 m/s²；由 App 的拾取回调、落地检测、`onStumble` 触发，`render` 中推进。
+- `AmbientPaper`（`src/render/AmbientPaper.ts`，画质 2.0）：InstancedMesh 48 片小纸瓣（0.16×0.10m，奶油 / 白 / 浅粉 / 浅黄 / 淡青 6 色实例色），围绕相机锚点包裹盒（相对 z −10..+38m、x ±14m、y 0.35–6.6m）缓慢下落（0.28–0.70 m/s）、横向摆动、三轴自转；锚点前进时纸瓣相对后移并循环，重开 / 瞬移（位移 > 4m）自动重铺。
+- 速度线：暖白 `0xfff6e2`、普通混合；3D 风线 64 条 opacity 0.08–0.30、长 1.8–4.2m；2D 侧视 24 条 opacity 0.10–0.34。
+- 界面主题（`base.css` / `hud.css` / `screens.css`）：米白纸面 `#f3ead8`、墨色字 `#2b2118`、朱红 `#c2452d`、藏青 `#2f5d8a`；HUD 改米白半透明纸片 + 墨色字并补全维度倒计时 / 速度行样式；主菜单 / 外观（单卡居中）/ 说明 / 设置 / 暂停 / 结算改纸面卡片风（主按钮朱红渐变，选中卡用外观主色描边）。

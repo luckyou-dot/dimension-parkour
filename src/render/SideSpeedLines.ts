@@ -10,8 +10,8 @@ import { clamp01, lerp } from '../core/math';
 export const SIDE_STREAKS = {
   count: 24,
   /** 受击减速到 speedRatio = 0 时仍保留的最低不透明度（减弱但仍可见） */
-  minOpacity: 0.14,
-  maxOpacity: 0.5,
+  minOpacity: 0.1,
+  maxOpacity: 0.34,
   minLength: 1.6,
   maxLength: 4.6,
   yMin: 6,
@@ -28,7 +28,7 @@ export const SIDE_STREAKS = {
   xOffset: 1,
 } as const;
 
-const STREAK_COLOR = 0x9ff7e6;
+const STREAK_COLOR = 0xfff6e2;
 /** 默认中心线：恒为 x = 0（P3 / P4 的直线轨道） */
 const STRAIGHT_CENTERLINE = (): number => 0;
 
@@ -94,7 +94,6 @@ export class SideSpeedLines {
       color: 0xffffff,
       transparent: true,
       opacity: 0,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });

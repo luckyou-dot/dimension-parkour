@@ -4,29 +4,27 @@
  *
  * 用法：
  *   node scripts/smoke-browser.ts [--url http://127.0.0.1:5173/] [--out <目录>] [--wait 3000]
- *                                 [--scenario basic|p4|p5|p5-theme|p6|p6b|p6c]
+ *                                 [--scenario basic|p4|p5|p6|p6b|p6c|p7]
  *
  * - basic（默认）：打开页面 → 收集控制台消息与异常 → 读取页面状态 → F1 调试面板 → 截图。
  * - p4：从 240m 起跑（dev-only ?startDistance，?god=1 不判定障碍），在正式 chunk 轨道上等下一次
  *   3D→2D→3D 自动切换，验证 1.5s 预警、两段式换维（转镜 + 登场）与过渡保护、3D→2D 登场起点 /
  *   稳定屏位、2D→3D 切点（屏位 --）/ 稳定屏位、2D 锁中道 / A/D 无效、之后切回 3D 后 A/D 恢复与速度连续。
  * - p5：默认 chunk 轨道（占位外观）：验证 chunk 标识随前进变化、碰撞体存在、弯道让 3D 相机 yaw 摆动、
- *   能触发 3D→2D 切换、无控制台异常；角色撞障碍失败后按 R 继续采样。验收命令：
- * - p5-theme（P5 第二段主题）：`?god=1&startDistance=700`（默认 700，可用 `--startDistance` 覆盖，如 1500）
- *   从主题边界前起跑，验证主题标签切换、0.5s 过渡的中间进度、过渡完成后稳定在新主题、
- *   三角面数高于下限（路侧 / 远景已绘制）、无控制台异常。验收命令：
+ *   能触发 3D→2D 切换、无控制台异常；角色撞障碍失败后按 R 继续采样。
  * - p6（P6 第一段 12 类障碍）：`?god=1`，每进入一个新 chunk 截图，核对各类障碍的外观。
  * - p6b（P6 第二段）：`?god=1`，计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图。
  * - p6c（P6 第三段难度导演）：`?god=1&startDistance=440`，验证难度阶段在 500m 处切换、密度上限随之变化、
  *   出现喘息段 chunk、无控制台异常。
+ * - p7（P7 完整界面流程）：不跳过主菜单，走加载 → 主菜单 → 外观 / 设置 / 说明 → 开始 → 暂停冻结 →
+ *   结算字段 → R 重试 → 返回主菜单 → 刷新后存档恢复。
  *
  *     pnpm dev
  *     node scripts/smoke-browser.ts --scenario p4 --wait 500 --out .screenshots/p4
  *     node scripts/smoke-browser.ts --scenario p5 --wait 500 --out .screenshots/p5
- *     node scripts/smoke-browser.ts --scenario p5-theme --wait 500 --out .screenshots/p5-theme
- *     node scripts/smoke-browser.ts --scenario p5-theme --startDistance 1500 --wait 500 --out .screenshots/p5-theme-ink
+ *     node scripts/smoke-browser.ts --scenario p7 --wait 1500 --out .screenshots/p7
  *
- * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p4 / p5 / p5Theme / p6 / p6b / p6c）。
+ * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p4 / p5 / p6 / p6b / p6c / p7）。
  * 说明：无头环境是软件渲染，FPS 不具参考性；本脚本只验证行为与状态。
  * 环境变量：CHROME_PATH 可指定浏览器路径；SMOKE_PORT 可指定调试端口（默认 9333）。
  */
@@ -68,7 +66,7 @@ interface PageState {
   debugHidden: boolean | null;
 }
 
-type Scenario = 'basic' | 'p4' | 'p5' | 'p5-theme' | 'p6' | 'p6b' | 'p6c' | 'p7';
+type Scenario = 'basic' | 'p4' | 'p5' | 'p6' | 'p6b' | 'p6c' | 'p7';
 
 interface P7Result {
   /** 冒烟过程中依次经过的界面状态 */
@@ -128,20 +126,6 @@ interface P5Result {
   screenshots: string[];
 }
 
-interface P5ThemeResult {
-  start: string | null;
-  /** 采样到的主题标签（去重，按首次出现顺序） */
-  themes: string[];
-  /** 过渡期间采样到的中间进度（0 < 过渡 < 1） */
-  midBlends: number[];
-  /** 过渡完成后的调试面板文本 */
-  settled: string | null;
-  /** 采样期间最大三角面数 */
-  maxTriangles: number;
-  checks: Record<string, boolean>;
-  screenshots: string[];
-}
-
 interface P6Result {
   /** 采样到的 chunk 标识（去重，按首次出现顺序） */
   chunkIds: string[];
@@ -186,9 +170,6 @@ interface P6cResult {
   screenshots: string[];
 }
 
-/** 三角面数下限：路侧元素 + 远景剪影 + 路面细节叠加后应明显高于只有赛道与障碍的基线 */
-const MIN_THEME_TRIANGLES = 2000;
-
 const DEFAULT_URL = 'http://127.0.0.1:5173/';
 const PORT = Number(process.env.SMOKE_PORT ?? '9333');
 
@@ -229,13 +210,11 @@ function readArgs(argv: string[]): {
   outDir: string;
   waitMs: number;
   scenario: Scenario;
-  startDistance: number;
 } {
   let url = DEFAULT_URL;
   let outDir = tmpdir();
   let waitMs = 3000;
   let scenario: Scenario = 'basic';
-  let startDistance = 700;
   for (let i = 0; i < argv.length; i += 1) {
     const key = argv[i];
     const value = argv[i + 1];
@@ -243,12 +222,10 @@ function readArgs(argv: string[]): {
     if (key === '--url') url = value;
     if (key === '--out') outDir = value;
     if (key === '--wait') waitMs = Number(value);
-    if (key === '--startDistance') startDistance = Number(value);
     if (key === '--scenario') {
       scenario =
         value === 'p4' ||
         value === 'p5' ||
-        value === 'p5-theme' ||
         value === 'p6' ||
         value === 'p6b' ||
         value === 'p6c' ||
@@ -257,7 +234,7 @@ function readArgs(argv: string[]): {
           : 'basic';
     }
   }
-  return { url, outDir, waitMs, scenario, startDistance };
+  return { url, outDir, waitMs, scenario };
 }
 
 function formatConsoleArg(arg: { value?: unknown; description?: string }): string {
@@ -336,23 +313,6 @@ function yawOf(text: string): number {
   return match ? Number(match[1]) : Number.NaN;
 }
 
-/** 从 F1 调试面板中提取当前主题标签 */
-function themeOf(text: string): string {
-  return /主题 (\S+)/.exec(text)?.[1] ?? '';
-}
-
-/** 从 F1 调试面板中提取主题过渡进度（0..1） */
-function themeBlendOf(text: string): number {
-  const match = /过渡 (\d+(?:\.\d+)?)/.exec(text);
-  return match ? Number(match[1]) : Number.NaN;
-}
-
-/** 从 F1 调试面板中提取三角面数 */
-function trianglesOf(text: string): number {
-  const match = /三角面 (\d+)/.exec(text);
-  return match ? Number(match[1]) : 0;
-}
-
 /** 从 F1 调试面板中提取数值标签（如 `得分 123`、`飞行物 1`）；没有则 NaN */
 function numberOf(text: string, label: string): number {
   const match = new RegExp(`${label} (-?\\d+(?:\\.\\d+)?)`).exec(text);
@@ -366,7 +326,7 @@ function difficultyOf(text: string): string {
 
 async function main(): Promise<void> {
   const args = readArgs(process.argv.slice(2));
-  const { outDir, waitMs, scenario, startDistance } = args;
+  const { outDir, waitMs, scenario } = args;
   let { url } = args;
 
   // P4 验证从 240m 起跑（dev-only），等下一次 60–90m 排期的真实切换
@@ -385,10 +345,6 @@ async function main(): Promise<void> {
   // p7 需要走完整流程（加载 → 主菜单 → 外观 / 设置 / 说明 → 开始 → 暂停 → 结算 → 重试 → 主菜单）
   if (scenario !== 'basic' && scenario !== 'p7' && !url.includes('skipMenu=')) {
     url = `${url}${url.includes('?') ? '&' : '?'}skipMenu=1`;
-  }
-  // P5 第二段主题：从主题边界前起跑（默认 700m：霓虹折纸 → 纸雕白昼）
-  if (scenario === 'p5-theme' && !url.includes('startDistance')) {
-    url = `${url}${url.includes('?') ? '&' : '?'}startDistance=${startDistance}`;
   }
 
   mkdirSync(outDir, { recursive: true });
@@ -777,62 +733,6 @@ async function main(): Promise<void> {
   }
 
   /**
-   * P5 第二段（主题）：dev-only `?god=1&startDistance=N` 从主题边界前起跑，
-   * 观察主题标签切换、0.5s 过渡的中间进度、过渡完成后稳定在新主题，以及三角面数（路侧 / 远景是否绘制）。
-   * 过渡窗口只有 0.5s，轮询期间不截图（软件渲染下截图会阻塞约 1s，漏掉中间值）。
-   */
-  async function runP5ThemeScenario(): Promise<P5ThemeResult> {
-    const screenshots: string[] = [];
-    const themes: string[] = [];
-    const midBlends: number[] = [];
-    let maxTriangles = 0;
-    let settled: string | null = null;
-
-    const start = await readDebug();
-    const startTheme = themeOf(start);
-    if (startTheme !== '') themes.push(startTheme);
-    maxTriangles = Math.max(maxTriangles, trianglesOf(start));
-    screenshots.push(await screenshot('p5-theme-01-start.png'));
-
-    const deadline = Date.now() + 90000;
-    while (Date.now() < deadline) {
-      const text = await readDebug();
-      maxTriangles = Math.max(maxTriangles, trianglesOf(text));
-      const theme = themeOf(text);
-      if (theme !== '' && !themes.includes(theme)) themes.push(theme);
-      const blend = themeBlendOf(text);
-      if (blend > 0 && blend < 1) midBlends.push(blend);
-      if (themes.length >= 2 && blend >= 1) {
-        settled = text;
-        break;
-      }
-      await sleep(60);
-    }
-
-    if (settled !== null) {
-      await sleep(400);
-      screenshots.push(await screenshot('p5-theme-02-settled.png'));
-    }
-
-    return {
-      start,
-      themes,
-      midBlends,
-      settled,
-      maxTriangles,
-      checks: {
-        startThemeSeen: startTheme !== '',
-        themeSwitched: themes.length >= 2,
-        transitionMidSeen: midBlends.length > 0,
-        transitionCompleted: settled !== null,
-        trianglesAboveFloor: maxTriangles >= MIN_THEME_TRIANGLES,
-        noExceptions: exceptions.length === 0,
-      },
-      screenshots,
-    };
-  }
-
-  /**
    * P6 第一段（12 类障碍）：dev-only `?god=1` 不判定障碍，每进入一个新 chunk 截一张图，
    * 用来人工核对各类障碍在 3D / 2D 下的外观与可读性；并确认控制台无异常。
    */
@@ -1024,7 +924,7 @@ async function main(): Promise<void> {
 
   /**
    * P7（完整界面流程）：不跳过主菜单、不开放 god，从加载页走到主菜单：
-   * 读状态与存档 → 外观选择（切换外观并刷新验证）→ 设置（改音量 / 开关）→ 操作说明 → 开始 →
+   * 读状态与存档（2026-12-18 单外观后主菜单不再有「外观选择」入口）→ 设置（改音量 / 开关）→ 操作说明 → 开始 →
    * Esc 暂停（等 0.5s 确认距离冻结）→ 继续 → 触发结算（dev-only 直接失败）→ 结果字段 → 按 R 重试 →
    * Esc 暂停 → 返回主菜单 → 刷新确认存档（历史最高分 / 最远距离 / 累计金币 / 外观 / 设置）恢复。
    */
@@ -1076,22 +976,15 @@ async function main(): Promise<void> {
     const menuVisible = (await evaluate(
       `(() => { const el = document.querySelector('.menu-screen'); return el ? !el.hidden : false; })()`,
     )) === true;
-
-    // 2. 外观选择：切到重锚并等存档写入
-    await clickButton('外观选择');
-    await waitState('appearance');
-    await record('appearance');
-    screenshots.push(await screenshot('p7-02-appearance.png'));
-    // 点「重锚」卡片的「选择」按钮（卡片顺序按 appearances.json：棱镜 / 重锚 / 幽狐）
-    await evaluate(`(() => {
-      const card = document.querySelector('.appearance-card[data-id="anchor"]');
-      const button = card?.querySelector('button');
-      if (button && !button.disabled) button.click();
-    })()`);
-    await sleep(200);
-    const afterPick = (await evaluate(`window.__app.uiState.appearanceId`)) as string;
-    await clickButton('返回主菜单');
-    await waitState('menu');
+    // 2. 2026-12-18 单外观后主菜单不再有「外观选择」入口（只保留开始跑酷 / 操作说明 / 设置）
+    const menuNoAppearanceEntry =
+      (await evaluate(`(() => {
+        const menu = document.querySelector('.menu-screen');
+        if (!menu) return false;
+        const buttons = [...document.querySelectorAll('.menu-nav button')];
+        return !(menu.textContent ?? '').includes('外观选择')
+          && !buttons.some((b) => (b.textContent ?? '').includes('外观'));
+      })()`)) === true;
 
     // 3. 设置：主音量设 42%，关掉屏幕震动、打开减少动态效果
     await clickButton('设置');
@@ -1222,8 +1115,8 @@ async function main(): Promise<void> {
       saveAfter,
       checks: {
         menuVisible,
-        appearancePickPersisted: afterPick === 'anchor',
-        stateCoverage: ['menu', 'appearance', 'settings', 'howto', 'playing', 'paused', 'results'].every((s) =>
+        menuNoAppearanceEntry,
+        stateCoverage: ['menu', 'settings', 'howto', 'playing', 'paused', 'results'].every((s) =>
           states.includes(s),
         ),
         hudVisible,
@@ -1252,26 +1145,26 @@ async function main(): Promise<void> {
           typeof parsedBefore.bestScore === 'number' &&
           typeof parsedBefore.bestDistance === 'number' &&
           typeof parsedBefore.totalCoins === 'number' &&
-          parsedBefore.appearance === 'anchor' &&
+          parsedBefore.appearance === 'prism' &&
           parsedBefore.settings?.masterVolume === 0.42 &&
           parsedBefore.settings?.screenShake === false &&
           parsedBefore.settings?.reduceMotion === true,
         reloadRestores:
           stateAfterReload === 'menu' &&
-          appearanceAfterReload === 'anchor' &&
+          appearanceAfterReload === 'prism' &&
           saveAfter !== null &&
           parsedAfter !== null &&
-          parsedAfter.appearance === 'anchor',
+          parsedAfter.appearance === 'prism',
         noExceptions: exceptions.length === 0,
       },
       screenshots,
     };
   }
 
-  /** 等 Results 界面出现（最多 8s）：dev-only 直接触发一次坠落失败，走完整结算流程 */
+  /** 等 Results 界面出现（最多 25s，软件渲染低帧率下游戏时间推进很慢）：dev-only 直接触发一次坠落失败，走完整结算流程 */
   async function waitForResults(): Promise<void> {
     await evaluate(`window.__app?.forceFailForSmoke?.()`);
-    const deadline = Date.now() + 8000;
+    const deadline = Date.now() + 25000;
     while (Date.now() < deadline) {
       if (await resultsVisible()) return;
       await sleep(150);
@@ -1309,7 +1202,6 @@ async function main(): Promise<void> {
   // 场景脚本先执行：各场景自己轮询 F1 面板，软件渲染下截图会阻塞约 1s
   const p4 = scenario === 'p4' ? await runP4Scenario() : null;
   const p5 = scenario === 'p5' ? await runP5Scenario() : null;
-  const p5Theme = scenario === 'p5-theme' ? await runP5ThemeScenario() : null;
   const p6 = scenario === 'p6' ? await runP6Scenario() : null;
   const p6b = scenario === 'p6b' ? await runP6bScenario() : null;
   const p6c = scenario === 'p6c' ? await runP6cScenario() : null;
@@ -1317,7 +1209,6 @@ async function main(): Promise<void> {
   const scenarioShots =
     p4?.screenshots ??
     p5?.screenshots ??
-    p5Theme?.screenshots ??
     p6?.screenshots ??
     p6b?.screenshots ??
     p6c?.screenshots ??
@@ -1342,7 +1233,6 @@ async function main(): Promise<void> {
         screenshots: [sceneShot, ...scenarioShots],
         p4,
         p5,
-        p5Theme,
         p6,
         p6b,
         p6c,

@@ -1,12 +1,14 @@
 /**
  * 外观目录（P7）：数据来自 `src/gameplay/appearances.json`（数据驱动，打包进产物，运行时零网络请求）。
  * 只含视觉表现（配色 / 外形 / 出场动画）；**不含任何玩法数值**——速度、碰撞体、跳跃、二段跳、滑铲、变道
- * 三个外观共用 `app/config.ts` 的同一份 `CONFIG.player` 等参数（见 `tests/unit/gameplay/appearanceParity.test.ts`）。
+ * 共用 `app/config.ts` 的同一份 `CONFIG.player` 等参数（见 `tests/unit/gameplay/appearanceParity.test.ts`）。
+ * 2026-12-18 用户决定：只保留「棱镜 · Prism」，重锚 / 幽狐两个外观已删除（存档里的旧 id 安全回退到棱镜）。
  */
 import raw from './appearances.json';
 
-export type AppearanceId = 'prism' | 'anchor' | 'wisp';
-export type AppearanceSilhouette = 'prism' | 'anchor' | 'wisp';
+export type AppearanceId = 'prism';
+export type AppearanceSilhouette = 'prism';
+/** 出场动画风格（目前只有棱镜的 slice；保留另外两个类型名以兼容 CSS 数据字段） */
 export type EntranceStyle = 'slice' | 'drop' | 'fade';
 
 export interface AppearancePalette {
@@ -23,7 +25,7 @@ export interface AppearancePalette {
 }
 
 export interface AppearanceEntrance {
-  /** 出场动画：slice 棱镜切面展开 / drop 重锚砸落 / fade 幽狐淡入 */
+  /** 出场动画：slice 棱镜切面展开（原 drop / fade 已随重锚 / 幽狐删除） */
   readonly style: EntranceStyle;
   /** 时长（ms） */
   readonly durationMs: number;
@@ -64,8 +66,7 @@ interface RawAppearance {
 
 const RAW = raw as unknown as RawAppearances;
 
-const isAppearanceId = (value: string): value is AppearanceId =>
-  value === 'prism' || value === 'anchor' || value === 'wisp';
+const isAppearanceId = (value: string): value is AppearanceId => value === 'prism';
 
 const isEntranceStyle = (value: string): value is EntranceStyle =>
   value === 'slice' || value === 'drop' || value === 'fade';
@@ -108,7 +109,7 @@ export const DEFAULT_APPEARANCE_ID: AppearanceId = isAppearanceId(RAW.defaultApp
   ? RAW.defaultAppearance
   : 'prism';
 
-/** 把任意字符串安全解析成合法外观 id（未知值回退默认，不抛错） */
+/** 把任意字符串安全解析成合法外观 id（未知值 / 旧存档里的 anchor / wisp 一律回退到棱镜，不抛错） */
 export function resolveAppearanceId(value: unknown): AppearanceId {
   if (typeof value === 'string' && isAppearanceId(value)) return value;
   // 也接受中文名 / 英文名

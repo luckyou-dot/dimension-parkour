@@ -15,12 +15,10 @@ describe('StateMachine', () => {
     expect(sm.current).toBe('menu');
   });
 
-  it('完整流程：menu → appearance → menu → settings → menu → playing → paused → playing → results → playing → paused → menu', () => {
+  it('完整流程：menu → settings → menu → playing → paused → playing → results → playing → paused → menu', () => {
     const sm = new StateMachine();
     const visited: AppState[] = [];
     sm.on((to) => visited.push(to));
-    sm.go('menu');
-    sm.go('appearance');
     sm.go('menu');
     sm.go('settings');
     sm.go('menu');
@@ -32,8 +30,6 @@ describe('StateMachine', () => {
     sm.go('paused');
     sm.go('menu');
     expect(visited).toEqual([
-      'menu',
-      'appearance',
       'menu',
       'settings',
       'menu',
@@ -88,7 +84,9 @@ describe('StateMachine', () => {
     expect(() => sm.go('results')).toThrow(StateTransitionError);
     expect(sm.current).toBe('menu');
     sm.go('playing');
-    expect(() => sm.go('appearance')).toThrow(StateTransitionError);
+    expect(() => sm.go('boot')).toThrow(StateTransitionError);
+    // 2026-12-18 单外观后已删除 appearance 状态：不再是合法目标
+    expect(() => sm.go('appearance' as unknown as AppState)).toThrow(StateTransitionError);
     expect(sm.current).toBe('playing');
   });
 
@@ -124,7 +122,7 @@ describe('Settings', () => {
     expect(withSetting(base, 'masterVolume', 0.42).masterVolume).toBe(0.42);
   });
 
-  it('三个外观共用同一份玩法配置：player / jump / slide / lane / run', () => {
+  it('外观不参与玩法配置：只保留棱镜，CONFIG 里没有按外观区分的字段', () => {
     // 配置里不存在按外观区分的字段（外观只存在于 gameplay/appearances.json）
     expect(Object.keys(CONFIG.player).sort()).toEqual(['radius', 'slideHeight', 'standHeight']);
     expect('appearance' in CONFIG).toBe(false);

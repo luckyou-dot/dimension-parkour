@@ -98,8 +98,8 @@ export class ProjectileView {
   private readonly outline: THREE.LineBasicMaterial;
 
   constructor(scene: THREE.Scene, clipPlanes: THREE.Plane[]) {
-    // 飞行物不随主题换色：预警与弹体用霓虹主题的致命色（红色系），在三个主题里都最醒目
-    const palette = obstaclePaletteFor('3d', 'neon');
+    // 飞行物用纸雕白昼的 3D 调色板：预警与弹体取最醒目的红色系
+    const palette = obstaclePaletteFor('3d');
     const { length, radius } = CONFIG.projectiles.missile;
     const { radius: meteorRadius, shockHeight } = CONFIG.projectiles.meteor;
 

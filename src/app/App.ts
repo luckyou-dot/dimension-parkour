@@ -1,5 +1,5 @@
 import { smoothStep, speedDipRatio } from '../core/easing';
-import { lerp } from '../core/math';
+import { damp, lerp } from '../core/math';
 import type { DimensionMode } from '../core/collision/layers';
 import { DifficultyDirector } from '../gameplay/DifficultyDirector';
 import { DimensionManager, type DimensionPhase } from '../gameplay/DimensionManager';
@@ -13,14 +13,15 @@ import { ChunkSpawner, type SwitchAdjustment } from '../gameplay/chunks/ChunkSpa
 import { CHUNK_MANIFEST } from '../gameplay/chunks/data';
 import {
   appearanceById,
-  resolveAppearanceId,
   type AppearanceDefinition,
   type AppearanceId,
 } from '../gameplay/appearanceCatalog';
 import { AssetLoader } from '../assets/AssetLoader';
 import { buildProceduralCharacter } from '../assets/ProceduralCharacter';
+import { AmbientPaper } from '../render/AmbientPaper';
 import { CameraRig } from '../render/CameraRig';
 import { ChunkView } from '../render/ChunkView';
+import { ParticleFx } from '../render/ParticleFx';
 import { PickupView } from '../render/PickupView';
 import { PlayerView } from '../render/PlayerView';
 import { ProjectileView } from '../render/ProjectileView';
@@ -108,7 +109,8 @@ interface ResultsSummary {
 
 /**
  * 应用装配：渲染器、场景、相机、玩法系统、资产（外观 GLB / 程序化兜底）、状态机与界面。
- * P7 起完整流程：加载页 → 主菜单 → 外观选择 / 说明 / 设置 → 开始跑 → 暂停 → 结算 → 重开 / 主菜单；
+ * P7 起完整流程：加载页 → 主菜单 → 操作说明 / 设置 → 开始跑 → 暂停 → 结算 → 重开 / 主菜单；
+ * （2026-12-18 单外观后主菜单移除外观选择入口）
  * 存档与设置写入 localStorage（SaveStore）。
  */
 export class App {
@@ -134,7 +136,16 @@ export class App {
   private readonly spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST });
   private readonly startDistance = parseStartDistance();
   private readonly player = new PlayerController(this.run, {
-    onStumble: () => this.events.emit('player.stumble', { speed: this.run.speed }),
+    onStumble: () => {
+      this.events.emit('player.stumble', { speed: this.run.speed });
+      // 受击纸屑（仅表现）
+      this.particles.burst(
+        'hit',
+        this.centerline(this.player.z) + this.currentX,
+        this.player.y + 1.0,
+        this.player.z,
+      );
+    },
     onDeath: (reason) => this.events.emit('player.death', { distance: this.player.z, reason }),
   });
   private readonly score = new ScoreManager();
@@ -147,6 +158,13 @@ export class App {
         score: this.score.score,
         multiplier: this.score.multiplier,
       });
+      // 拾取纸屑（仅表现）：金币金色、星星青白
+      this.particles.burst(
+        pickup.kind,
+        this.centerline(pickup.z) + pickup.x,
+        pickup.y,
+        pickup.z,
+      );
     },
   });
   private readonly projectiles = new ProjectileSpawner({
@@ -155,6 +173,13 @@ export class App {
   });
   private readonly projectileView: ProjectileView;
   private readonly pickupView: PickupView;
+  private readonly particles: ParticleFx;
+  private readonly ambient: AmbientPaper;
+  /** 色调分级动态参数（平滑后）：速度感 0..1 / 受击 0..1 */
+  private speedFx = 0;
+  private damageFx = 0;
+  /** 上一逻辑步是否在地面（落地瞬间触发灰尘纸屑） */
+  private wasGrounded = true;
   private readonly loop: GameLoop;
   private readonly debug: DebugPanel | null;
   private firstFrameRendered = false;
@@ -219,6 +244,8 @@ export class App {
     this.spawner.world.attach(this.projectiles);
     this.speedLines = new SpeedLines(this.scene.scene);
     this.sideSpeedLines = new SideSpeedLines(this.scene.scene);
+    this.particles = new ParticleFx(this.scene.scene);
+    this.ambient = new AmbientPaper(this.scene.scene);
     this.input = new Input();
     this.input.onAction(this.handleAction);
 
@@ -308,13 +335,6 @@ export class App {
       case 'menu':
         this.enterMenu();
         return;
-      case 'appearance':
-        this.ui.hideMenu();
-        this.ui.showAppearance({
-          selectedId: this.appearanceId,
-          totalCoins: this.save.data.totalCoins,
-        });
-        return;
       case 'howto':
         this.ui.hideMenu();
         this.ui.hidePause();
@@ -357,18 +377,11 @@ export class App {
   private createActions(): UIActions {
     return {
       onStart: () => this.startFromMenu(),
-      onOpenAppearance: () => {
-        if (this.stateMachine.can('appearance')) this.stateMachine.go('appearance');
-      },
       onOpenHowto: () => {
         if (this.stateMachine.can('howto')) this.stateMachine.go('howto');
       },
       onOpenSettings: () => {
         if (this.stateMachine.can('settings')) this.stateMachine.go('settings');
-      },
-      onSelectAppearance: (id) => this.selectAppearance(id),
-      onCloseAppearance: () => {
-        if (this.stateMachine.can('menu')) this.stateMachine.go('menu');
       },
       onCloseHowto: () => this.closeOverlay('howto'),
       onCloseSettings: () => this.closeOverlay('settings'),
@@ -404,17 +417,6 @@ export class App {
     const current = this.save.data.settings;
     const next = withSetting(current, key, value as never);
     this.save.update({ settings: next });
-  }
-
-  private selectAppearance(id: string): void {
-    const resolved = resolveAppearanceId(id);
-    this.save.update({ appearance: resolved });
-    this.appearanceId = resolved;
-    void this.applyAppearance(appearanceById(resolved));
-    this.ui.updateAppearance({
-      selectedId: resolved,
-      totalCoins: this.save.data.totalCoins,
-    });
   }
 
   private resumeFromPause(): void {
@@ -577,6 +579,19 @@ export class App {
     this.currentY = this.player.y;
     this.currentZ = this.player.z;
     this.currentLead = this.player.lead;
+
+    // 落地灰尘纸屑（仅表现）：离地后重新落地时触发
+    if (!this.player.isDead) {
+      if (this.player.isGrounded && !this.wasGrounded) {
+        this.particles.burst(
+          'land',
+          this.centerline(this.player.z) + laneX,
+          this.player.y,
+          this.player.z,
+        );
+      }
+      this.wasGrounded = this.player.isGrounded;
+    }
 
     // 拾取与计分：失败后不再收集、也不再得分
     if (!this.player.isDead) {
@@ -741,13 +756,13 @@ export class App {
       playerZ: z,
     });
     this.pickupView.update(this.pickups.pickups, this.centerline, this.viewTime);
-    this.theme.update(
-      this.spawner.chunkAt(z)?.startZ ?? z,
-      cameraZ,
-      frameDelta,
-      this.centerline,
-      blend2d,
-    );
+    this.theme.update(cameraZ, this.centerline, blend2d);
+    // 实时阴影：方向光跟随镜头锚点（阴影贴图只覆盖玩家周围一块区域）
+    const shadowX = this.centerline(cameraZ);
+    const sun = this.scene.sun;
+    sun.position.set(shadowX + 16, 30, cameraZ - 4);
+    sun.target.position.set(shadowX, 0, cameraZ + 14);
+    sun.target.updateMatrixWorld();
     this.cameraRig.update(
       cameraZ,
       { phase, rotateProgress, target2d, clipHalfWidth },
@@ -784,6 +799,15 @@ export class App {
       );
     }
 
+    this.particles.update(frameDelta);
+    // 环境纸瓣跟随镜头锚点（菜单 / 结算时同样缓慢飘落）
+    this.ambient.update(frameDelta, cameraZ, this.centerline(cameraZ));
+    // 色调分级动态参数：高速时边缘径向拉伸（受击掉速回落）+ 受击红晕
+    const targetSpeed = active ? speedRatioAt(cameraSpeed) : 0;
+    const targetDamage = active && this.player.hurtFlash > 0 ? 1 : 0;
+    this.speedFx = damp(this.speedFx, targetSpeed, 6, frameDelta);
+    this.damageFx = damp(this.damageFx, targetDamage, 16, frameDelta);
+    this.renderer.setGradeState({ speed: this.speedFx, damage: this.damageFx });
     this.renderer.render(this.scene.scene, this.cameraRig.camera);
     this.debug?.update(frameDelta, logicSteps, alpha);
   }
@@ -845,9 +869,6 @@ export class App {
       this.closeOverlay(state);
       return;
     }
-    if (state === 'appearance') {
-      if (this.stateMachine.can('menu')) this.stateMachine.go('menu');
-    }
   }
 
   // ======================================================================
@@ -865,7 +886,7 @@ export class App {
     this.cameraRig.reset();
     this.dimension.reset();
     this.spawner.reset(this.startDistance);
-    this.theme.reset(this.startDistance);
+    this.theme.reset();
     // dev-only 起跑距离在重开时仍然生效，方便反复验证维度切换
     if (this.startDistance > 0) {
       this.run.warp(this.startDistance);
@@ -891,6 +912,8 @@ export class App {
     this.currentLead = 0;
     this.currentDimension = stable3dDimension();
     this.view2d = false;
+    this.wasGrounded = true;
+    this.damageFx = 0;
     this.ui.hideOverlays();
     this.ui.hud.element.hidden = false;
     this.loop.start();

@@ -37,7 +37,6 @@ export const TEXTS = {
   },
   menu: {
     start: '开始跑酷',
-    appearance: '外观选择',
     howto: '操作说明',
     settings: '设置',
     bestScore: '历史最高分',
@@ -45,22 +44,6 @@ export const TEXTS = {
     totalCoins: '累计金币',
     currentAppearance: '当前外观',
     hint: '按 Enter 开始',
-  },
-  appearance: {
-    title: '外观选择',
-    subtitle: '三个外观数值完全一致，只改变外形与配色',
-    current: '当前外观',
-    selected: '使用中',
-    select: '选择此外观',
-    back: '返回主菜单',
-    totalCoins: '累计金币',
-    unlockedNote: '全部外观默认解锁',
-    entranceReplay: '出场动画',
-    entrances: {
-      slice: '切面展开',
-      drop: '砸落登场',
-      fade: '幽光淡入',
-    },
   },
   howto: {
     title: '操作说明',

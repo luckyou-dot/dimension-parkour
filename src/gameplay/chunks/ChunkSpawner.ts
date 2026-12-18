@@ -9,7 +9,7 @@ import {
   hasObstacleInRange,
   type StagedChunk,
 } from '../switchSafety';
-import { applyThemeVariant, themeIndexAt } from '../themeCycle';
+import { applyThemeVariant } from '../themeVariant';
 import { createChunkRuntime, type ChunkRuntime } from './ChunkRuntime';
 import type { ChunkDefinition, ChunkManifest, RawChunk } from './ChunkTypes';
 import { validateChunk } from './ChunkValidator';
@@ -55,7 +55,7 @@ export interface ChunkSpawnerOptions {
  *      记录切点。
  *
  * 每个 chunk 在提交前经过两道按距离决定的改写（都不改变判定类型）：
- * - **主题变体**（`themeCycle.applyThemeVariant`）：激光周期 / 崩塌平台长度按 chunk 所属主题取值；
+ * - **主题变体**（`themeVariant.applyThemeVariant`）：激光周期（3.0s）/ 崩塌平台长度（7.2m）按纸雕白昼取值；
  * - **难度阶梯与密度兜底**（`DifficultyDirector.thin`）：只放出 `stage ≤ 当前阶段` 的障碍，并保证任意 100m 内不超上限。
  * 此外每 500m（500、1000、1500m…）放一段无障碍的喘息段；起点段算第 0 段。
  *
@@ -252,8 +252,8 @@ export class ChunkSpawner {
 
   private append(definition: ChunkDefinition): ChunkRuntime {
     const startZ = this.frontierZ();
-    // 主题变体（激光周期 / 崩塌平台长度）→ 难度阶梯与密度兜底，之后才创建运行时实例
-    const themed = applyThemeVariant(definition, themeIndexAt(startZ));
+    // 主题变体（纸雕白昼：激光周期 / 崩塌平台长度）→ 难度阶梯与密度兜底，之后才创建运行时实例
+    const themed = applyThemeVariant(definition);
     const thinned = this.difficulty.thin(themed, startZ, this.densityHistory);
     const runtime = createChunkRuntime(thinned, this.nextIndex, startZ, this.frontierX());
     this.nextIndex += 1;

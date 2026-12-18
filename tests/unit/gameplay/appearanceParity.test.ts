@@ -39,14 +39,14 @@ function boundsOf(appearance: (typeof APPEARANCES)[number]): {
 }
 
 describe('外观数据（appearances.json）', () => {
-  it('恰好三个外观：棱镜 Prism / 重锚 Anchor / 幽狐 Wisp，全部默认解锁', () => {
-    expect(APPEARANCES.map((a) => a.id)).toEqual(['prism', 'anchor', 'wisp']);
-    expect(APPEARANCES.map((a) => a.name)).toEqual(['棱镜', '重锚', '幽狐']);
-    expect(APPEARANCES.map((a) => a.codename)).toEqual(['Prism', 'Anchor', 'Wisp']);
+  it('2026-12-18 起只保留棱镜 · Prism 一个外观（重锚 / 幽狐已删除）', () => {
+    expect(APPEARANCES.map((a) => a.id)).toEqual(['prism']);
+    expect(APPEARANCES.map((a) => a.name)).toEqual(['棱镜']);
+    expect(APPEARANCES.map((a) => a.codename)).toEqual(['Prism']);
     expect(DEFAULT_APPEARANCE_ID).toBe('prism');
   });
 
-  it('每张外观卡包含外形 / 配色 / 出场动画，字段固定且不含任何数值属性', () => {
+  it('棱镜卡包含外形 / 配色 / 出场动画，字段固定且不含任何数值属性', () => {
     for (const appearance of APPEARANCES) {
       expect(Object.keys(appearance).sort()).toEqual([...APPEARANCE_FIELDS].sort());
       expect(appearance.tagline.length).toBeGreaterThan(0);
@@ -59,27 +59,28 @@ describe('外观数据（appearances.json）', () => {
       const text = JSON.stringify(appearance);
       expect(text).not.toMatch(/speed|gravity|radius|jump|slide|coin|score/i);
     }
+    expect(APPEARANCES[0]?.name).toBe('棱镜');
+    expect(APPEARANCES[0]?.codename).toBe('Prism');
   });
 
-  it('三个外观的出场动画风格互不相同', () => {
-    expect(new Set(APPEARANCES.map((a) => a.entrance.style)).size).toBe(3);
-    expect(new Set(APPEARANCES.map((a) => a.silhouette)).size).toBe(3);
-  });
-
-  it('resolveAppearanceId 把未知值安全回退到默认外观，也接受中文名 / 英文名', () => {
-    expect(resolveAppearanceId('anchor')).toBe('anchor');
-    expect(resolveAppearanceId('重锚')).toBe('anchor');
-    expect(resolveAppearanceId('Wisp')).toBe('wisp');
+  it('resolveAppearanceId 把旧存档里的 anchor / wisp 与未知值安全回退到棱镜，也接受中文名 / 英文名', () => {
+    expect(resolveAppearanceId('prism')).toBe('prism');
+    expect(resolveAppearanceId('棱镜')).toBe('prism');
+    expect(resolveAppearanceId('Prism')).toBe('prism');
+    // 已删除的外观 id / 中文名都回退到默认（棱镜），不抛错
+    expect(resolveAppearanceId('anchor')).toBe('prism');
+    expect(resolveAppearanceId('wisp')).toBe('prism');
+    expect(resolveAppearanceId('重锚')).toBe('prism');
+    expect(resolveAppearanceId('Wisp')).toBe('prism');
     expect(resolveAppearanceId('unknowable')).toBe('prism');
     expect(resolveAppearanceId(undefined)).toBe('prism');
     expect(resolveAppearanceId(42)).toBe('prism');
-    expect(appearanceById('wisp').name).toBe('幽狐');
+    expect(appearanceById('wisp').name).toBe('棱镜');
   });
 });
 
 describe('外观参数完全一致（外观只改变视觉表现）', () => {
-  it('appearanceParity：三个外观共用同一份 CONFIG.player / jump / slide / lane / run', () => {
-    // 配置是同一份只读常量对象：所有外观读到的引用与数值完全一致
+  it('appearanceParity：控制器共用同一份 CONFIG.player / jump / slide / lane / run', () => {
     for (const _appearance of APPEARANCES) {
       expect(CONFIG.player.radius).toBe(0.35);
       expect(CONFIG.player.standHeight).toBe(1.8);
@@ -96,53 +97,45 @@ describe('外观参数完全一致（外观只改变视觉表现）', () => {
     }
   });
 
-  it('三个外观的程序化模型都在脚底附近为原点、头顶接近站立高度、面朝 +Z 有前凸', () => {
-    const heights = APPEARANCES.map((appearance) => {
-      const { minY, maxY, meshes } = boundsOf(appearance);
-      expect(meshes).toBeGreaterThan(0);
-      // 原点在脚底（最低点接近 0，不超过半米）
-      expect(minY).toBeGreaterThanOrEqual(-0.05);
-      expect(minY).toBeLessThan(0.4);
-      // 模型不超过站立高度的 1.25 倍（头顶装饰允许略高）
-      expect(maxY).toBeLessThanOrEqual(CONFIG.player.standHeight * 1.25);
-      expect(maxY).toBeGreaterThan(CONFIG.player.standHeight * 0.6);
-      return maxY;
-    });
-    expect(heights).toHaveLength(3);
+  it('棱镜的程序化兜底模型在脚底附近为原点、头顶接近站立高度', () => {
+    const appearance = APPEARANCES[0];
+    expect(appearance).toBeDefined();
+    if (appearance === undefined) return;
+    const { minY, maxY, meshes } = boundsOf(appearance);
+    expect(meshes).toBeGreaterThan(0);
+    // 原点在脚底（最低点接近 0，不超过半米）
+    expect(minY).toBeGreaterThanOrEqual(-0.05);
+    expect(minY).toBeLessThan(0.4);
+    // 模型不超过站立高度的 1.25 倍（头顶装饰允许略高）
+    expect(maxY).toBeLessThanOrEqual(CONFIG.player.standHeight * 1.25);
+    expect(maxY).toBeGreaterThan(CONFIG.player.standHeight * 0.6);
   });
 
-  it('三个外观在真实 PlayerController 中的推进 / 跳跃 / 二段跳 / 滑铲 / 变道轨迹完全一致', () => {
-    const trace = (index: number): string => {
-      // 外观只作视觉：控制器不接收外观参数；这里用不同外观触发一次装配再跑同一段输入
-      const appearance = APPEARANCES[index];
-      expect(appearance).toBeDefined();
-      const run = new RunManager();
-      const player = new PlayerController(run, {});
-      const lanes = new LaneSystem();
-      const dt = CONFIG.loop.fixedDt;
-      const samples: number[] = [];
-      for (let step = 0; step < 180; step += 1) {
-        if (step === 30) player.requestJump();
-        if (step === 40) player.requestJump();
-        if (step === 80) player.requestSlide();
-        if (step === 100) lanes.moveRight();
-        if (step === 130) lanes.moveLeft();
-        run.advance(dt);
-        lanes.update(dt);
-        player.update(dt, {
-          laneX: lanes.x,
-          laneChanging: lanes.isChanging,
-          world: FLAT_WORLD,
-          obstacleChecksEnabled: true,
-        });
-        samples.push(player.z, player.y, player.height, lanes.x);
-      }
-      return samples.map((v) => v.toFixed(6)).join(',');
-    };
-    const baseline = trace(0);
-    expect(trace(1)).toBe(baseline);
-    expect(trace(2)).toBe(baseline);
+  it('PlayerController 的推进 / 跳跃 / 二段跳 / 滑铲 / 变道轨迹（控制器不接收外观参数）', () => {
+    const run = new RunManager();
+    const player = new PlayerController(run, {});
+    const lanes = new LaneSystem();
+    const dt = CONFIG.loop.fixedDt;
+    const samples: number[] = [];
+    for (let step = 0; step < 180; step += 1) {
+      if (step === 30) player.requestJump();
+      if (step === 40) player.requestJump();
+      if (step === 80) player.requestSlide();
+      if (step === 100) lanes.moveRight();
+      if (step === 130) lanes.moveLeft();
+      run.advance(dt);
+      lanes.update(dt);
+      player.update(dt, {
+        laneX: lanes.x,
+        laneChanging: lanes.isChanging,
+        world: FLAT_WORLD,
+        obstacleChecksEnabled: true,
+      });
+      samples.push(player.z, player.y, player.height, lanes.x);
+    }
+    const trace = samples.map((v) => v.toFixed(6)).join(',');
     // 轨迹里确实发生了跳跃 / 滑铲 / 变道（不是空轨迹）
-    expect(baseline).toContain('0.9'); // 滑铲高度
+    expect(trace).toContain('0.9'); // 滑铲高度
+    expect(trace).toContain('11.5'); // 首跳初速度
   });
 });

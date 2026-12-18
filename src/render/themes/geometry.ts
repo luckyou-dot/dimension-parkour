@@ -1,17 +1,24 @@
 import * as THREE from 'three';
 
-/** 待合并的子几何：单位几何 + 摆放（位置 / 欧拉角 / 缩放），合并结果不保留子几何的索引 */
+/** 待合并的子几何：单位几何 + 摆放（位置 / 欧拉角 / 缩放）+ 可选顶点色 */
 export interface GeometryPart {
   readonly geometry: THREE.BufferGeometry;
   readonly position?: readonly [number, number, number];
   readonly rotation?: readonly [number, number, number];
   readonly scale?: readonly [number, number, number];
+  /** 顶点色（sRGB 十六进制）；缺省不写入颜色属性 */
+  readonly color?: number;
 }
 
-/** 把若干子几何烘焙成一个非索引 BufferGeometry（position + normal），用于路侧元素的单次实例化绘制 */
+/**
+ * 把若干子几何烘焙成一个非索引 BufferGeometry（position + normal [+ color]），
+ * 用于路侧元素的单次实例化绘制。任意子几何带 `color` 时，结果为所有顶点写颜色属性。
+ */
 export function mergeParts(parts: readonly GeometryPart[]): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
+  const colors: number[] = [];
+  const withColors = parts.some((part) => part.color !== undefined);
   const vertex = new THREE.Vector3();
   const normal = new THREE.Vector3();
   const partMatrix = new THREE.Matrix4();
@@ -20,6 +27,8 @@ export function mergeParts(parts: readonly GeometryPart[]): THREE.BufferGeometry
   const scaling = new THREE.Vector3();
   const euler = new THREE.Euler();
   const quaternion = new THREE.Quaternion();
+  const color = new THREE.Color();
+  const white = new THREE.Color(0xffffff);
 
   for (const part of parts) {
     const source = part.geometry.index === null ? part.geometry : part.geometry.toNonIndexed();
@@ -33,70 +42,43 @@ export function mergeParts(parts: readonly GeometryPart[]): THREE.BufferGeometry
     quaternion.setFromEuler(euler.set(rx, ry, rz));
     partMatrix.compose(translation, quaternion, scaling);
     normalMatrix.getNormalMatrix(partMatrix);
+    if (withColors) color.setHex(part.color ?? 0xffffff);
     for (let i = 0; i < sourcePosition.count; i += 1) {
       vertex.fromBufferAttribute(sourcePosition, i).applyMatrix4(partMatrix);
       normal.fromBufferAttribute(sourceNormal, i).applyMatrix3(normalMatrix).normalize();
       positions.push(vertex.x, vertex.y, vertex.z);
       normals.push(normal.x, normal.y, normal.z);
+      if (withColors) {
+        const c = part.color === undefined ? white : color;
+        colors.push(c.r, c.g, c.b);
+      }
     }
   }
 
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  if (withColors) merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return merged;
 }
 
-/** 按高度写顶点色（底色 → 顶色），配合 vertexColors 材质做水墨式的「下浓上淡」 */
-export function tintByHeight(
-  geometry: THREE.BufferGeometry,
-  bottom: number,
-  top: number,
-): THREE.BufferGeometry {
-  const position = geometry.getAttribute('position');
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (let i = 0; i < position.count; i += 1) {
-    const y = position.getY(i);
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-  }
-  const span = Math.max(maxY - minY, 1e-6);
-  const low = new THREE.Color(bottom);
-  const high = new THREE.Color(top);
-  const color = new THREE.Color();
-  const colors = new Float32Array(position.count * 3);
-  for (let i = 0; i < position.count; i += 1) {
-    color.lerpColors(low, high, (position.getY(i) - minY) / span);
-    colors[i * 3] = color.r;
-    colors[i * 3 + 1] = color.g;
-    colors[i * 3 + 2] = color.b;
-  }
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geometry;
-}
-
 /**
- * 阶梯状剪影（楼群）：在 YZ 平面上沿 z ∈ [0, length] 铺 `blocks` 个矩形，块高由 `heightAt` 给出。
- * 只用于远景层，双面材质渲染。
+ * 纸雕箭头（速度带）：平躺在地面上、指向 +Z 的 V 形双翼（单位尺寸 x∈[-0.5,0.5]、z∈[-0.5,0.5]），
+ * 用两个旋转的细长盒合并；实例化时按（赛道宽 × 高度 × 长度）缩放。
  */
-export function createSteppedSilhouette(
-  length: number,
-  blocks: number,
-  baseY: number,
-  heightAt: (index: number) => number,
-): THREE.BufferGeometry {
-  const step = length / blocks;
-  const positions: number[] = [];
-  for (let i = 0; i < blocks; i += 1) {
-    const z0 = i * step;
-    const z1 = z0 + step;
-    const top = heightAt(i);
-    positions.push(0, baseY, z0, 0, baseY, z1, 0, top, z0, 0, baseY, z1, 0, top, z1, 0, top, z0);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  return geometry;
+export function createChevronGeometry(): THREE.BufferGeometry {
+  return mergeParts([
+    {
+      geometry: new THREE.BoxGeometry(0.17, 1, 1),
+      position: [-0.25, 0, 0],
+      rotation: [0, -0.56, 0],
+    },
+    {
+      geometry: new THREE.BoxGeometry(0.17, 1, 1),
+      position: [0.25, 0, 0],
+      rotation: [0, 0.56, 0],
+    },
+  ]);
 }
 
 /**

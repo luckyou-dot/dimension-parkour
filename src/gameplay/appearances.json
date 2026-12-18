@@ -1,5 +1,5 @@
 {
-  "$comment": "P7 外观数据（数据驱动）。只放视觉表现：配色、比例、出场动画；不含任何玩法数值（速度 / 碰撞 / 跳跃在 app/config.ts，三个外观共用同一份）。",
+  "$comment": "P7 外观数据（数据驱动）。只放视觉表现：配色、比例、出场动画；不含任何玩法数值（速度 / 碰撞 / 跳跃在 app/config.ts）。2026-12-18 用户决定：只保留棱镜 · Prism，重锚 / 幽狐已删除。",
   "defaultAppearance": "prism",
   "appearances": [
     {
@@ -21,46 +21,6 @@
         "cubicBezier": [0.2, 0.8, 0.2, 1]
       },
       "silhouette": "prism"
-    },
-    {
-      "id": "anchor",
-      "name": "重锚",
-      "codename": "Anchor",
-      "tagline": "沉入地心，稳如磐石",
-      "model": "./assets/models/anchor.glb",
-      "palette": {
-        "primary": "#ffb057",
-        "secondary": "#c2451e",
-        "accent": "#ffe9c7",
-        "trail": "#ff8a3d",
-        "shadow": "#2a1406"
-      },
-      "entrance": {
-        "style": "drop",
-        "durationMs": 1000,
-        "cubicBezier": [0.3, 0, 0.2, 1]
-      },
-      "silhouette": "anchor"
-    },
-    {
-      "id": "wisp",
-      "name": "幽狐",
-      "codename": "Wisp",
-      "tagline": "幽光掠影，来去无踪",
-      "model": "./assets/models/wisp.glb",
-      "palette": {
-        "primary": "#b388ff",
-        "secondary": "#ff5fa2",
-        "accent": "#f3e8ff",
-        "trail": "#d0a8ff",
-        "shadow": "#1c0f33"
-      },
-      "entrance": {
-        "style": "fade",
-        "durationMs": 1100,
-        "cubicBezier": [0.25, 0.6, 0.3, 1]
-      },
-      "silhouette": "wisp"
     }
   ]
 }

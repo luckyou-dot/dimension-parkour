@@ -62,12 +62,12 @@ function runtimeOf(kind: string): ObstacleRuntime {
 describe('障碍维度双风格', () => {
   const factory = new ObstacleViewFactory([]);
 
-  it('每个主题的 2D / 3D 调色板逐键不同，三个主题之间也不同（主题变体）', () => {
-    const keys = Object.keys(OBSTACLE_THEME_STYLES.neon['3d']) as Array<
-      keyof (typeof OBSTACLE_THEME_STYLES)['neon']['3d']
+  it('纸雕白昼（唯一主题）的 2D / 3D 调色板逐键不同、共 11 个角色', () => {
+    const keys = Object.keys(OBSTACLE_THEME_STYLES.paper['3d']) as Array<
+      keyof (typeof OBSTACLE_THEME_STYLES)['paper']['3d']
     >;
     expect(keys).toHaveLength(11);
-    expect(THEME_IDS).toEqual(['neon', 'paper', 'ink']);
+    expect(THEME_IDS).toEqual(['paper']);
     for (const theme of THEME_IDS) {
       for (const key of keys) {
         expect(obstaclePaletteFor('2d', theme)[key]).toBe(OBSTACLE_THEME_STYLES[theme]['2d'][key]);
@@ -77,11 +77,9 @@ describe('障碍维度双风格', () => {
         );
       }
     }
-    // 致命色随主题换色相：三个主题的低梁 / 立柱 / 轻障碍色互不相同
-    for (const key of ['lowBar', 'pillar', 'slow'] as const) {
-      const colors = THEME_IDS.map((theme) => OBSTACLE_THEME_STYLES[theme]['3d'][key]);
-      expect(new Set(colors).size, key).toBe(THEME_IDS.length);
-    }
+    // 语义色：致命色（低梁 / 立柱）与轻障碍（黄 / 绿）明显不同色相
+    expect(OBSTACLE_THEME_STYLES.paper['3d'].lowBar).not.toBe(OBSTACLE_THEME_STYLES.paper['3d'].slow);
+    expect(OBSTACLE_THEME_STYLES.paper['2d'].pillar).not.toBe(OBSTACLE_THEME_STYLES.paper['2d'].slow);
   });
 
   it('3D 视图只显示真实几何，2D 视图只显示切片内的代理（每个会碰撞的障碍在 2D 下都看得见）', () => {
@@ -169,16 +167,16 @@ describe('障碍维度双风格', () => {
 
   it('2D 段的障碍在 3D 视图里居中显示（不按车道、移动块不横移）：切过去之前看到的就是切过去之后的样子', () => {
     const pillar = createObstacleRuntime({ type: 'pillar', lane: 0, z: 10 }, 1, 10);
-    const lateral = factory.create(pillar, '2d', 'neon');
+    const lateral = factory.create(pillar, '2d', 'paper');
     lateral.setView2d(false);
     expect(visibleMeshes(lateral.root)[0]?.position.x).toBe(2.5);
 
-    const centered = factory.create(pillar, '2d', 'neon', true);
+    const centered = factory.create(pillar, '2d', 'paper', true);
     centered.setView2d(false);
     expect(visibleMeshes(centered.root)[0]?.position.x).toBe(0);
 
     const block = createObstacleRuntime({ type: 'moving_block', lane: 1, z: 10, laneTo: 0 }, 1, 10);
-    const blockView = factory.create(block, '2d', 'neon', true);
+    const blockView = factory.create(block, '2d', 'paper', true);
     blockView.setView2d(false);
     block.step(0, 1.2, { x: 0, z: 0, grounded: true, bottomY: 0 });
     blockView.update(1.2);
@@ -209,7 +207,7 @@ describe('障碍维度双风格', () => {
 
   it('动态障碍的外观跟随运行时状态：激光点亮 / 摆锤摆角 / 移动块横移 / 崩塌平台下坠', () => {
     const laser = runtimeOf('laser_gate');
-    const laserView = factory.create(laser, '3d', 'neon');
+    const laserView = factory.create(laser, '3d', 'paper');
     laser.step(0, 0.5, { x: 0, z: 0, grounded: true, bottomY: 0 });
     laserView.update(0.5);
     expect(visibleMeshes(laserView.root).length).toBe(3);
@@ -218,7 +216,7 @@ describe('障碍维度双风格', () => {
     expect(visibleMeshes(laserView.root).length).toBe(2);
 
     const saw = runtimeOf('saw');
-    const sawView = factory.create(saw, '3d', 'neon');
+    const sawView = factory.create(saw, '3d', 'paper');
     saw.step(0, 0.6, { x: 0, z: 0, grounded: true, bottomY: 0 });
     sawView.update(0.6);
     const arm = sawView.root.children.find((child) => child instanceof THREE.Group);
@@ -226,7 +224,7 @@ describe('障碍维度双风格', () => {
     expect((arm as THREE.Group).rotation.x).toBeCloseTo(-Math.PI / 4, 9);
 
     const block = runtimeOf('moving_block');
-    const blockView = factory.create(block, '3d', 'neon');
+    const blockView = factory.create(block, '3d', 'paper');
     block.step(0, 1.2, { x: 0, z: 0, grounded: true, bottomY: 0 });
     blockView.update(1.2);
     const group = blockView.root.children.find((child) => child instanceof THREE.Group);
@@ -234,7 +232,7 @@ describe('障碍维度双风格', () => {
 
     const crumble = runtimeOf('crumble');
     if (!(crumble instanceof CrumbleObstacle)) throw new Error('crumble 样本类型不对');
-    const crumbleView = factory.create(crumble, '3d', 'neon');
+    const crumbleView = factory.create(crumble, '3d', 'paper');
     crumble.step(0.1, 0, { x: 0, z: 10, grounded: true, bottomY: 0 });
     crumbleView.update(0);
     const slab = visibleMeshes(crumbleView.root).find(

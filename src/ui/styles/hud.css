@@ -1,72 +1,93 @@
-/* ---------- HUD（P2 最小版：距离 / 速度 / 当前车道） ---------- */
+/* ---------- HUD（纸雕白昼主题：墨色字 + 米白半透明纸片） ---------- */
 
 .hud {
   position: absolute;
   inset: 0;
   pointer-events: none;
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 3px rgb(0 0 0 / 45%);
+  color: var(--color-text);
+}
+
+.hud[hidden] {
+  display: none;
 }
 
 .hud-corner {
   position: absolute;
-  top: 18px;
+  top: 16px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+  padding: 8px 14px 9px;
+  border: 1px solid rgb(43 33 24 / 12%);
+  border-radius: 12px;
+  background: rgb(255 251 243 / 72%);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgb(70 45 20 / 12%);
 }
 
 .hud-corner-left {
-  left: 22px;
+  left: 18px;
+  align-items: flex-start;
 }
 
 .hud-corner-right {
-  right: 22px;
+  right: 18px;
   align-items: flex-end;
 }
 
-/* ---------- 计分（P6 第二段：总分 / 倍率 / 金币 / 星星） ---------- */
+/* ---------- 计分（顶部中央总分 / 右上倍率 / 左下金币与星星） ---------- */
 
 .hud-score {
   position: absolute;
-  top: 18px;
+  top: 16px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
+  padding: 6px 26px 8px;
+  border: 1px solid rgb(43 33 24 / 12%);
+  border-radius: 14px;
+  background: rgb(255 251 243 / 72%);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgb(70 45 20 / 12%);
 }
 
 .hud-score .hud-value {
-  font-size: 34px;
+  font-size: 32px;
 }
 
 .hud-multiplier {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
-  margin-top: 10px;
+  gap: 3px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(43 33 24 / 12%);
+  width: 100%;
 }
 
 .hud-multiplier .hud-value {
-  font-size: 22px;
+  font-size: 21px;
   color: var(--color-accent);
 }
 
 .hud-pickups {
   position: absolute;
-  left: 22px;
-  bottom: 72px;
+  left: 18px;
+  bottom: 70px;
   display: flex;
   align-items: center;
   gap: 16px;
   padding: 6px 14px;
-  border: 1px solid rgb(244 247 255 / 12%);
+  border: 1px solid rgb(43 33 24 / 12%);
   border-radius: 999px;
-  background: rgb(8 12 26 / 45%);
+  background: rgb(255 251 243 / 72%);
   backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgb(70 45 20 / 12%);
 }
 
 .hud-pickup {
@@ -82,65 +103,67 @@
 }
 
 .hud-pickup-icon.is-coin {
-  background: #ffc107;
-  box-shadow: 0 0 8px rgb(255 193 7 / 70%);
+  background: #e0a100;
+  box-shadow: 0 0 6px rgb(255 193 7 / 55%);
 }
 
 .hud-pickup-icon.is-star {
-  background: #9bf6ff;
-  box-shadow: 0 0 8px rgb(155 246 255 / 70%);
+  background: #2fa8cc;
+  box-shadow: 0 0 6px rgb(79 214 255 / 60%);
 }
 
 .hud-pickup-value {
   min-width: 1.6em;
   font-size: 15px;
-  font-weight: 650;
+  font-weight: 700;
   color: var(--color-text);
 }
 
 .hud-label {
-  font-size: 12px;
+  font-size: 11px;
+  font-weight: 600;
   letter-spacing: 0.22em;
-  color: rgb(244 247 255 / 55%);
+  color: var(--color-ink-soft);
 }
 
 .hud-value {
   font-size: 26px;
-  font-weight: 650;
+  font-weight: 750;
   line-height: 1;
   color: var(--color-text);
 }
 
 /* 受击掉速：速度数值变红，与 HUD 的恢复过程一起给出明确反馈 */
 .hud-number.is-stumbling {
-  color: #ff8a80;
+  color: #b3261e;
 }
 
 /* 被实体挡住：前进速度归零，用琥珀色强调「停住、正在被甩下」 */
 .hud-number.is-blocked {
-  color: #ffb057;
+  color: #a15c00;
 }
 
 .hud-unit {
   margin-left: 5px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.05em;
-  color: rgb(244 247 255 / 60%);
+  color: var(--color-ink-soft);
 }
 
 .hud-lane {
   position: absolute;
-  left: 22px;
-  bottom: 20px;
+  left: 18px;
+  bottom: 18px;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px;
-  border: 1px solid rgb(244 247 255 / 12%);
+  padding: 7px 14px;
+  border: 1px solid rgb(43 33 24 / 12%);
   border-radius: 999px;
-  background: rgb(8 12 26 / 45%);
+  background: rgb(255 251 243 / 72%);
   backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgb(70 45 20 / 12%);
 }
 
 .hud-lane-pills {
@@ -152,7 +175,7 @@
   width: 26px;
   height: 6px;
   border-radius: 3px;
-  background: rgb(244 247 255 / 18%);
+  background: rgb(43 33 24 / 18%);
   transition:
     background-color 0.12s ease-out,
     box-shadow 0.12s ease-out;
@@ -160,13 +183,13 @@
 
 .hud-lane-pill.is-active {
   background: var(--color-accent);
-  box-shadow: 0 0 10px rgb(55 245 212 / 70%);
+  box-shadow: 0 0 0 2px rgb(194 69 45 / 22%);
 }
 
 .hud-lane-name {
   min-width: 1.5em;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.1em;
   color: var(--color-accent);
   text-align: center;
@@ -174,35 +197,41 @@
 
 .hud-hint {
   position: absolute;
-  right: 22px;
-  bottom: 20px;
+  right: 18px;
+  bottom: 18px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgb(255 251 243 / 56%);
   font-size: 12px;
+  font-weight: 600;
   letter-spacing: 0.08em;
-  color: rgb(244 247 255 / 45%);
+  color: var(--color-ink-soft);
 }
 
-/* ---------- 维度徽章与切换预警（P4） ---------- */
+/* ---------- 维度徽章、切换预警与倒计时（底部中央） ---------- */
 
 .hud-dimension {
   position: absolute;
   left: 50%;
-  bottom: 20px;
+  bottom: 16px;
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .hud-dimension-badge {
   display: grid;
   place-items: center;
-  padding: 7px 18px;
-  border: 1px solid rgb(55 245 212 / 45%);
+  padding: 6px 18px;
+  border: 1px solid rgb(47 93 138 / 48%);
   border-radius: 999px;
-  background: rgb(8 12 26 / 50%);
+  background: rgb(255 251 243 / 80%);
+  backdrop-filter: blur(4px);
+  box-shadow: 0 4px 14px rgb(70 45 20 / 14%);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 750;
   letter-spacing: 0.18em;
   transition: border-color 0.2s ease-out;
 }
@@ -215,65 +244,66 @@
 }
 
 .hud-dimension-text:nth-child(1) {
-  color: var(--color-accent);
+  color: var(--color-accent-2);
 }
 
 .hud-dimension-text:nth-child(2) {
-  color: var(--color-text);
+  color: var(--color-accent);
 }
 
 .hud-dimension-badge.is-2d {
-  border-color: rgb(244 247 255 / 35%);
+  border-color: rgb(194 69 45 / 52%);
 }
 
-/* 0.35s 换维动画的全屏闪光：青白中心带 + 背景光晕，只做亮度/透明度，不做整体变色 */
-.hud-dimension-flash {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  pointer-events: none;
-  opacity: 0;
-  mix-blend-mode: screen;
-  background:
-    radial-gradient(circle at 50% 50%, rgb(255 255 255 / 20%) 0%, transparent 46%),
-    linear-gradient(
-      90deg,
-      transparent 0%,
-      rgb(46 230 200 / 18%) 42%,
-      rgb(244 247 255 / 42%) 50%,
-      rgb(46 230 200 / 18%) 58%,
-      transparent 100%
-    );
+.hud-dimension-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgb(255 251 243 / 58%);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--color-ink-soft);
 }
 
-.hud-dimension-flash-text {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+.hud-countdown {
   color: var(--color-text);
-  font-size: clamp(22px, 3.6vw, 44px);
-  font-weight: 800;
-  letter-spacing: 0.42em;
-  text-indent: 0.42em;
-  white-space: nowrap;
-  text-shadow:
-    0 0 18px rgb(46 230 200 / 85%),
-    0 0 42px rgb(55 245 212 / 45%);
-  opacity: 0;
+  font-weight: 650;
+}
+
+.hud-speed-bottom {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.hud-speed-bottom .hud-number {
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--color-text);
+}
+
+.hud-speed-bottom .hud-unit {
+  margin-left: 0;
+  font-size: 11px;
 }
 
 .hud-dimension-warn {
-  padding: 2px 10px;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: rgb(255 244 226 / 82%);
   font-size: 12px;
+  font-weight: 650;
   letter-spacing: 0.14em;
-  color: #ffb057;
+  color: #a1580a;
   animation: hud-warn-pulse 0.6s ease-in-out infinite alternate;
 }
 
-/* 已自动避让：切点被安全推迟，用青色区分 */
+/* 已自动避让：切点被安全推迟，用藏青区分 */
 .hud-dimension-warn.is-deferred {
-  color: #57d9ff;
+  color: #1d5f92;
 }
 
 .hud-dimension-warn[hidden] {
@@ -288,4 +318,41 @@
   to {
     opacity: 1;
   }
+}
+
+/* 0.35s 换维动画的全屏闪光：暖白光带 + 金色光晕 */
+.hud-dimension-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+  opacity: 0;
+  mix-blend-mode: screen;
+  background:
+    radial-gradient(circle at 50% 50%, rgb(255 244 214 / 26%) 0%, transparent 46%),
+    linear-gradient(
+      90deg,
+      transparent 0%,
+      rgb(255 214 150 / 20%) 42%,
+      rgb(255 250 236 / 46%) 50%,
+      rgb(255 214 150 / 20%) 58%,
+      transparent 100%
+    );
+}
+
+.hud-dimension-flash-text {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  color: #7a2a14;
+  font-size: clamp(22px, 3.6vw, 44px);
+  font-weight: 800;
+  letter-spacing: 0.42em;
+  text-indent: 0.42em;
+  white-space: nowrap;
+  text-shadow:
+    0 0 18px rgb(255 236 190 / 90%),
+    0 0 42px rgb(255 200 130 / 55%);
+  opacity: 0;
 }

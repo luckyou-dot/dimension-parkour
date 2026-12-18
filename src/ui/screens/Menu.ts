@@ -9,7 +9,7 @@ export interface MenuSnapshot {
   readonly appearanceCodename: string;
 }
 
-/** 主菜单（P7）：开始跑酷 / 外观选择 / 操作说明 / 设置 + 存档摘要（历史最高分、最远距离、累计金币、当前外观）。 */
+/** 主菜单（P7）：开始跑酷 / 操作说明 / 设置 + 存档摘要（历史最高分、最远距离、累计金币、当前外观）。2026-12-18 单外观后移除「外观选择」入口。 */
 export class MenuScreen {
   private readonly element: HTMLDivElement;
   private readonly bestScore: HTMLSpanElement;
@@ -31,7 +31,6 @@ export class MenuScreen {
     nav.className = 'menu-nav';
     nav.append(
       createButton(TEXTS.menu.start, actions.onStart, 'primary'),
-      createButton(TEXTS.menu.appearance, actions.onOpenAppearance),
       createButton(TEXTS.menu.howto, actions.onOpenHowto),
       createButton(TEXTS.menu.settings, actions.onOpenSettings),
     );

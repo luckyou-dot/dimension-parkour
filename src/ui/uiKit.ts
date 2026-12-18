@@ -1,11 +1,8 @@
 /** 界面动作回调集合：UI 只读状态、通过这里通知 app 层。 */
 export interface UIActions {
   readonly onStart: () => void;
-  readonly onOpenAppearance: () => void;
   readonly onOpenHowto: () => void;
   readonly onOpenSettings: () => void;
-  readonly onSelectAppearance: (id: string) => void;
-  readonly onCloseAppearance: () => void;
   readonly onCloseHowto: () => void;
   readonly onCloseSettings: () => void;
   readonly onChangeSetting: (

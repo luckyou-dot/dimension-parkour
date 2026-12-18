@@ -1,17 +1,15 @@
 import type * as THREE from 'three';
 
-export type ThemeId = 'neon' | 'paper' | 'ink';
+/** 主题标识：2026-12-17 起只保留纸雕白昼 */
+export type ThemeId = 'paper';
 
 /** 远景层的循环长度（m）：每层两份副本首尾相接，保证视野内始终有剪影 */
 export const BACKDROP_LENGTH = 240;
 
-/** 主题调色板：背景 / 雾 / 灯光 / 共享赛道材质，在主题边界 0.5s 内线性过渡 */
+/** 主题调色板：背景 / 雾 / 灯光 / 共享赛道材质 */
 export interface ThemePalette {
   readonly background: number;
-  /**
-   * 2D 侧视天空色：正交侧视没有透视与雾，远景剪影会占满整屏；
-   * 切到 2D 时背景向这个更亮的颜色过渡，让天际线与障碍都读得出来（3D 仍用 `background`）。
-   */
+  /** 2D 侧视天空色（纸雕白昼与 3D 背景同色） */
   readonly sky2d: number;
   readonly fog: number;
   readonly fogNear: number;
@@ -44,6 +42,8 @@ export interface BackdropLayer {
   readonly offset: number;
   /** 视差系数：0 = 跟着相机走，1 = 固定在世界 */
   readonly parallax: number;
+  /** 纵向抬升（m）：太阳 / 云层等悬空剪影用；缺省 0（贴地） */
+  readonly elevation?: number;
 }
 
 export interface ThemeDefinition {
@@ -52,7 +52,11 @@ export interface ThemeDefinition {
   readonly label: string;
   readonly palette: ThemePalette;
   readonly roadside: readonly RoadsideElement[];
+  /** 近景低矮元素（比路侧更靠近赛道，|offset| 约 6.2–8.8m；2D 下与路侧一起隐藏） */
+  readonly foreground: readonly RoadsideElement[];
   readonly backdrop: readonly BackdropLayer[];
   /** 贴地路面细节 overlay 的材质（纯代码生成的 DataTexture） */
   readonly surface: THREE.Material;
+  /** 天空渐变贴图（背景用；由代码生成，无外部资源） */
+  readonly sky?: THREE.Texture;
 }

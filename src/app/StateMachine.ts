@@ -1,31 +1,23 @@
 /**
  * 应用状态机（P7，纯类：不依赖 DOM / three，可单测）：
- * Boot → Menu → Appearance → Playing → Paused → Results，外加设置 / 操作说明两个覆盖页。
+ * Boot → Menu → Playing → Paused → Results，外加设置 / 操作说明两个覆盖页。
+ * （2026-12-18 单外观后移除 Appearance 状态；主菜单不再有外观选择入口。）
  * - Boot 只能进 Menu；
- * - Menu：Appearance / HowTo / Settings / Playing；Appearance 可返回 Menu（或直接开始 Playing）；
+ * - Menu：HowTo / Settings / Playing；
  * - Playing ↔ Paused（Esc）；Paused → Playing（继续 / 重开）/ Menu / Settings / HowTo；
  * - Playing → Results（本轮结束）；Results → Playing（重试）/ Menu；
  * - Settings / HowTo 是覆盖页：从 Menu 或 Paused 打开，返回时回到打开它的状态（overlayOrigin）。
  * 非法流转抛出 `StateTransitionError`，不改动当前状态（绝不静默卡死）。
  */
 
-export type AppState =
-  | 'boot'
-  | 'menu'
-  | 'appearance'
-  | 'howto'
-  | 'settings'
-  | 'playing'
-  | 'paused'
-  | 'results';
+export type AppState = 'boot' | 'menu' | 'howto' | 'settings' | 'playing' | 'paused' | 'results';
 
 /** 覆盖页的来源：主菜单 / 暂停 */
 export type OverlayOrigin = 'menu' | 'paused';
 
 const TRANSITIONS: Readonly<Record<AppState, readonly AppState[]>> = {
   boot: ['menu'],
-  menu: ['appearance', 'howto', 'settings', 'playing'],
-  appearance: ['menu', 'playing'],
+  menu: ['howto', 'settings', 'playing'],
   howto: ['menu', 'paused'],
   settings: ['menu', 'paused'],
   playing: ['paused', 'results', 'menu', 'settings', 'howto'],

@@ -2,10 +2,10 @@ import * as THREE from 'three';
 import { CONFIG } from '../app/config';
 import { createRng, randomRange } from '../core/rng';
 import type { ChunkRuntime } from '../gameplay/chunks/ChunkRuntime';
-import { themeIndexAt } from '../gameplay/themeCycle';
 import type { TrackMaterials } from './ThemeManager';
 import { ObstacleViewFactory, type ObstacleView } from './ObstacleView';
 import { themeAt } from './themes';
+import { createChevronGeometry } from './themes/geometry';
 import type { ThemeDefinition } from './themes/types';
 
 /**
@@ -23,7 +23,7 @@ const SEGMENTS = Math.ceil(CONFIG.chunk.maxLength / CONFIG.chunk.sampleStep);
 const ROWS = SEGMENTS + 1;
 
 const DASH_PERIOD = 3;
-const BAND_PERIOD = 4;
+const BAND_PERIOD = 6;
 const POST_PERIOD = 12;
 const MAX_DASHES = Math.ceil(CONFIG.chunk.maxLength / DASH_PERIOD) * 2 + 2;
 const MAX_BANDS = Math.ceil(CONFIG.chunk.maxLength / BAND_PERIOD) + 2;
@@ -42,6 +42,17 @@ const ROAD_SKIP = 0.25;
 const ROAD_MIN_SCALE = 0.8;
 const ROAD_MAX_SCALE = 1.25;
 const MAX_ROADSIDE = Math.ceil(CONFIG.chunk.maxLength / ROAD_PERIOD) * 2;
+/**
+ * 近景低矮元素（花丛 / 草丛 / 栅栏 / 蘑菇）：比路侧更靠近赛道（|offset| 6.2–8.8m），
+ * 每 6m 一个槽位、两侧各一个；只属表现层（不进碰撞、不占 |x| < 2，2D 下与路侧一起隐藏）。
+ */
+const FG_PERIOD = 6;
+const FG_MIN_OFFSET = 6.2;
+const FG_MAX_OFFSET = 8.8;
+const FG_SKIP = 0.32;
+const FG_MIN_SCALE = 0.78;
+const FG_MAX_SCALE = 1.2;
+const MAX_FOREGROUND = Math.ceil(CONFIG.chunk.maxLength / FG_PERIOD) * 2;
 /** 路面细节贴图沿 z 的重复长度（m）：UV 的 v 取绝对 z / SURFACE_TILE，跨 chunk 无缝 */
 const SURFACE_TILE = 30;
 
@@ -59,6 +70,8 @@ interface Slot {
   readonly posts: THREE.InstancedMesh;
   /** 每类路侧元素一个实例化网格（几何 / 材质随 chunk 所属主题切换） */
   readonly roadside: readonly THREE.InstancedMesh[];
+  /** 每类近景低矮元素一个实例化网格 */
+  readonly foreground: readonly THREE.InstancedMesh[];
   readonly obstacleRoot: THREE.Group;
   visuals: ObstacleView[];
   /** 当前占用该槽位的 chunk 序号；-1 表示空闲 */
@@ -73,10 +86,9 @@ interface Slot {
  * 路面用固定顶点数的缓冲区按 chunk 重写（不分配新几何体）；跨 chunk 的装饰按**绝对 z**
  * 的周期摆放，相邻 chunk 在边界处斜率相同，所以路面与装饰都无缝衔接。
  *
- * 主题（P5 第二段）：
- * - 共享调色板材质（`TrackMaterials`）由 ThemeManager 持有并随主题过渡；
- * - 路侧元素与路面细节按 chunk 的**绝对 z** 归属主题（`themeIndexAt(chunk.startZ)`），
- *   所以新主题的路侧 / 路面会提前出现在前方；
+ * 主题（P5 第二段 → 2026-12-17 收敛为单一主题「纸雕白昼」）：
+ * - 共享调色板材质（`TrackMaterials`）由 ThemeManager 持有；
+ * - 路侧元素与路面细节取 `themeAt(0)`（纸雕白昼），按绝对 z 周期摆放；
  * - 路侧只属表现层：不进碰撞、不占用 |x| < 2，2D 切片视图下整体隐藏。
  */
 export class ChunkView {
@@ -104,8 +116,11 @@ export class ChunkView {
       const railB = createStripGeometry(false);
       const surface = createStripGeometry(false, true);
       const surfaceMesh = meshOf(surface, firstTheme.surface);
+      // 实时阴影（P7 画质升级）：路面积木接收阴影，路侧元素 / 边柱投射阴影
+      const topMesh = meshOf(top, track.floorTop);
+      topMesh.receiveShadow = true;
       group.add(
-        meshOf(top, track.floorTop),
+        topMesh,
         meshOf(nearWall, track.floorSide),
         meshOf(farWall, track.floorSide),
         meshOf(railA, track.rail),
@@ -114,12 +129,23 @@ export class ChunkView {
       );
 
       const dashes = instanced(box, track.dash, MAX_DASHES);
-      const bands = instanced(box, track.band, MAX_BANDS);
+      // 速度带改为纸雕 V 形箭头（指向跑动方向 +Z），比横向条带更有速度感
+      const bands = instanced(createChevronGeometry(), track.band, MAX_BANDS);
       const posts = instanced(box, track.post, MAX_POSTS);
-      const roadside = firstTheme.roadside.map((element) =>
-        instanced(element.geometry, element.material, MAX_ROADSIDE),
-      );
-      group.add(dashes, bands, posts, ...roadside);
+      posts.castShadow = true;
+      const roadside = firstTheme.roadside.map((element) => {
+        const mesh = instanced(element.geometry, element.material, MAX_ROADSIDE);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        return mesh;
+      });
+      const foreground = firstTheme.foreground.map((element) => {
+        const mesh = instanced(element.geometry, element.material, MAX_FOREGROUND);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        return mesh;
+      });
+      group.add(dashes, bands, posts, ...roadside, ...foreground);
 
       const obstacleRoot = new THREE.Group();
       group.add(obstacleRoot);
@@ -138,6 +164,7 @@ export class ChunkView {
         bands,
         posts,
         roadside,
+        foreground,
         obstacleRoot,
         visuals: [],
         chunkIndex: -1,
@@ -199,6 +226,7 @@ export class ChunkView {
     for (const slot of this.slots) {
       for (const visual of slot.visuals) visual.setView2d(value);
       for (const mesh of slot.roadside) mesh.visible = !value;
+      for (const mesh of slot.foreground) mesh.visible = !value;
     }
   }
 
@@ -214,7 +242,7 @@ export class ChunkView {
     slot.visuals = [];
     slot.obstacleRoot.clear();
 
-    const theme = themeAt(themeIndexAt(chunk.startZ));
+    const theme = themeAt(0);
 
     const half = CONFIG.world.floorWidth / 2;
     const groundY = CONFIG.world.groundY;
@@ -231,7 +259,8 @@ export class ChunkView {
 
     const laneHalf = CONFIG.world.laneWidth / 2;
     this.fillAlong(slot.dashes, chunk, DASH_PERIOD, [laneHalf, -laneHalf], 0.02, 0.12, 0.02, 1.6);
-    this.fillAlong(slot.bands, chunk, BAND_PERIOD, [0], 0.012, CONFIG.world.trackWidth, 0.02, 0.35);
+    // 纸雕箭头速度带：横跨赛道 86%、长 1.3m（几何是单位 V 形，按实例缩放）
+    this.fillAlong(slot.bands, chunk, BAND_PERIOD, [0], 0.012, CONFIG.world.trackWidth * 0.86, 0.02, 1.3);
     const postOffset = CONFIG.world.trackWidth / 2 + 0.06;
     this.fillAlong(
       slot.posts,
@@ -245,6 +274,7 @@ export class ChunkView {
     );
 
     this.fillRoadside(slot, chunk, theme);
+    this.fillForeground(slot, chunk, theme);
 
     const dimension = chunk.definition.dimension === '2d' ? '2d' : '3d';
     for (const obstacle of chunk.obstacles) {
@@ -330,6 +360,48 @@ export class ChunkView {
     }
     slot.roadside.forEach((mesh, type) => {
       const element = theme.roadside[type];
+      const count = counts[type];
+      if (element === undefined || count === undefined) return;
+      mesh.geometry = element.geometry;
+      mesh.material = element.material;
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.visible = !this.view2d;
+    });
+  }
+
+  /** 近景低矮元素：每 6m 一个槽位、两侧各一个，|offset| ∈ [6.2, 8.8]，其余规则同路侧 */
+  private fillForeground(slot: Slot, chunk: ChunkRuntime, theme: ThemeDefinition): void {
+    const counts = slot.foreground.map(() => 0);
+    const dummy = this.dummy;
+    const groundY = CONFIG.world.groundY;
+    let slotIndex = 0;
+    for (
+      let z = Math.ceil(chunk.startZ / FG_PERIOD) * FG_PERIOD;
+      z < chunk.endZ;
+      z += FG_PERIOD
+    ) {
+      const yaw = Math.atan(chunk.slopeAt(z));
+      const centerX = chunk.centerX(z);
+      for (const side of [-1, 1]) {
+        const rng = createRng(chunk.index * 131 + slotIndex * 2 + (side > 0 ? 1 : 0) + 9973);
+        slotIndex += 1;
+        if (rng() < FG_SKIP) continue;
+        const type = Math.floor(rng() * slot.foreground.length);
+        const mesh = slot.foreground[type];
+        const count = counts[type];
+        if (mesh === undefined || count === undefined) continue;
+        const offset = side * randomRange(rng, FG_MIN_OFFSET, FG_MAX_OFFSET);
+        dummy.position.set(centerX + offset * Math.cos(yaw), groundY, z - offset * Math.sin(yaw));
+        dummy.rotation.set(0, yaw + randomRange(rng, -0.5, 0.5), 0);
+        dummy.scale.setScalar(randomRange(rng, FG_MIN_SCALE, FG_MAX_SCALE));
+        dummy.updateMatrix();
+        mesh.setMatrixAt(count, dummy.matrix);
+        counts[type] = count + 1;
+      }
+    }
+    slot.foreground.forEach((mesh, type) => {
+      const element = theme.foreground[type];
       const count = counts[type];
       if (element === undefined || count === undefined) return;
       mesh.geometry = element.geometry;

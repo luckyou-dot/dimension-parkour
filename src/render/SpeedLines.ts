@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { clamp01, lerp } from '../core/math';
 
-/** 近景风线参数（纯表现层；P2 最小版，P8 完整化） */
+/** 近景风线参数（纯表现层；纸雕白昼的暖白纸带感，降低亮度避免盖过场景） */
 const STREAKS = {
   count: 64,
-  minOpacity: 0.15,
-  maxOpacity: 0.6,
-  minLength: 2.4,
-  maxLength: 6,
+  minOpacity: 0.08,
+  maxOpacity: 0.3,
+  minLength: 1.8,
+  maxLength: 4.2,
   xMin: 4.3,
   xMax: 6.2,
   yMin: 0.6,
@@ -18,7 +18,7 @@ const STREAKS = {
   fadeOut: 5,
 } as const;
 
-const STREAK_COLOR = 0x9ff7e6;
+const STREAK_COLOR = 0xfff6e2;
 /** 默认中心线：恒为 x = 0（P3 / P4 的直线轨道） */
 const STRAIGHT_CENTERLINE = (): number => 0;
 
@@ -54,7 +54,6 @@ export class SpeedLines {
       color: 0xffffff,
       transparent: true,
       opacity: STREAKS.minOpacity,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     });

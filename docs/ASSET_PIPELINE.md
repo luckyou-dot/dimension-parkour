@@ -7,27 +7,26 @@
 
 ## 1. 角色外观资产
 
-三个外观（棱镜 Prism / 重锚 Anchor / 幽狐 Wisp）**只负责视觉表现**：碰撞体始终是代码里的胶囊
-（`CONFIG.player.radius = 0.35`、`standHeight = 1.8`、`slideHeight = 0.9`），速度 / 跳跃 / 二段跳 / 滑铲 / 变道
-三个外观共用同一份 `src/app/config.ts`。外观选择、配色、出场动画由 `src/gameplay/appearances.json` 数据驱动，
-不含任何数值属性。
+当前只保留一个外观：**棱镜 Prism**（2026-12-18 用户决定删除重锚 Anchor / 幽狐 Wisp）。
+外观**只负责视觉表现**：碰撞体始终是代码里的胶囊（`CONFIG.player.radius = 0.35`、`standHeight = 1.8`、
+`slideHeight = 0.9`），速度 / 跳跃 / 二段跳 / 滑铲 / 变道共用同一份 `src/app/config.ts`。
+外观配色、出场动画由 `src/gameplay/appearances.json` 数据驱动，不含任何数值属性；
+旧存档里的 `anchor` / `wisp` 等未知 id 在读取时安全回退到 `prism`（2026-12-18 单外观后主菜单的「外观选择」入口与界面已移除）。
 
 | 外观   | id       | 源文件（Blender 脚本生成）          | 运行时模型（`public/`）       | 材质主色                      |
 | ------ | -------- | ----------------------------------- | ----------------------------- | ----------------------------- |
 | 棱镜   | `prism`  | `art-source/blender/build_characters.py` | `public/assets/models/prism.glb`  | `#37f5d4` / `#2f7dff` / `#e8fffb` |
-| 重锚   | `anchor` | 同上                                | `public/assets/models/anchor.glb` | `#ffb057` / `#c2451e` / `#ffe9c7` |
-| 幽狐   | `wisp`   | 同上                                | `public/assets/models/wisp.glb`   | `#b388ff` / `#ff5fa2` / `#f3e8ff` |
 
 - `art-source/blender/`：源文件与生成脚本，**不入包**，但需要入库（建模可复现）。
 - `public/assets/models/*.glb`：运行时唯一外部资产目录，Vite 原样拷贝进 `dist/assets/models/`，运行时零外链。
 - 模型加载走 `src/assets/AssetLoader.ts`（`GLTFLoader` + `SkeletonUtils.clone`）；文件缺失 / 解析失败时
-  回退到 `src/assets/ProceduralCharacter.ts` 的程序化模型（三个外观都有对应造型），不阻塞界面。
+  回退到 `src/assets/ProceduralCharacter.ts` 的棱镜程序化模型，不阻塞界面。
 
 ### 1.1 GLB 入包规范（`scripts/check-assets.ts` 校验）
 
 | 项               | 约定                                                                                              |
 | ---------------- | ------------------------------------------------------------------------------------------------- |
-| 单位             | **1 unit = 1 m**（Blender 默认单位）；站立高度 1.4–2.3 m（三个角色 1.62 / 1.74 / 1.84 m）          |
+| 单位             | **1 unit = 1 m**（Blender 默认单位）；站立高度 1.4–2.3 m（棱镜 1.85 m）                            |
 | 原点             | **在脚底**：最低点 `y = 0`（±0.05 m），水平居中（x / z 包围盒中点 ≈ 0，x 左右对称）                  |
 | 朝向             | **面朝 +Z**（glTF）：游戏里角色朝跑动方向 +Z 前进、追尾相机在身后（z − 10）朝 +Z 看 → 相机看到背面。面部 / 胸甲 / 眼睛放在 +Z 侧（Blender −Y），用材质名 `*_front_*` / `*_back_*` 标记供校验 |
 | root motion      | **无**：不导出 `animations` / `skins`（动画在游戏里程序化生成）                                     |
@@ -40,16 +39,14 @@
 node scripts/check-assets.ts
 ```
 
-三个 GLB 当前结果（2026-12-17）：
+当前结果（2026-12-18 画质升级后重建；外观只留棱镜后重新无头导出）：
 
 ```text
-✓ prism.glb：高 1.84m | 脚底 y 0.000m | x 对称误差 0.000 | 前侧 z 0.195 | 后侧 z -0.220 | 三角面 70
-✓ anchor.glb：高 1.62m | 脚底 y 0.000m | x 对称误差 0.000 | 前侧 z 0.170 | 后侧 z -0.230 | 三角面 177
-✓ wisp.glb：高 1.74m | 脚底 y 0.000m | x 对称误差 0.000 | 前侧 z 0.460 | 后侧 z -0.243 | 三角面 69
+✓ prism.glb：高 1.85m | 脚底 y 0.000m | x 对称误差 0.000 | 前侧 z 0.111 | 后侧 z -0.240 | 三角面 126
 ```
 
 `scripts/check-assets.ts` 是零依赖脚本（纯 Node 解析 GLB 二进制 + accessor 顶点），只读 `public/assets/models/`。
-它同时可被 CI 或本地脚本调用；失败退出码为 1。
+`EXPECTED = ['prism']`：目录里必须存在棱镜 GLB 且全部符合规范；失败退出码为 1。
 
 ---
 
@@ -58,16 +55,17 @@ node scripts/check-assets.ts
 环境：Blender **5.3.0**（`D:\Tools\Blender\blender-5.3.0-windows-x64\blender.exe`）。
 
 1. 修改 `art-source/blender/build_characters.py`（纯 Python，无额外依赖；只使用 `bpy` 的内置 primitive）。
-2. 重新生成三个 GLB：
+2. 重新生成棱镜 GLB：
 
    ```powershell
    & 'D:\Tools\Blender\blender-5.3.0-windows-x64\blender.exe' --background --python art-source\blender\build_characters.py
    ```
 
-   脚本会：清空场景 → 按外观拼基础几何 → 合并为单网格 → 把包围盒最低点贴到 `z = 0` 并水平居中 →
+   脚本会：清空场景 → 按棱镜拼基础几何（六棱下身 / 倒锥上身 / 肩部八面体 / 双臂 / 背后浮游棱片）→
+   合并为单网格 → 把包围盒最低点贴到 `z = 0` 并水平居中 →
    `export_scene.gltf(export_format='GLB', use_selection=True, export_apply=True, export_animations=False,
    export_skins=False, export_cameras=False, export_lights=False, export_yup=True)`。
-3. 跑 `node scripts/check-assets.ts` 确认三个 GLB 都满足入包规范。
+3. 跑 `node scripts/check-assets.ts` 确认棱镜 GLB 满足入包规范。
 4. 跑 `node scripts/smoke-browser.ts --scenario p7` 看游戏内效果（角色朝向 / 尺寸）。
 
 > 可选：`scripts/preview-assets.ts` 用 Blender 无头模式渲染三视角 PNG 到 `.screenshots/models/`（仅人工核对，
@@ -95,9 +93,7 @@ node scripts/check-assets.ts
 
 | 资产                | 来源                                         | 作者 / 版权          | 许可     | 修改说明                                   |
 | ------------------- | -------------------------------------------- | -------------------- | -------- | ------------------------------------------ |
-| `prism.glb`         | 本项目自建（`build_characters.py` 程序化几何） | 折界跑酷项目         | 项目自有 | 2026-12-17 由脚本生成；可复现              |
-| `anchor.glb`        | 同上                                         | 折界跑酷项目         | 项目自有 | 同上                                       |
-| `wisp.glb`          | 同上                                         | 折界跑酷项目         | 项目自有 | 同上                                       |
+| `prism.glb`         | 本项目自建（`build_characters.py` 程序化几何） | 折界跑酷项目         | 项目自有 | 2026-12-17 由脚本生成；2026-12-18 重导；可复现 |
 | 主题 / 障碍 / 赛道   | 全部代码生成（three.js 基础几何 + 程序化贴图） | 折界跑酷项目         | 项目自有 | 无外部素材                                 |
 | 字体                | 系统字体栈（不打包字体文件）                  | —                    | —        | —                                          |
 
