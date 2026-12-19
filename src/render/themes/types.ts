@@ -21,6 +21,9 @@ export interface ThemePalette {
   readonly sunIntensity: number;
   readonly floorTop: number;
   readonly floorSide: number;
+  /** 赛道两侧草地 / 路缘石（2026-12-19 场景建模升级） */
+  readonly verge: number;
+  readonly curb: number;
   readonly dash: number;
   readonly band: number;
   readonly rail: number;

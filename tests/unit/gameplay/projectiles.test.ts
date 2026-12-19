@@ -13,7 +13,6 @@ import { laneCenterAt } from '../../../src/gameplay/LaneSystem';
 import { PlayerController, type PlayerDeathReason } from '../../../src/gameplay/PlayerController';
 import { missileBand } from '../../../src/gameplay/projectiles/Missile';
 import {
-  meteorTotalSpeed,
   ProjectileSpawner,
   resolveLaunch,
   type Projectile,
@@ -127,6 +126,7 @@ function runAt(
     readonly mode?: DimensionMode;
     readonly laneX?: number;
     readonly steps?: number;
+    readonly chunks?: readonly ChunkRuntime[];
     readonly act?: (step: number, player: PlayerController, stumbles: number) => void;
   } = {},
 ): SimResult {
@@ -136,6 +136,7 @@ function runAt(
     spawner,
     mode: options.mode,
     laneX: options.laneX,
+    chunks: options.chunks,
     steps: options.steps,
     act: options.act,
   });
@@ -159,17 +160,6 @@ describe('飞行物：生成距离、弹速与预警', () => {
     }
   });
 
-  it('陨石沿斜线下落的合速度也在 20–28 m/s 内', () => {
-    for (const fraction of [0, 0.5, 1]) {
-      const launch = resolveLaunch(SPEED, fraction);
-      expect(launch).not.toBeNull();
-      if (launch === null) continue;
-      const total = meteorTotalSpeed(launch.speed);
-      expect(total).toBeGreaterThanOrEqual(CONFIG.projectiles.speedMin);
-      expect(total).toBeLessThanOrEqual(CONFIG.projectiles.speedMax);
-    }
-  });
-
   it('玩家速度异常（过渡脚本速度）时区间为空，不生成', () => {
     // 速度 30：下限 max(20, 35 / 1.4 − 30) = 20、上限 min(28, 50 / 1.4 − 30) = 5.71 → 空
     expect(resolveLaunch(30, 0.5)).toBeNull();
@@ -177,7 +167,7 @@ describe('飞行物：生成距离、弹速与预警', () => {
     expect(resolveLaunch(40, 0.5)).toBeNull();
   });
 
-  it('空旷世界里按间隔生成：起跑 60m 内不生成，三类都会出现，池不溢出', () => {
+  it('空旷世界里按间隔生成：起跑 60m 内不生成，低空 / 高空导弹都会出现（无陨石），池不溢出', () => {
     const spawned: Projectile[] = [];
     const spawner = new ProjectileSpawner({
       onSpawn: (projectile) => spawned.push({ ...projectile, warning: { ...projectile.warning } }),
@@ -190,7 +180,7 @@ describe('飞行物：生成距离、弹速与预警', () => {
     }
     expect(spawned.length).toBeGreaterThanOrEqual(8);
     expect(new Set(spawned.map((projectile) => projectile.kind))).toEqual(
-      new Set(['missile_low', 'missile_high', 'meteor']),
+      new Set(['missile_low', 'missile_high']),
     );
     for (const projectile of spawned) {
       expect(projectile.leadTime).toBeGreaterThanOrEqual(CONFIG.projectiles.warnLeadTime);
@@ -365,7 +355,7 @@ describe('飞行物：会合区安全（不与固定障碍重叠成必死组合�
       z += SPEED * DT;
     }
     expect(spawner.activeCount).toBe(0);
-    expect(spawner.spawn('meteor', 0, LAUNCH, z, z + MEET_Z)).not.toBeNull();
+    expect(spawner.spawn('missile_high', 0, LAUNCH, z, z + MEET_Z)).not.toBeNull();
   });
 
   it('正式轨道（清单 + 换维排期）上生成的每个飞行物，会合区里同车道都没有固定障碍，也不落在切点禁区', () => {
@@ -451,11 +441,11 @@ describe('飞行物：躲法', () => {
     };
   };
 
-  it('导弹：站着挨打（Stumble），滑铲或跳跃都能躲开（低空 / 高空都一样）', () => {
+  it('导弹：碰到即失败死亡（hitProjectile），滑铲或跳跃都能躲开（低空 / 高空都一样）', () => {
     for (const kind of ['missile_low', 'missile_high'] as const) {
       const standing = runAt(kind, 1);
-      expect(standing.stumbles, kind).toBe(1);
-      expect(standing.reason, kind).toBeNull();
+      expect(standing.stumbles, kind).toBe(0);
+      expect(standing.reason, kind).toBe('hitProjectile');
 
       const slid = runAt(kind, 1, slideAt(3));
       expect(slid.stumbles, `${kind} 滑铲`).toBe(0);
@@ -482,81 +472,48 @@ describe('飞行物：躲法', () => {
     }
   });
 
-  it('陨石：落点圈内站着挨打；跳过或换到别的车道都无伤', () => {
-    const standing = runAt('meteor', 1);
-    expect(standing.stumbles).toBe(1);
-
-    const jumped = runAt('meteor', 1, {
-      act: (_step, player) => {
-        if (player.z >= MEET_Z - 5 && player.isGrounded) player.requestJump();
-      },
-    });
-    expect(jumped.stumbles).toBe(0);
-
-    const otherLane = runAt('meteor', 1, { laneX: laneCenterAt(0) });
-    expect(otherLane.stumbles).toBe(0);
+  it('删除的陨石不会再生成：配置与生成器里都没有 meteor', () => {
+    expect('meteor' in CONFIG.projectiles).toBe(false);
+    expect('meteor' in CONFIG.projectiles.clearance).toBe(false);
+    const kinds: ProjectileKind[] = ['missile_low', 'missile_high'];
+    expect(kinds).not.toContain('meteor');
   });
 
-  it('陨石飞行途中没有判定，落地后冲击波持续 impactDuration', () => {
-    const spawner = new ProjectileSpawner();
-    const meteor = spawner.spawn('meteor', 1, LAUNCH, 0, MEET_Z);
-    expect(meteor).not.toBeNull();
-    if (meteor === null) return;
-    const world = new ChunkWorld();
-    world.setMode('3d');
-    world.attach(spawner);
-
-    let flyingSteps = 0;
-    let impactSteps = 0;
-    for (let step = 0; step < 200; step += 1) {
-      spawner.update(DT, contextOf(0, SPEED, '3d', [], { stable: false }));
-      world.update(DT, { x: CENTER_X, z: 0, grounded: true, bottomY: 0 });
-      const hazards = world.hazards.length;
-      if (meteor.phase === 'flying') {
-        expect(hazards).toBe(0);
-        flyingSteps += 1;
-      } else if (meteor.active) {
-        expect(hazards).toBe(1);
-        impactSteps += 1;
-      }
-    }
-    expect(flyingSteps * DT).toBeGreaterThanOrEqual(CONFIG.projectiles.warnLeadTime - DT);
-    expect(impactSteps * DT).toBeCloseTo(CONFIG.projectiles.meteor.impactDuration, 1);
-    expect(meteor.active).toBe(false);
-  });
-
-  it('2D 投影：侧车道的导弹在 2D 下收拢到中道，会命中中道的玩家', () => {
+  it('2D 投影：侧车道的导弹在 2D 下收拢到中道，碰到中道的玩家即失败', () => {
     const hit = runAt('missile_low', 0, { mode: '2d', laneX: CENTER_X });
-    expect(hit.stumbles).toBe(1);
+    expect(hit.stumbles).toBe(0);
+    expect(hit.reason).toBe('hitProjectile');
     // 3D 下侧车道的导弹碰不到中道的玩家
     const miss = runAt('missile_low', 0, { mode: '3d', laneX: CENTER_X });
     expect(miss.stumbles).toBe(0);
+    expect(miss.reason).toBeNull();
   });
 
-  it('同一个飞行物只触发一次；恢复期再被另一个命中判「连续受击」失败', () => {
-    const once = runAt('missile_low', 1, { steps: 360 });
-    expect(once.stumbles).toBe(1);
-    expect(once.reason).toBeNull();
-
+  it('导弹走致命层：不进入普通 hazard 列表；受击减速恢复期碰到导弹同样直接判被导弹击中死亡', () => {
     const spawner = new ProjectileSpawner();
     spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z);
-    let second = false;
-    const twice = simulate({
-      spawner,
-      act: (_step, player, stumbles) => {
-        if (stumbles === 1 && !second) {
-          second = true;
-          // 受击恢复中（速度很低）：6m 外再来一枚
-          spawner.spawn(
-            'missile_low',
-            1,
-            { distance: 6, speed: 20, leadTime: 0.2 },
-            player.z,
-            player.z + 2,
-          );
-        }
-      },
-    });
-    expect(twice.reason).toBe('secondHit');
+    const world = new ChunkWorld();
+    world.setMode('3d');
+    world.attach(spawner);
+    expect(world.hazards.length).toBe(0);
+    expect(world.projectileHazards.length).toBe(1);
+
+    const once = runAt('missile_low', 1, { steps: 360 });
+    expect(once.stumbles).toBe(0);
+    expect(once.reason).toBe('hitProjectile');
+
+    // 先在会合点前 4m 撞上轻障碍进入 Stumble（减速恢复期），再被导弹碰到：仍为「被导弹击中」
+    const chunks = [
+      runtimeOf(
+        '3d',
+        [{ type: 'guardrail', lane: 1, z: MEET_Z - 4 }],
+        0,
+        0,
+        Math.ceil(MEET_Z + 12),
+      ),
+    ];
+    const duringStumble = runAt('missile_low', 1, { chunks, steps: 480 });
+    expect(duringStumble.stumbles).toBe(1);
+    expect(duringStumble.reason).toBe('hitProjectile');
   });
 });

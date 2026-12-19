@@ -1,19 +1,14 @@
 /**
- * 飞行物预警：导弹的红色轨迹带 / 陨石的落点圈。
+ * 飞行物预警：导弹的红色激光轨迹 / 会合点落点准星。
  * 生成时确定，之后只推进计时；表现层据此绘制，`leadTime` 恒 ≥ `CONFIG.projectiles.warnLeadTime`。
  */
-export type WarningKind = 'trajectory' | 'landing';
-
 export interface ProjectileWarning {
-  readonly kind: WarningKind;
   /** 相对中心线的车道偏移 */
   readonly laneX: number;
-  /** 会合点 / 落点中心（世界 z） */
+  /** 会合点中心（世界 z） */
   readonly meetZ: number;
-  /** 轨迹带所在高度（导弹弹体中心）或冲击波高度（陨石） */
+  /** 轨迹带所在高度（弹体中心） */
   readonly height: number;
-  /** 落点圈半径（m）；轨迹带为 0 */
-  readonly radius: number;
   /** 从生成到会合的时长（s） */
   readonly leadTime: number;
   /** 已经过的时长（s） */

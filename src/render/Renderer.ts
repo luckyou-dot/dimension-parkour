@@ -30,10 +30,10 @@ export interface RenderStats {
   triangles: number;
 }
 
-/** 泛光强度（加在纸雕调色之前，线性 HDR 空间） */
-const BLOOM_STRENGTH = 0.36;
+/** 泛光强度（加在纸雕调色之前，线性 HDR 空间）：2026-12-19 画风升级稍提高，让阳光与暖色灯笼更有光感 */
+const BLOOM_STRENGTH = 0.46;
 /** 泛光亮度阈值与软膝：亮度高于阈值的部分才进入泛光缓冲 */
-const BLOOM_THRESHOLD = 0.78;
+const BLOOM_THRESHOLD = 0.72;
 
 const QUAD_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -210,7 +210,7 @@ export class Renderer {
     this.webgl.shadowMap.autoUpdate = false;
     // 色调映射：Neutral 保留纸雕高饱和色的色相（直接渲染到屏幕时由 three 应用；后期链在合成里手写）
     this.webgl.toneMapping = THREE.NeutralToneMapping;
-    this.webgl.toneMappingExposure = 1.05;
+    this.webgl.toneMappingExposure = 1.08;
     this.webgl.outputColorSpace = THREE.SRGBColorSpace;
     // 2D 切片裁剪改用材质级 localClipping：只裁赛道装饰 / 障碍
     this.webgl.localClippingEnabled = true;
@@ -287,10 +287,10 @@ export class Renderer {
         tDiffuse: { value: null as THREE.Texture | null },
         tBloom: { value: null as THREE.Texture | null },
         uBloom: { value: 0 },
-        uSaturation: { value: 1.08 },
-        uWarm: { value: 0.035 },
-        uVignette: { value: 0.58 },
-        uGrain: { value: 0.022 },
+        uSaturation: { value: 1.15 },
+        uWarm: { value: 0.052 },
+        uVignette: { value: 0.46 },
+        uGrain: { value: 0.018 },
         uSpeed: this.gradeUniforms.uSpeed,
         uRadial: { value: 1 },
         uDamage: this.gradeUniforms.uDamage,

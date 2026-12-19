@@ -137,8 +137,10 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 | `phase3d` | —   | ✓   | 3D 相位墙（P6）                      |
 
 矩阵不是「层 × 层」互斥表，而是「该层在哪个维度激活、命中后的语义」（`blocking / hazard / pickup / trigger` 四个标志）。
-`solids / hazards / lethalHazards / triggers` 四个列表由 `ChunkWorld` 每步从激活 chunk 的障碍实例收集
+`solids / hazards / lethalHazards / triggers` 四个列表（外加第十六批的 `projectileHazards` 飞行物致命盒）由 `ChunkWorld` 每步从激活 chunk 的障碍实例收集
 （静态障碍的盒创建时算好，动态障碍每步按世界时间 / 玩家探针推进；飞行物作为附加碰撞源一并收集，见 §6.2）。
+2026-12-19 第十八批起飞行物不再走 `hazard` 列表，改为单独的 `projectileHazards`：`PlayerController.checkHazards` 最先扫它，
+扫掠命中即 `die('hitProjectile')`（结算原因「被导弹击中」），与轻障碍的 Stumble / 连续受击完全解耦。
 **碰撞层与维度切换解耦**：切换维度时只切输入与相机，不改碰撞层的激活集合；
 `phase2d / phase3d` 的激活由 `ChunkWorld.setMode(mode)` 按 `isLayerActiveInDimension` 过滤。
 
@@ -288,10 +290,13 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
 | 车道虚线 | `InstancedMesh`，周期 3m（虚线长 1.6m），沿**绝对 z** 摆放；相邻 chunk 在边界处斜率相同 → 无缝衔接 |
 | 速度带   | `InstancedMesh`，周期 6m，**V 形纸雕箭头**（`createChevronGeometry`，指向 +Z），横跨赛道 86%、长 1.3m |
 | 边柱     | `InstancedMesh`，周期 12m，赛道外沿（`postOffset = 4.06m`）；挂裁剪平面 → 位于 2D 切片（±2m）之外，2D 下被裁掉、只在 3D 可见 |
-| 路面细节 | 贴地 overlay ribbon（`y = groundY + 0.006`，材质 `polygonOffset -1`，虚线 / 速度带为 `-2` 保持最高对比度）；纹理是纯代码生成的 `DataTexture`（512² RGBA、Repeat、mipmap、sRGB，不依赖 canvas / DOM），UV 的 `u` 跨地板宽 0→1、`v = z / 30` 取**绝对 z** → 相邻 chunk 无缝 |
-| 路侧元素 | 绝对 z 每 10m 一个槽位、左右各一个，`|offset| ∈ [10, 13]` 沿中心线法向摆放（10m 起保证 3D 下不贴脸），缩放 0.8–1.25；由 chunk 序号 + 槽位序号派生的确定性随机数决定是否摆放（25% 留空）与类型；每类元素一个 `InstancedMesh`（画质 2.0 起 **10 类**：拱门 / 剪纸树 / 樱花纸树 / 纸箱堆 / 纸房子 / 纸风车 / 纸旗杆 / 热气球 / 纸灯塔 / 彩旗架） |
-| 前景元素 | 画质 2.0 新增近景低矮层：绝对 z 每 6m 一个槽位、左右各一个，`|offset| ∈ [6.2, 8.8]`，缩放 0.78–1.2，32% 留空；**4 类**（花丛 / 草丛 / 矮栅栏 / 蘑菇）；只属表现层，2D 下与路侧一起隐藏；投射并接收实时阴影 |
-| 远景层   | 纸雕白昼 **5 层**剪影（offset 62 / 52 / 44 / 36 / 27m，视差 0.14 / 0.30 / 0.48 / 0.68 / 0.85，含 `treeLine()` 树线层）；每层 4 个 mesh（±X 两侧各两份副本）；`wrap = (parallax·cameraZ) mod L`、`z0 = cameraZ − L/2 − wrap`（`L = 240`），x = `centerline(cameraZ) ± offset`；不进雾（颜色已按主题背景预混）；2D 下纵向缩放 `BACKDROP_SCALE_2D = 0.3`（正交画面只有约 12.4m 高，不缩放会占满整屏、看不到天际线） |
+| 路面细节 | `top`（赛道 + 地板顶面）与 `verge` 条带带 uv：`u` 横跨宽度 0→1、`v = z / 30` 取**绝对 z** → 相邻 chunk 无缝；`floorTop` 用 `createRoadTexture` 纸砖贴图（repeat 7.5 → 4m 平铺）；`surface` 拼贴 overlay 只铺 8m 赛道内（`y = groundY + 0.006`，`polygonOffset -1`，opacity 0.22）；草地 `verge` 用 `createMeadowTexture`（双面材质，修复左右绕向相反导致单侧被背面剔除）|
+| 路侧元素 | 绝对 z 每 10m 一个槽位、左右各一个，`|offset| ∈ [10, 13.4]` 沿中心线法向摆放，缩放 0.8–1.22，12% 留空；每类元素一个 `InstancedMesh`（第十六批 **17 类**：拱门 / 圆形纸树 / 樱花树 / 松树 / 柏树 / 枫树 / 小屋 / 联排小铺 / 谷仓 + 筒仓 / 风车 / 灯塔 / 热气球 / 旗杆 / 彩旗架 / 集市箱 / 水井 / 花车） |
+| 前景元素 | 绝对 z 每 6m 一个槽位、左右各一个，`|offset| ∈ [6.1, 8.7]`，缩放 0.82–1.28，20% 留空；**7 类**（花丛 / 草丛 / 栅栏 / 蘑菇 / 灌木 / 岩石 / 向日葵）；只属表现层；投射并接收实时阴影 |
+| 2D 街景   | `slot.chunk` 记录占用 chunk：`setView2d(true)` 时把**同一批**路侧 / 前景实例化网格重排到赛道后方（+x）当侧视纸雕街景（路侧 2.9m 周期 / 留空 8% / +x 8.6–12.8m / scale 0.56–0.9 / 面向 -x；前景 2.15m / 12% / +x 5.3–7.1m / 0.72–1.04；容量 roadside 17 / foreground 22），切回 3D 再重排回两侧；2D 下不再只剩空跑道 |
+| 远景层   | 纸雕白昼 **6 层**剪影（雪线远山 `alpineRidge` 96 段 68m / 蓝绿山脉 58m / 缓丘 49m / 清晰尖顶树线 120 段 41m / 近丘 34m / 草坡 27m，视差 0.10 / 0.24 / 0.40 / 0.56 / 0.72 / 0.86）；每层 4 个 mesh（±X 两侧各两份副本）；`wrap = (parallax·cameraZ) mod L`、`z0 = cameraZ − L/2 − wrap`（`L = 240`）；不进雾；2D 下纵向缩放 `BACKDROP_SCALE_2D = 0.36` |
+| 地板外田野 | 360m 纸雕拼布农田平面（`createOuterFieldTexture`：4×4 有机田块 / 田垄 / 树篱田埂 / 蜿蜒纸河，45m 平铺），`y = -0.045` 跟随 `(centerline, cameraZ + 100)`；2D 隐藏（避免侧视出现一条横线）|
+| 3D 纸云  | `InstancedMesh` 10 朵顶点色团云（顶点色烘亮面奶油白 + 底面淡蓝灰），`rel = 40 + mod(zBase − 0.92·cameraZ, 230)`，随相机以 0.92 倍速后退循环；`fog: false`、`depthWrite: false`、`renderOrder 1` |
 | 障碍     | `ObstacleViewFactory`（P6 第一段起，取代 `ObstacleVisual`）：共享单位盒 / 单位平面 / 圆锥 / 圆盘与材质，创建只分配 `Object3D`；根节点放在「中心线 x + 车道偏移」并绕 Y 旋转中心线切线角，碰撞中心与显示严格对齐；动态障碍（激光 / 摆锤 / 移动块 / 崩塌平台）每帧 `update(worldTime)` 同步 |
 
 **主题与归属**（2026-12-17 起收敛为单一主题「纸雕白昼」；原三主题循环 / 800m 切换 / 0.5s 过渡已按用户要求删除）：
@@ -300,17 +305,15 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
   霓虹折纸 / 水墨宣纸两套主题、主题切换过渡与 `p5-theme` 冒烟场景均已删除。
 - 主题定义在 `src/render/themes/`：`types.ts`（`ThemePalette` / `RoadsideElement` / `BackdropLayer`）、
   `geometry.ts`（`mergeParts` 支持顶点色 / `createRidgeSilhouette` 山脊剪影）、
-  `surfaceTextures.ts`（可平铺拼贴纸贴图 `createCollageTexture` + 天空渐变贴图 `createPaperSkyTexture`）、
+  `surfaceTextures.ts`（拼贴 overlay、纸纤维颗粒、纸砖 / 草坪 / 拼布农田、地板侧壁纸层、天空渐变与导弹预瞄贴图）、
   `PaperDaylight.ts` 与 `index.ts`。
-- `ThemeManager` 构造时一次性应用调色板：`scene.background = 天空渐变贴图`（画质 2.0：256² 四段渐变天蓝 → 软青 → 暖米白 + 12 道放射光芒 + 太阳圆盘 + 5 朵带冷色投影的层叠剪纸云 + 3 只纸鸟）、
-  雾（`0xf2e7d2` 42–165）、半球光 1.02 / 太阳光 2.55、6 个共享赛道材质；`reset()` / `update(cameraZ, centerline, view2d)` 只更新远景视差与 2D 缩放。
-- 路侧、前景与路面细节取 `themeAt(0)` 按绝对 z 摆放（`ChunkView`）；远景 **5 层**（远山灰蓝 62m / 青灰山 52m / 树线剪影 44m / 中绿山 36m / 近绿山 27m，视差 0.14 / 0.30 / 0.48 / 0.68 / 0.85）按相机循环平移，2D 下纵向缩放到 `BACKDROP_SCALE_2D = 0.3`。
+- `ThemeManager` 构造时一次性应用调色板：`scene.background = 天空渐变贴图`（第十六批 512²：多段晴空渐变 + 右上暖阳光晕 / 16 瓣长短放射光芒 / 日轮 + 两层天际卷云带 + 九朵立体层叠纸云 + 5 只纸鸟 + 颗粒）、
+  雾（`0xf6e7cf` 48–185）、半球光 1.08 / 太阳光 2.7、冷色补光 0.52、共享赛道材质；`reset()` / `update(cameraZ, centerline, view2d)` 更新 6 层远景视差、地板外田野平面与 3D 纸云；`Renderer` 后期调色（泛光 0.46 / 阈值 0.72 / 饱和度 1.15 / 暖色 0.052 / 暗角 0.46 / 颗粒 0.018 / 曝光 1.08）。
+- 路侧、前景取 `themeAt(0)` 按绝对 z 摆放（`ChunkView`）；远景 **6 层**（雪线远山 68m / 蓝绿山脉 58m / 缓丘 49m / 尖顶树线 41m / 近丘 34m / 草坡 27m，视差 0.10 / 0.24 / 0.40 / 0.56 / 0.72 / 0.86）按相机循环平移，2D 下纵向缩放到 `BACKDROP_SCALE_2D = 0.36`。
 - **2D 天空色 `sky2d`**（`0xf3ead8`）：单主题下背景始终是天空渐变贴图，`sky2d` 字段保留给单测「2D 天空不比 3D 背景暗」的约束（`themeVariant.test.ts`）。
-- **路侧只属于表现层**：不进碰撞层、不挂裁剪平面、不占用 `|x| < 2` 的中央切片，2D 切片视图下整体隐藏
-  （`ChunkView.setView2d`）；2D 相机在 -X 侧，因此 2D 下只看得到 +X 侧远景。
-- **路侧元素（P7 画质升级 → 画质 2.0）**：**10 类**纸雕元素（拱门 / 剪纸树 / 樱花纸树 / 纸箱堆 / 纸房子 / 纸风车 / 纸旗杆 / 热气球 / 纸灯塔 / 彩旗架），多色零件用顶点色烘焙进同一几何，
-  共享一个 `MeshStandardMaterial({ vertexColors: true, side: DoubleSide, roughness: 0.95 })`；每类一个 `InstancedMesh`，
-  投射并接收实时阴影；另设 **4 类近景前景**（花丛 / 草丛 / 矮栅栏 / 蘑菇，见上表）；路面积木 `receiveShadow = true`、边柱与前景 `castShadow = true`。
+- **路侧只属于表现层**：不进碰撞层、不挂裁剪平面、不占用 `|x| < 2` 的中央切片；2D 切片视图下不隐藏，而是由 `ChunkView.setView2d` 重排到赛道后方（+x）当侧视纸雕街景（相机在 -X 侧，道具在 +x 更远、被角色 / 障碍遮挡）。
+- **路侧元素（第十六批重写）**：**17 类**纸雕元素（拱门 / 圆形纸树 / 樱花树 / 松树 / 柏树 / 枫树 / 小屋 / 联排小铺 / 谷仓 + 筒仓 / 风车 / 灯塔 / 热气球 / 旗杆 / 彩旗架 / 集市箱 / 水井 / 花车）+ **7 类近景前景**（花丛 / 草丛 / 栅栏 / 蘑菇 / 灌木 / 岩石 / 向日葵），多色零件用顶点色烘焙进同一几何，
+  共享一个 `MeshStandardMaterial({ vertexColors: true, map: paperGrain, side: DoubleSide, roughness: 0.93 })`；每类一个 `InstancedMesh`，投射并接收实时阴影；路面积木 `receiveShadow = true`、边柱与前景 `castShadow = true`。
 - **障碍双风格**（`obstaclePalette.ts` + `ObstacleView`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光；
   2D 维度 = `MeshBasicMaterial` 扁平纸片 + 白色描边（`EdgesGeometry` 的 `LineSegments` 作为盒体子节点）+ 另一套调色板
   （致命色最醒目：低梁 / 立柱 / 移动块 / 相位墙 / 激光束 / 断崖警示边；轻障碍用黄 / 青绿；弹跳板与崩塌平台与危险色明显不同）。
@@ -374,8 +377,8 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
   `lerp(0.14, 0.5, speedRatio) × smoothStep(view2d)`（2D 淡入、3D 淡出，`view2d = 0` 时 `visible = false`）；
   `AdditiveBlending`、`depthWrite: false`、**不挂裁剪平面**、不参与任何判定；
   由 `App` 每帧调用 `update(playerZ, speedRatio, blend2d, centerline)`。
-- **2D 速度参照**：车道虚线（3m）+ 速度带（6m V 形箭头）+ 近侧地板侧壁 + +X 侧远景剪影 + 2D 侧视速度线；
-  边柱在切片外被裁掉、路侧 / 前景元素在 2D 整体隐藏；2D 视差仍留到 P8。
+- **2D 速度参照**：车道虚线（3m）+ 速度带（6m V 形箭头）+ 近侧地板侧壁（波浪纸层剖面）+ 6 层远景剪影 + 2D 侧视速度线；
+  边柱在切片外被裁掉；路侧 / 前景元素在 2D 由 `ChunkView.setView2d` 重排到 +X 侧后方当纸雕街景（不遮挡 2D 障碍代理）。
 - **2D 投影与可读性代理**：A/B/C 三车道的横向障碍在 2D 下都投影到中央道：
   `ChunkWorld.setMode` 决定收集盒时是否投影，碰撞数组与显示代理共用同一份投影规则。
   2D 下所有障碍都显示切片内侧面的扁平面代理，真实几何全部隐藏。
@@ -386,13 +389,20 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
 
 ### 5.6 HUD 与预警
 
-- 底部中央 `3D 视角 / 2D 视角` 两个标签叠放，在切点原子翻转（`dimensionBlend` 直接 0 / 1）。
-- 换维期间全屏青白闪光 + 居中「降维 / 升维」，以切点为中心的三角包络（前 0.10s / 后 0.15s）；不做水彩 / 整体变色。
-- 切换前 1.5s 在徽章上方出现琥珀色脉冲文案「即将切换 2D / 3D」；
+- **极简布局（2026-12-19 第十五批 → 第十六批按截图调整 → 第十七批移除倍率）**：左上单张纸片卡片 = 总分 + 状态行（金币 / 星星）+
+  距离 / 速度（第十六批把原右上卡片并入，右上区域留空；第十七批按用户要求不再显示倍率，`HudState.multiplier` 字段保留但 HUD 不渲染，
+  结算页「最高倍率」与 F1 调试面板不变）；底部中央 = 分段式 `3D 视角 / 2D 视角` 徽章（当前模式实心填色，
+  `dimensionBlend` 在切点直接 0 / 1 翻转）+ `下次切换 X.Xs`；车道指示、常驻操作提示、底部重复速度与全部 `backdrop-filter` 已删除。
+  smoke 依赖 `.hud-pickup-value`×2、`.hud-score .hud-number` 与 `.hud` 文本 `总分 / 距离 / 下次切换`（且不含「倍率」）；`p6b` 以 `hudMultiplierRemoved` 断言倍率已移除。
+- **换维预警**：切换前 1.5s 在**画面下方中部**（`top: 40%`、`translate(-50%, -50%)`，第十六批由顶部中央下移）出现高对比横幅
+  （2D 朱红 / 3D 藏青实心渐变 + 白字 + 脉冲光圈 + 滑入动画），标题「即将切换 2D / 3D」（避让态 `adjustment === 'deferred'`）+
+  大号剩余秒数 + 底部按 `secondsToSwitch / warnLeadTime` 收缩的进度条；底部徽章即将到达段描边呼吸、倒计时变目标色。
   预警按当前速度把剩余距离换算成时间（`(plan.distance − z) / run.speed ≤ warnLeadTime(1.5s)`），不额外维护计时器。
-- 换维预警为**两态**（2026-12-13 由三态简化）：普通 / 已自动避让（`adjustment === 'deferred'`，`is-deferred` 样式）；
-  「前方复杂」文案（`warnComplex`）与 `is-complex` 样式已删除。
-- 车道指示移到左下，给底部中央的维度徽章让位（P7 换成完整 HUD 布局）。
+- **转镜延续态**：3D→2D 转镜期间（`dimension.mode` 已翻为 `2d`、切点 `view2d` 未翻，约 0.85s）预警结束后横幅延续为
+  「正在降维 · 2D 视角 …」/「正在升维 · 3D 视角 …」，由 `(dimensionTarget === '2d') !== (dimensionBlend >= 0.5)` 推导；
+  切点闪光提前 0.1s 起势，`dimensionFlash > 0.06` 时横幅立即隐藏让位给全屏「降 维 / 升 维」大字，避免两层提示重叠。
+- **切点闪光**：全屏目标色径向光晕（2D 暖金朱红 / 3D 冷青藏青，普通混合）+ 上下两条水平光带 + 居中超大号「降 维 / 升 维」
+  + 模式副标题「2D 视角 / 3D 视角」，以切点为中心的三角包络（前 0.10s / 后 0.15s）；不做水彩 / 整体变色。
 
 ---
 
@@ -463,13 +473,16 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 - **会合区安全**：会合点前 `clearance.before`、后 `clearance.after` 米内，飞行物所在车道不能有固定障碍
   （2D 下一律算所有车道；弹跳板算到落地点），也不能落在换维切点前 2m 到落地安全窗结束之间；
   维度过渡中、受击恢复中、起跑 60m 内不生成。候选顺序：类型随机，车道先试玩家所在车道。数值推导见 `docs/BALANCE.md` §10。
-- **接入碰撞**：`ChunkWorld.attach(source)` 追加与 chunk 无关的碰撞源，重建时与 chunk 障碍一并收集——
-  2D 投影、层激活、`obstacleId` 规则完全一致。飞行物只推 `hazard` 盒，`obstacleId` 从 `PROJECTILE_ID_BASE`（1_000_000）起，
-  与 chunk 障碍 id 不重叠；因此「同一障碍只触发一次」「恢复期再命中判连续受击」自动适用（用户 2026-12-14 确认）。
-- `Missile.ts` / `Meteor.ts`：判定盒的纯函数。陨石飞行途中没有判定，落地后 0.5s 内冲击波有判定。
-- `Warning.ts`：预警数据（轨迹带 / 落点圈）与进度。表现层 `ProjectileView` 按槽位一一对应绘制：
-  3D 下导弹是**与弹体中心同高**的红色激光射线（带面 + 红色中心线 + 金色亮芯），**沿导弹所在车道固定水平射到会合点、不追踪角色左右**（按中心线采样贴弯道），末端有红点落点标记、陨石是落点圈；
-  2D 下飞行物收拢到中道、预警换成切片内侧面同高的扁平代理（半透明红 + 白色描边 + 亮芯），并在 `PROXY_X − 0.03` 处叠加**独立红线 + 亮芯**（粗 0.16m，与弹体中心同高）+ 红点，**一直水平射到角色身上（`playerZ`）**，不是止于会合点（会合点在玩家前方约 15m，正在 2D 画面右边界之外）。
+- **接入碰撞（第十八批：碰到即失败死亡）**：`ChunkWorld.attach(source)` 追加与 chunk 无关的碰撞源，重建时与 chunk 障碍一并收集——
+  2D 投影（`place` / `projectBox2d`）与固定障碍完全一致。`ProjectileSpawner.collect` 改推 `pushProjectileLethal`
+  （缺省退回 `pushLethal`），`ChunkWorld` 收进单独的 `projectileHazards`（`obstacleId` 仍从 `PROJECTILE_ID_BASE` 起）；
+  `PlayerController.checkHazards` 在 lethalHazards 之前先扫 `projectileHazards`，任何接触（站立 / 跳跃 / 滑铲、
+  是否在受击减速恢复期）都直接 `die('hitProjectile')`，失败慢镜头与 `resultsReady` 规则同 `hitObstacle`；
+  结算原因新增 `hitProjectile` → 文案「被导弹击中」。滑铲或跳跃躲开仍然无伤（用户 2026-12-14 躲法不变；2026-12-19 用户要求命中即失败）。
+- `Missile.ts`：`missile_low` / `missile_high` 判定盒与中心高度的纯函数（`Meteor.ts` 已于 2026-12-19 第十一批随陨石功能删除；`PROJECTILE_KINDS` 只剩两种导弹）。
+- `Warning.ts`：预警数据（`laneX / meetZ / height / leadTime / elapsed`）与进度（`warningProgress`）。表现层 `ProjectileView` 按槽位一一对应绘制（每槽根节点 7 个：group / strip / proxyBand / proxyRay / proxyDot / dot / proxyFlow）：
+  3D 下导弹是**与弹体中心同高**的**纤细红白激光**（红线 Line + 0.07m 白金亮芯 + 0.13m 红色柔光，**沿导弹所在车道固定、不追踪角色左右**、按中心线采样贴弯道、**越过会合点朝玩家侧延伸 1.5m**）+ 极淡红命中走廊薄雾（1.5%–6%）+ **贴地警示车道**（角色脚下 → 会合点，透明底细边界线 + 稀疏人字纹，贴地 5cm + polygonOffset）+ 会合点目标组（贴地分段圆环 `warnTargetOuter` + 面向相机的锁定准星外环 `warnReticleOuter` / 随进度扩张内环 `warnReticleInner` + 垂直定位光线 `warnDrop`）；
+  2D 下收拢到中道、预警换成切片内侧面同高的半透明光晕代理（`proxyBand`，带白色描边）+ **纤细独立红线**（`proxyRay`，粗 0.075m，与弹体中心同高）+ 亮芯 + **流动箭头带**（`proxyFlow`，0.22m 高，透明底细人字纹朝角色滚动）+ **目标准星**（`proxyDot`，2.05→1.08m 随进度收紧 / 自转 / 脉动），**一直水平射到角色身上（`playerZ`）**，不是止于会合点（会合点在玩家前方约 15m，正在 2D 画面右边界之外）。
   注意 `proxyRayCore` / `proxyBandRay` 是普通子 Mesh（不带 `rotation.y = −π/2`）：父平面已旋转到 ZY 平面，子节点再转一次会变成正对 z 的薄片、侧视下看不见。
   导弹尾翼高度 = 判定盒高度（低空 / 高空都是 0.45m），「画出来的就是判定的」。
 
@@ -532,7 +545,7 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 | 动态障碍的「同一个障碍」| 按 `obstacleId` 判断；「上一步已在里面」用上一步的盒快照                                       | 动态障碍每步生成新盒，按对象引用判断会重复触发或漏掉首次命中                                                             |
 | 摆锤锯判定盒          | 圆盘的内接正方形（z 半宽 = 半径 / √2）                                                             | 外接正方形会在圆盘四角产生「没碰到却受击」                                                                               |
 | 必死组合的验证        | 规则校验在运行时做；无头求解 + 真实控制器回放只在单测里做                                        | 求解 23 个 chunk 约 1.5s，不适合放进启动路径；清单改动由单测把关                                                         |
-| 飞行物接入碰撞        | 作为 `ChunkWorld` 的附加碰撞源，只推 `hazard` 盒                                                  | 2D 投影、层激活、「同一障碍只触发一次」与固定障碍完全一致，不新增判定路径                                               |
+| 飞行物接入碰撞        | 作为 `ChunkWorld` 的附加碰撞源，推单独的 `pushProjectileLethal` → `projectileHazards`              | 2D 投影与固定障碍一致；与 `hazard` / Stumble 解耦，任何接触直接 `die('hitProjectile')`（用户 2026-12-19 要求命中即失败死亡） |
 | 飞行物 2D 显示        | 2D 下收拢到中道，预警换成切片内侧面的代理                                                       | 用户 2026-12-14 选择；与固定障碍的 2D 规则一致，避免「看不见却会受击」                                                     |
 | 拾取物来源            | 程序化生成（按 chunk 障碍推导），不写进 chunk JSON                                               | 用户 2026-12-14 选择；障碍参数在第三段被难度导演 / 主题变体改动时不会失效；剔除规则 + 单测保证不落在障碍里                |
 | 难度落地              | 内容阶梯（chunk JSON 每个障碍标 `stage`，阶段 s 只放出 `stage ≤ s` 的障碍）+ 严格滑窗兜底 | 用户 2026-12-14 选定。第一版只做运行时抽稀，实测后段密度远低于上限、难度曲线是平的，且抽稀会留下半截 chunk；阶梯让密度真正逐阶段上升（实测 4.2 / 6.7 / 7.7 / 8.7），子集自动合法，滑窗只兜底保证不超上限 |

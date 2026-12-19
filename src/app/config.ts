@@ -371,7 +371,6 @@ export const CONFIG = {
     clearance: {
       missile_low: { before: 4.3, after: 4.7 },
       missile_high: { before: 4.3, after: 4.7 },
-      meteor: { before: 5.3, after: 4.7 },
     },
     /** 换维切点前后的禁区：切点前 margin、切点后到落地安全窗结束之间不生成 */
     switchMargin: 2,
@@ -388,16 +387,6 @@ export const CONFIG = {
       /** 高空导弹：盒 y ∈ [highBottom, highBottom + highHeight]（齐胸高）。同样滑铲 / 跳跃都能躲，但顶更高、起跳时机更紧 */
       highBottom: 1.2,
       highHeight: 0.45,
-    },
-    meteor: {
-      /** 出现高度（m）：沿斜线落向会合点 */
-      startHeight: 9,
-      /** 落点冲击波半径（m）：半个车道宽 */
-      radius: 1.25,
-      /** 冲击波高度（m）：跳过即可 */
-      shockHeight: 0.6,
-      /** 冲击波持续时间（s） */
-      impactDuration: 0.5,
     },
   },
 

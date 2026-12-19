@@ -5,7 +5,7 @@ import { TEXTS } from './texts';
 export interface HudState {
   readonly distance: number;
   readonly speed: number;
-  /** 当前车道序号：0 左 / 1 中 / 2 右 */
+  /** 当前车道序号：0 左 / 1 中 / 2 右（极简 HUD 不再常驻显示车道，保留字段供调试 / 兼容） */
   readonly lane: number;
   /** Stumble 期间速度数值变红，明确受击反馈 */
   readonly stumbling: boolean;
@@ -23,7 +23,7 @@ export interface HudState {
   readonly dimensionWarningAdjustment: 'normal' | 'deferred';
   /** 总分（显示时向下取整） */
   readonly score: number;
-  /** 当前倍率 */
+  /** 当前倍率（2026-12-19 用户要求 HUD 不再显示倍率；字段保留给调试面板 / 结算页等现有调用方） */
   readonly multiplier: number;
   /** 已收集的金币 / 星星数 */
   readonly coins: number;
@@ -36,145 +36,120 @@ export interface HudState {
 const REFRESH_INTERVAL = 0.1;
 
 /**
- * HUD 全字段（P7 补齐）：
- * - 顶部中央总分；左上距离；右上倍率与速度；左下金币 / 星星；右下操作提示（保留）；
- * - 底部中央维度徽章 + 下次切换倒计时 + 速度。
+ * 极简 HUD（纸雕白昼主题，2026-12-19 第十六批按截图反馈调整；第十七批移除倍率显示）：
+ * - 左上单张纸片卡片：总分 + 状态行（金币 / 星星）+ 距离 / 速度（原右上卡片并入；倍率不再显示）；
+ * - 底部中央：3D / 2D 分段维度徽章 + 下次切换倒计时；
+ * - 画面下方中部（约 40% 高度）：换维前 1.5s 的高对比预警横幅（标签 + 秒数 + 进度条，2D 朱红 / 3D 藏青）；
+ * - 全屏切点闪光 + 居中大号「降 维 / 升 维」+ 模式副标题，2D 暖金 / 3D 冷青。
+ * 已移除重复速度、车道指示与常驻操作提示（操作说明在「操作说明」界面）。
  * 只读 App 传入的状态快照。
  */
 export class Hud {
   public readonly element: HTMLDivElement;
   private readonly distanceValue: HTMLSpanElement;
   private readonly speedValue: HTMLSpanElement;
-  private readonly speedValueBottom: HTMLSpanElement;
   private readonly scoreValue: HTMLSpanElement;
-  private readonly multiplierValue: HTMLSpanElement;
   private readonly coinValue: HTMLSpanElement;
   private readonly starValue: HTMLSpanElement;
-  private readonly lanePills: HTMLSpanElement[] = [];
-  private readonly laneName: HTMLSpanElement;
   private readonly dimensionBadge: HTMLDivElement;
-  private readonly dimensionPill: HTMLDivElement;
   private readonly dimensionText3d: HTMLSpanElement;
   private readonly dimensionText2d: HTMLSpanElement;
-  private readonly dimensionWarning: HTMLSpanElement;
+  private readonly dimensionWarning: HTMLDivElement;
+  private readonly warningLabel: HTMLSpanElement;
+  private readonly warningCount: HTMLSpanElement;
+  private readonly warningBar: HTMLSpanElement;
   private readonly dimensionCountdown: HTMLSpanElement;
   private readonly dimensionFlash: HTMLDivElement;
-  private readonly dimensionFlashText: HTMLSpanElement;
+  private readonly dimensionFlashText: HTMLDivElement;
+  private readonly flashTitle: HTMLSpanElement;
+  private readonly flashSub: HTMLSpanElement;
   private elapsed = REFRESH_INTERVAL;
   /** 上一次已写入 DOM 的值（只在变化时写，避免每帧无谓的样式 / 文本失效） */
   private lastIs2d: boolean | null = null;
-  private lastFlashOpacity: string | null = null;
-  private lastFlashText: string | null = null;
-  private lastLane: number | null = null;
+  private lastFlashKey: string | null = null;
   private lastWarning: string | null = null;
 
   constructor(parent: HTMLElement) {
     this.element = document.createElement('div');
     this.element.className = 'hud';
 
-    // 左上：距离
-    const distanceBlock = this.createBlock(TEXTS.hud.distance, TEXTS.hud.units.meter);
-    distanceBlock.root.classList.add('hud-corner', 'hud-corner-left');
-    this.distanceValue = distanceBlock.value;
+    // 左上：总分 + 状态行（金币 / 星星；倍率不再显示）
+    const topLeft = document.createElement('div');
+    topLeft.className = 'hud-topleft';
 
-    // 右上：速度 + 倍率
-    const speedBlock = this.createBlock(TEXTS.hud.speed, TEXTS.hud.units.speed);
-    speedBlock.root.classList.add('hud-corner', 'hud-corner-right');
-    this.speedValue = speedBlock.value;
-
-    const multiplierBlock = this.createBlock(TEXTS.hud.multiplier, TEXTS.hud.units.times);
-    multiplierBlock.root.classList.add('hud-multiplier');
-    this.multiplierValue = multiplierBlock.value;
-    speedBlock.root.append(multiplierBlock.root);
-
-    // 顶部中央：总分
     const scoreBlock = this.createBlock(TEXTS.hud.score, '');
     scoreBlock.root.classList.add('hud-score');
     this.scoreValue = scoreBlock.value;
 
-    // 左下：金币 / 星星
+    const statusRow = document.createElement('div');
+    statusRow.className = 'hud-status';
+
     const pickupBlock = document.createElement('div');
     pickupBlock.className = 'hud-pickups';
     this.coinValue = this.createPickupItem(pickupBlock, 'is-coin', TEXTS.hud.coins);
     this.starValue = this.createPickupItem(pickupBlock, 'is-star', TEXTS.hud.stars);
 
-    // 左下第二行：车道指示（保留 P2 字段）
-    const laneBlock = document.createElement('div');
-    laneBlock.className = 'hud-lane';
-    const laneLabel = document.createElement('span');
-    laneLabel.className = 'hud-label';
-    laneLabel.textContent = TEXTS.hud.lane;
-    const pills = document.createElement('span');
-    pills.className = 'hud-lane-pills';
-    for (let i = 0; i < CONFIG.world.laneCenters.length; i += 1) {
-      const pill = document.createElement('span');
-      pill.className = 'hud-lane-pill';
-      pills.appendChild(pill);
-      this.lanePills.push(pill);
-    }
-    this.laneName = document.createElement('span');
-    this.laneName.className = 'hud-lane-name';
-    laneBlock.append(laneLabel, pills, this.laneName);
+    statusRow.append(pickupBlock);
 
-    // 右下：操作提示
-    const hint = document.createElement('div');
-    hint.className = 'hud-hint';
-    hint.textContent = TEXTS.hud.hint;
+    // 同一张卡片内：距离 + 速度（与左上角信息合并，不再单独占右上角）
+    const statsRow = document.createElement('div');
+    statsRow.className = 'hud-stats';
+    const distanceBlock = this.createBlock(TEXTS.hud.distance, TEXTS.hud.units.meter);
+    distanceBlock.root.classList.add('hud-dist');
+    this.distanceValue = distanceBlock.value;
+    const speedBlock = this.createBlock(TEXTS.hud.speed, TEXTS.hud.units.speed);
+    speedBlock.root.classList.add('hud-speed');
+    this.speedValue = speedBlock.value;
+    statsRow.append(distanceBlock.root, speedBlock.root);
 
-    // 底部中央：维度徽章 + 下次切换倒计时 + 速度
+    topLeft.append(scoreBlock.root, statusRow, statsRow);
+
+    // 底部中央：3D / 2D 分段维度徽章 + 下次切换倒计时
+    const dimensionDock = document.createElement('div');
+    dimensionDock.className = 'hud-dimension';
     this.dimensionBadge = document.createElement('div');
-    this.dimensionBadge.className = 'hud-dimension';
-    this.dimensionWarning = document.createElement('span');
-    this.dimensionWarning.className = 'hud-dimension-warn';
-    this.dimensionWarning.hidden = true;
-
-    this.dimensionPill = document.createElement('div');
-    this.dimensionPill.className = 'hud-dimension-badge';
+    this.dimensionBadge.className = 'hud-dimension-badge';
     this.dimensionText3d = document.createElement('span');
-    this.dimensionText3d.className = 'hud-dimension-text';
+    this.dimensionText3d.className = 'hud-dimension-text is-active';
+    this.dimensionText3d.dataset.mode = '3d';
     this.dimensionText3d.textContent = TEXTS.hud.dimension.mode3d;
     this.dimensionText2d = document.createElement('span');
     this.dimensionText2d.className = 'hud-dimension-text';
+    this.dimensionText2d.dataset.mode = '2d';
     this.dimensionText2d.textContent = TEXTS.hud.dimension.mode2d;
-    this.dimensionText2d.style.opacity = '0';
-    this.dimensionPill.append(this.dimensionText3d, this.dimensionText2d);
-
-    const dimensionMeta = document.createElement('div');
-    dimensionMeta.className = 'hud-dimension-meta';
+    this.dimensionBadge.append(this.dimensionText3d, this.dimensionText2d);
     this.dimensionCountdown = document.createElement('span');
     this.dimensionCountdown.className = 'hud-countdown';
-    const bottomSpeed = document.createElement('span');
-    bottomSpeed.className = 'hud-speed-bottom';
-    const bottomSpeedLabel = document.createElement('span');
-    bottomSpeedLabel.className = 'hud-label';
-    bottomSpeedLabel.textContent = TEXTS.hud.speed;
-    this.speedValueBottom = document.createElement('span');
-    this.speedValueBottom.className = 'hud-number';
-    this.speedValueBottom.textContent = '0.0';
-    const bottomSpeedUnit = document.createElement('span');
-    bottomSpeedUnit.className = 'hud-unit';
-    bottomSpeedUnit.textContent = TEXTS.hud.units.speed;
-    bottomSpeed.append(bottomSpeedLabel, this.speedValueBottom, bottomSpeedUnit);
-    dimensionMeta.append(this.dimensionCountdown, bottomSpeed);
+    dimensionDock.append(this.dimensionBadge, this.dimensionCountdown);
 
-    this.dimensionBadge.append(this.dimensionWarning, this.dimensionPill, dimensionMeta);
+    // 画面下方中部：换维预警横幅（1.5s 高对比 + 秒数 + 进度条）
+    this.dimensionWarning = document.createElement('div');
+    this.dimensionWarning.className = 'hud-dimension-warn';
+    this.dimensionWarning.hidden = true;
+    this.warningLabel = document.createElement('span');
+    this.warningLabel.className = 'hud-warn-label';
+    this.warningCount = document.createElement('span');
+    this.warningCount.className = 'hud-warn-count';
+    const warningTrack = document.createElement('span');
+    warningTrack.className = 'hud-warn-track';
+    this.warningBar = document.createElement('span');
+    this.warningBar.className = 'hud-warn-bar';
+    warningTrack.append(this.warningBar);
+    this.dimensionWarning.append(this.warningLabel, this.warningCount, warningTrack);
 
-    // 换维闪光：全屏青白渐变 + 居中的「降维 / 升维」
+    // 切点闪光：全屏目标色光晕 + 居中大号「降 维 / 升 维」+ 模式副标题
     this.dimensionFlash = document.createElement('div');
     this.dimensionFlash.className = 'hud-dimension-flash';
-    this.dimensionFlashText = document.createElement('span');
+    this.dimensionFlashText = document.createElement('div');
     this.dimensionFlashText.className = 'hud-dimension-flash-text';
+    this.flashTitle = document.createElement('span');
+    this.flashTitle.className = 'hud-dimension-flash-title';
+    this.flashSub = document.createElement('span');
+    this.flashSub.className = 'hud-dimension-flash-sub';
+    this.dimensionFlashText.append(this.flashTitle, this.flashSub);
     this.dimensionFlash.append(this.dimensionFlashText);
 
-    this.element.append(
-      distanceBlock.root,
-      speedBlock.root,
-      scoreBlock.root,
-      pickupBlock,
-      laneBlock,
-      hint,
-      this.dimensionBadge,
-    );
+    this.element.append(topLeft, this.dimensionWarning, dimensionDock);
     parent.append(this.element, this.dimensionFlash);
   }
 
@@ -182,25 +157,87 @@ export class Hud {
     const is2d = state.dimensionBlend >= 0.5;
     if (is2d !== this.lastIs2d) {
       this.lastIs2d = is2d;
-      this.dimensionText3d.style.opacity = is2d ? '0' : '1';
-      this.dimensionText2d.style.opacity = is2d ? '1' : '0';
-      this.dimensionPill.classList.toggle('is-2d', is2d);
+      this.dimensionText3d.classList.toggle('is-active', !is2d);
+      this.dimensionText2d.classList.toggle('is-active', is2d);
+      this.dimensionBadge.classList.toggle('is-2d', is2d);
     }
 
     // 换维闪光：闪光结束时（0）不再每帧写 DOM；动画期间按帧更新（toFixed(3) 自动收敛到 0.000）
     const flash = clamp01(state.dimensionFlash);
-    const flashOpacity = (flash * 0.55).toFixed(3);
-    const flashText =
-      state.dimensionTarget === '2d'
-        ? TEXTS.hud.dimension.downgrade
-        : TEXTS.hud.dimension.upgrade;
-    if (flashOpacity !== this.lastFlashOpacity || flashText !== this.lastFlashText) {
-      this.lastFlashOpacity = flashOpacity;
-      this.lastFlashText = flashText;
-      this.dimensionFlash.style.opacity = flashOpacity;
-      this.dimensionFlashText.style.opacity = flash.toFixed(3);
-      this.dimensionFlashText.style.transform = `translate(-50%, -50%) scale(${(0.9 + flash * 0.12).toFixed(3)})`;
-      this.dimensionFlashText.textContent = flashText;
+    const target2d = state.dimensionTarget === '2d';
+    const flashKey = `${flash.toFixed(3)}:${target2d ? '2d' : '3d'}`;
+    if (flashKey !== this.lastFlashKey) {
+      this.lastFlashKey = flashKey;
+      this.dimensionFlash.classList.toggle('is-2d', target2d);
+      this.dimensionFlash.classList.toggle('is-3d', !target2d);
+      this.dimensionFlash.style.opacity = (flash * 0.94).toFixed(3);
+      this.dimensionFlash.style.setProperty('--flash', flash.toFixed(3));
+      this.dimensionFlashText.style.opacity = clamp01(flash * 1.5).toFixed(3);
+      this.dimensionFlashText.style.transform = `scale(${(0.82 + flash * 0.22).toFixed(3)})`;
+      this.setText(
+        this.flashTitle,
+        target2d ? TEXTS.hud.dimension.downgrade : TEXTS.hud.dimension.upgrade,
+      );
+      this.setText(
+        this.flashSub,
+        target2d ? TEXTS.hud.dimension.mode2d : TEXTS.hud.dimension.mode3d,
+      );
+    }
+
+    // 换维提示：提前 1.5s 预警横幅 + 转镜期间（目标模式已翻转、切点未到）的「正在降维 / 升维」延续态
+    // 显隐 / 文案只在 key 变化时写；预警期间每帧推进秒数与进度条
+    // 切点闪光提前 0.1s 起势：闪光一旦亮起就让位给全屏大号提示，避免横幅与大字重叠
+    const switching =
+      state.dimensionWarning === null &&
+      (state.dimensionTarget === '2d') !== is2d &&
+      state.dimensionFlash <= 0.06;
+    const warningMode: '2d' | '3d' | null =
+      state.dimensionWarning ?? (switching ? state.dimensionTarget : null);
+    const warningKey =
+      warningMode === null
+        ? null
+        : `${warningMode}:${state.dimensionWarningAdjustment}:${switching ? 'switching' : 'warn'}`;
+    if (warningKey !== this.lastWarning) {
+      this.lastWarning = warningKey;
+      if (warningMode === null) {
+        this.dimensionWarning.hidden = true;
+        this.dimensionBadge.classList.remove('is-warn-2d', 'is-warn-3d');
+        this.dimensionCountdown.classList.remove('is-warn-2d', 'is-warn-3d');
+      } else {
+        const warn2d = warningMode === '2d';
+        const deferred = !switching && state.dimensionWarningAdjustment === 'deferred';
+        this.dimensionWarning.hidden = false;
+        this.dimensionWarning.classList.toggle('is-2d', warn2d);
+        this.dimensionWarning.classList.toggle('is-3d', !warn2d);
+        this.dimensionWarning.classList.toggle('is-deferred', deferred);
+        this.dimensionWarning.classList.toggle('is-switching', switching);
+        this.setText(
+          this.warningLabel,
+          switching
+            ? warn2d
+              ? TEXTS.hud.dimension.switching2d
+              : TEXTS.hud.dimension.switching3d
+            : warn2d
+              ? deferred
+                ? TEXTS.hud.dimension.warnDeferred2d
+                : TEXTS.hud.dimension.warn2d
+              : deferred
+                ? TEXTS.hud.dimension.warnDeferred3d
+                : TEXTS.hud.dimension.warn3d,
+        );
+        this.setText(this.warningCount, switching ? '…' : '');
+        this.dimensionBadge.classList.toggle('is-warn-2d', warn2d);
+        this.dimensionBadge.classList.toggle('is-warn-3d', !warn2d);
+        this.dimensionCountdown.classList.toggle('is-warn-2d', warn2d);
+        this.dimensionCountdown.classList.toggle('is-warn-3d', !warn2d);
+      }
+    }
+    if (warningMode !== null && !switching) {
+      const remain = Number.isFinite(state.secondsToSwitch)
+        ? Math.max(0, state.secondsToSwitch)
+        : 0;
+      this.setText(this.warningCount, `${remain.toFixed(1)}${TEXTS.hud.seconds}`);
+      this.warningBar.style.transform = `scaleX(${clamp01(remain / CONFIG.dimension.warnLeadTime).toFixed(3)})`;
     }
 
     this.elapsed += frameDelta;
@@ -211,10 +248,8 @@ export class Hud {
     this.setText(this.speedValue, state.speed.toFixed(1));
     this.speedValue.classList.toggle('is-blocked', state.blocked);
     this.speedValue.classList.toggle('is-stumbling', state.stumbling && !state.blocked);
-    this.setText(this.speedValueBottom, state.speed.toFixed(1));
 
     this.setText(this.scoreValue, Math.floor(state.score).toString());
-    this.setText(this.multiplierValue, state.multiplier.toFixed(1));
     this.setText(this.coinValue, state.coins.toString());
     this.setText(this.starValue, state.stars.toString());
 
@@ -227,38 +262,6 @@ export class Hud {
       );
     } else {
       this.setText(this.dimensionCountdown, `${TEXTS.hud.nextSwitch} --`);
-    }
-
-    if (state.lane !== this.lastLane) {
-      this.lastLane = state.lane;
-      for (let i = 0; i < this.lanePills.length; i += 1) {
-        this.lanePills[i]?.classList.toggle('is-active', i === state.lane);
-      }
-      this.setText(this.laneName, TEXTS.hud.lanes[state.lane] ?? '');
-    }
-
-    const warningKey =
-      state.dimensionWarning === null
-        ? null
-        : `${state.dimensionWarning}:${state.dimensionWarningAdjustment}`;
-    if (warningKey !== this.lastWarning) {
-      this.lastWarning = warningKey;
-      if (state.dimensionWarning === null) {
-        this.dimensionWarning.hidden = true;
-      } else {
-        const target2d = state.dimensionWarning === '2d';
-        const adjustment = state.dimensionWarningAdjustment;
-        this.dimensionWarning.hidden = false;
-        this.dimensionWarning.textContent =
-          adjustment === 'deferred'
-            ? target2d
-              ? TEXTS.hud.dimension.warnDeferred2d
-              : TEXTS.hud.dimension.warnDeferred3d
-            : target2d
-              ? TEXTS.hud.dimension.warn2d
-              : TEXTS.hud.dimension.warn3d;
-        this.dimensionWarning.classList.toggle('is-deferred', adjustment === 'deferred');
-      }
     }
   }
 
@@ -291,22 +294,23 @@ export class Hud {
     return { root, value };
   }
 
-  private createPickupItem(parent: HTMLElement, iconClass: string, labelText: string): HTMLSpanElement {
+  private createPickupItem(
+    parent: HTMLElement,
+    iconClass: string,
+    labelText: string,
+  ): HTMLSpanElement {
     const item = document.createElement('span');
     item.className = 'hud-pickup';
+    item.title = labelText;
 
     const icon = document.createElement('i');
     icon.className = `hud-pickup-icon ${iconClass}`;
-
-    const label = document.createElement('span');
-    label.className = 'hud-label';
-    label.textContent = labelText;
 
     const value = document.createElement('span');
     value.className = 'hud-pickup-value';
     value.textContent = '0';
 
-    item.append(icon, label, value);
+    item.append(icon, value);
     parent.append(item);
     return value;
   }

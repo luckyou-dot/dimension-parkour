@@ -5,7 +5,7 @@ import type { ChunkRuntime } from '../gameplay/chunks/ChunkRuntime';
 import type { TrackMaterials } from './ThemeManager';
 import { ObstacleViewFactory, type ObstacleView } from './ObstacleView';
 import { themeAt } from './themes';
-import { createChevronGeometry } from './themes/geometry';
+import { createChevronGeometry, createLanternPostGeometry } from './themes/geometry';
 import type { ThemeDefinition } from './themes/types';
 
 /**
@@ -37,22 +37,28 @@ const MAX_POSTS = Math.ceil(CONFIG.chunk.maxLength / POST_PERIOD) * 2 + 2;
  */
 const ROAD_PERIOD = 10;
 const ROAD_MIN_OFFSET = 10;
-const ROAD_MAX_OFFSET = 13;
-const ROAD_SKIP = 0.25;
+const ROAD_MAX_OFFSET = 13.4;
+const ROAD_SKIP = 0.12;
 const ROAD_MIN_SCALE = 0.8;
-const ROAD_MAX_SCALE = 1.25;
-const MAX_ROADSIDE = Math.ceil(CONFIG.chunk.maxLength / ROAD_PERIOD) * 2;
+const ROAD_MAX_SCALE = 1.22;
+/** 2D 侧视背景布局：路侧大件与近景小件都摆到赛道后方（+x），面向 -x 相机形成密集的纸雕村景 */
+const ROAD_PERIOD_2D = 2.9;
+const ROAD_SKIP_2D = 0.08;
+const FG_PERIOD_2D = 2.15;
+const FG_SKIP_2D = 0.12;
+// 容量按最密的 2D 布局预留（40m / 2.15m ≈ 19 + 余量）
+const MAX_ROADSIDE = Math.ceil(CONFIG.chunk.maxLength / ROAD_PERIOD_2D) + 2;
+const MAX_FOREGROUND = Math.ceil(CONFIG.chunk.maxLength / FG_PERIOD_2D) + 2;
 /**
- * 近景低矮元素（花丛 / 草丛 / 栅栏 / 蘑菇）：比路侧更靠近赛道（|offset| 6.2–8.8m），
- * 每 6m 一个槽位、两侧各一个；只属表现层（不进碰撞、不占 |x| < 2，2D 下与路侧一起隐藏）。
+ * 近景低矮元素（花丛 / 草丛 / 栅栏 / 蘑菇 / 灌木 / 岩石 / 向日葵）：比路侧更靠近赛道（|offset| 6.2–8.8m），
+ * 每 6m 一个槽位、两侧各一个；只属表现层（不进碰撞、不占 |x| < 2）。
  */
 const FG_PERIOD = 6;
-const FG_MIN_OFFSET = 6.2;
-const FG_MAX_OFFSET = 8.8;
-const FG_SKIP = 0.32;
-const FG_MIN_SCALE = 0.78;
-const FG_MAX_SCALE = 1.2;
-const MAX_FOREGROUND = Math.ceil(CONFIG.chunk.maxLength / FG_PERIOD) * 2;
+const FG_MIN_OFFSET = 6.1;
+const FG_MAX_OFFSET = 8.7;
+const FG_SKIP = 0.2;
+const FG_MIN_SCALE = 0.82;
+const FG_MAX_SCALE = 1.28;
 /** 路面细节贴图沿 z 的重复长度（m）：UV 的 v 取绝对 z / SURFACE_TILE，跨 chunk 无缝 */
 const SURFACE_TILE = 30;
 
@@ -63,19 +69,26 @@ interface Slot {
   readonly farWall: THREE.BufferGeometry;
   readonly railA: THREE.BufferGeometry;
   readonly railB: THREE.BufferGeometry;
+  /** 赛道两侧草地与奶油路缘带（3D 可见、2D 隐藏） */
+  readonly vergeA: THREE.Mesh;
+  readonly vergeB: THREE.Mesh;
+  readonly curbA: THREE.Mesh;
+  readonly curbB: THREE.Mesh;
   readonly surface: THREE.BufferGeometry;
   readonly surfaceMesh: THREE.Mesh;
   readonly dashes: THREE.InstancedMesh;
   readonly bands: THREE.InstancedMesh;
   readonly posts: THREE.InstancedMesh;
-  /** 每类路侧元素一个实例化网格（几何 / 材质随 chunk 所属主题切换） */
+  /** 每类路侧元素一个实例化网格（几何 / 材质随 chunk 所属主题切换；3D 摆在两侧、2D 换摆到赛道后方） */
   readonly roadside: readonly THREE.InstancedMesh[];
-  /** 每类近景低矮元素一个实例化网格 */
+  /** 每类近景低矮元素一个实例化网格（同上） */
   readonly foreground: readonly THREE.InstancedMesh[];
   readonly obstacleRoot: THREE.Group;
   visuals: ObstacleView[];
   /** 当前占用该槽位的 chunk 序号；-1 表示空闲 */
   chunkIndex: number;
+  /** 当前占用该槽位的 chunk 引用（2D↔3D 切换时重排路侧 / 近景布局用） */
+  chunk: ChunkRuntime | null;
 }
 
 /**
@@ -109,11 +122,18 @@ export class ChunkView {
       const group = new THREE.Group();
       group.visible = false;
 
-      const top = createStripGeometry(true);
-      const nearWall = createStripGeometry(false);
-      const farWall = createStripGeometry(false);
+      // 路面与草地都带 uv（u 横跨宽度 0..1、v = 绝对 z / SURFACE_TILE），承载纸砖 / 草坪贴图
+      const top = createStripGeometry(true, true);
+      const nearWall = createStripGeometry(false, true);
+      const farWall = createStripGeometry(false, true);
       const railA = createStripGeometry(false);
       const railB = createStripGeometry(false);
+      const vergeA = meshOf(createStripGeometry(true, true), track.verge);
+      const vergeB = meshOf(createStripGeometry(true, true), track.verge);
+      const curbA = meshOf(createStripGeometry(false), track.curb);
+      const curbB = meshOf(createStripGeometry(false), track.curb);
+      vergeA.receiveShadow = true;
+      vergeB.receiveShadow = true;
       const surface = createStripGeometry(false, true);
       const surfaceMesh = meshOf(surface, firstTheme.surface);
       // 实时阴影（P7 画质升级）：路面积木接收阴影，路侧元素 / 边柱投射阴影
@@ -123,6 +143,10 @@ export class ChunkView {
         topMesh,
         meshOf(nearWall, track.floorSide),
         meshOf(farWall, track.floorSide),
+        vergeA,
+        vergeB,
+        curbA,
+        curbB,
         meshOf(railA, track.rail),
         meshOf(railB, track.rail),
         surfaceMesh,
@@ -131,8 +155,10 @@ export class ChunkView {
       const dashes = instanced(box, track.dash, MAX_DASHES);
       // 速度带改为纸雕 V 形箭头（指向跑动方向 +Z），比横向条带更有速度感
       const bands = instanced(createChevronGeometry(), track.band, MAX_BANDS);
-      const posts = instanced(box, track.post, MAX_POSTS);
+      // 边柱：纸雕提灯柱（石座 + 藏青灯杆 + 朱红纸灯笼 + 杏黄顶饰）
+      const posts = instanced(createLanternPostGeometry(), track.post, MAX_POSTS);
       posts.castShadow = true;
+      posts.receiveShadow = true;
       const roadside = firstTheme.roadside.map((element) => {
         const mesh = instanced(element.geometry, element.material, MAX_ROADSIDE);
         mesh.castShadow = true;
@@ -158,6 +184,10 @@ export class ChunkView {
         farWall,
         railA,
         railB,
+        vergeA,
+        vergeB,
+        curbA,
+        curbB,
         surface,
         surfaceMesh,
         dashes,
@@ -168,6 +198,7 @@ export class ChunkView {
         obstacleRoot,
         visuals: [],
         chunkIndex: -1,
+        chunk: null,
       });
     }
 
@@ -208,6 +239,7 @@ export class ChunkView {
         if (slot.chunkIndex !== -1) {
           slot.group.visible = false;
           slot.chunkIndex = -1;
+          slot.chunk = null;
           hidden += 1;
         }
         continue;
@@ -225,10 +257,18 @@ export class ChunkView {
     // App 每帧都会调用；只有真正切换视图时才遍历槽位（避免逐帧重复设置可见性 / 触发动效复位）
     if (value === this.view2d) return;
     this.view2d = value;
+    const theme = themeAt(0);
     for (const slot of this.slots) {
       for (const visual of slot.visuals) visual.setView2d(value);
-      for (const mesh of slot.roadside) mesh.visible = !value;
-      for (const mesh of slot.foreground) mesh.visible = !value;
+      // 路侧 / 近景在 3D 摆到赛道两侧，在 2D 换摆到赛道后方当纸雕街景（复用同一批实例化网格）
+      if (slot.chunk !== null) {
+        this.fillRoadside(slot, slot.chunk, theme);
+        this.fillForeground(slot, slot.chunk, theme);
+      }
+      slot.vergeA.visible = !value;
+      slot.vergeB.visible = !value;
+      slot.curbA.visible = !value;
+      slot.curbB.visible = !value;
     }
   }
 
@@ -241,6 +281,7 @@ export class ChunkView {
 
   private assign(slot: Slot, chunk: ChunkRuntime): void {
     slot.chunkIndex = chunk.index;
+    slot.chunk = chunk;
     slot.visuals = [];
     slot.obstacleRoot.clear();
 
@@ -252,28 +293,29 @@ export class ChunkView {
     updateStrip(slot.top, chunk, half, groundY, -half, groundY);
     updateStrip(slot.nearWall, chunk, -half, groundY, -half, bottomY);
     updateStrip(slot.farWall, chunk, half, groundY, half, bottomY);
-    const railOffset = CONFIG.world.trackWidth / 2 - 0.05;
-    updateStrip(slot.railA, chunk, railOffset + 0.05, 0.02, railOffset - 0.05, 0.02);
-    updateStrip(slot.railB, chunk, -railOffset + 0.05, 0.02, -railOffset - 0.05, 0.02);
-    // 路面细节：贴在顶面之上、虚线 / 速度带之下（polygonOffset 层级更低，对比度让给玩法提示）
-    updateStrip(slot.surface, chunk, half, groundY + 0.006, -half, groundY + 0.006);
+    // 草地与奶油路缘：赛道外侧留出一条纸雕草坡，路侧 / 近景元素都落在草地上
+    const halfTrack = CONFIG.world.trackWidth / 2;
+    const vergeInner = halfTrack + 0.48;
+    const curbInner = halfTrack + 0.02;
+    const curbOuter = halfTrack + 0.42;
+    updateStrip(slot.vergeA.geometry, chunk, vergeInner, groundY + 0.012, half, groundY + 0.012);
+    updateStrip(slot.vergeB.geometry, chunk, -vergeInner, groundY + 0.012, -half, groundY + 0.012);
+    updateStrip(slot.curbA.geometry, chunk, curbInner, groundY + 0.018, curbOuter, groundY + 0.018);
+    updateStrip(slot.curbB.geometry, chunk, -curbInner, groundY + 0.018, -curbOuter, groundY + 0.018);
+    const railOffset = halfTrack - 0.05;
+    updateStrip(slot.railA, chunk, railOffset + 0.05, 0.028, railOffset - 0.05, 0.028);
+    updateStrip(slot.railB, chunk, -railOffset + 0.05, 0.028, -railOffset - 0.05, 0.028);
+    // 路面细节：只铺在 8m 赛道顶面之上（不再盖到草地 / 路肩），虚线 / 速度带之下
+    updateStrip(slot.surface, chunk, halfTrack, groundY + 0.006, -halfTrack, groundY + 0.006);
     slot.surfaceMesh.material = theme.surface;
 
     const laneHalf = CONFIG.world.laneWidth / 2;
-    this.fillAlong(slot.dashes, chunk, DASH_PERIOD, [laneHalf, -laneHalf], 0.02, 0.12, 0.02, 1.6);
-    // 纸雕箭头速度带：横跨赛道 86%、长 1.3m（几何是单位 V 形，按实例缩放）
-    this.fillAlong(slot.bands, chunk, BAND_PERIOD, [0], 0.012, CONFIG.world.trackWidth * 0.86, 0.02, 1.3);
-    const postOffset = CONFIG.world.trackWidth / 2 + 0.06;
-    this.fillAlong(
-      slot.posts,
-      chunk,
-      POST_PERIOD,
-      [postOffset, -postOffset],
-      0.25,
-      0.12,
-      0.5,
-      0.12,
-    );
+    this.fillAlong(slot.dashes, chunk, DASH_PERIOD, [laneHalf, -laneHalf], 0.02, 0.13, 0.02, 1.6);
+    // 纸雕双箭头速度带：横跨赛道 86%、长 1.7m（几何是单位双层 V 形，按实例缩放）
+    this.fillAlong(slot.bands, chunk, BAND_PERIOD, [0], 0.012, CONFIG.world.trackWidth * 0.86, 0.02, 1.7);
+    // 提灯边柱：立在路缘外的草地上，几何本身即 1.2m 高的成品
+    const postOffset = halfTrack + 0.72;
+    this.fillAlong(slot.posts, chunk, POST_PERIOD, [postOffset, -postOffset], 0, 1, 1, 1);
 
     this.fillRoadside(slot, chunk, theme);
     this.fillForeground(slot, chunk, theme);
@@ -335,29 +377,54 @@ export class ChunkView {
     const counts = slot.roadside.map(() => 0);
     const dummy = this.dummy;
     const groundY = CONFIG.world.groundY;
-    let slotIndex = 0;
-    for (
-      let z = Math.ceil(chunk.startZ / ROAD_PERIOD) * ROAD_PERIOD;
-      z < chunk.endZ;
-      z += ROAD_PERIOD
-    ) {
-      const yaw = Math.atan(chunk.slopeAt(z));
-      const centerX = chunk.centerX(z);
-      for (const side of [-1, 1]) {
-        const rng = createRng(chunk.index * 64 + slotIndex * 2 + (side > 0 ? 1 : 0));
+    if (this.view2d) {
+      // 2D 侧视背景：大件纸雕沿赛道后方（+x 8.4–12.6m）排成一条街，正面朝 -x 相机，略微随机偏转
+      let slotIndex = 0;
+      for (
+        let z = Math.ceil(chunk.startZ / ROAD_PERIOD_2D) * ROAD_PERIOD_2D;
+        z < chunk.endZ;
+        z += ROAD_PERIOD_2D
+      ) {
+        const rng = createRng(chunk.index * 197 + slotIndex * 3 + 5501);
         slotIndex += 1;
-        if (rng() < ROAD_SKIP) continue;
+        if (rng() < ROAD_SKIP_2D) continue;
         const type = Math.floor(rng() * slot.roadside.length);
         const mesh = slot.roadside[type];
         const count = counts[type];
         if (mesh === undefined || count === undefined) continue;
-        const offset = side * randomRange(rng, ROAD_MIN_OFFSET, ROAD_MAX_OFFSET);
-        dummy.position.set(centerX + offset * Math.cos(yaw), groundY, z - offset * Math.sin(yaw));
-        dummy.rotation.set(0, yaw + randomRange(rng, -0.4, 0.4), 0);
-        dummy.scale.setScalar(randomRange(rng, ROAD_MIN_SCALE, ROAD_MAX_SCALE));
+        const offset = 8.6 + rng() * 4.2;
+        dummy.position.set(chunk.centerX(z) + offset, groundY, z);
+        dummy.rotation.set(0, Math.PI / 2 + randomRange(rng, -0.16, 0.16), 0);
+        dummy.scale.setScalar(randomRange(rng, 0.56, 0.9));
         dummy.updateMatrix();
         mesh.setMatrixAt(count, dummy.matrix);
         counts[type] = count + 1;
+      }
+    } else {
+      let slotIndex = 0;
+      for (
+        let z = Math.ceil(chunk.startZ / ROAD_PERIOD) * ROAD_PERIOD;
+        z < chunk.endZ;
+        z += ROAD_PERIOD
+      ) {
+        const yaw = Math.atan(chunk.slopeAt(z));
+        const centerX = chunk.centerX(z);
+        for (const side of [-1, 1]) {
+          const rng = createRng(chunk.index * 64 + slotIndex * 2 + (side > 0 ? 1 : 0));
+          slotIndex += 1;
+          if (rng() < ROAD_SKIP) continue;
+          const type = Math.floor(rng() * slot.roadside.length);
+          const mesh = slot.roadside[type];
+          const count = counts[type];
+          if (mesh === undefined || count === undefined) continue;
+          const offset = side * randomRange(rng, ROAD_MIN_OFFSET, ROAD_MAX_OFFSET);
+          dummy.position.set(centerX + offset * Math.cos(yaw), groundY, z - offset * Math.sin(yaw));
+          dummy.rotation.set(0, yaw + randomRange(rng, -0.38, 0.38), 0);
+          dummy.scale.setScalar(randomRange(rng, ROAD_MIN_SCALE, ROAD_MAX_SCALE));
+          dummy.updateMatrix();
+          mesh.setMatrixAt(count, dummy.matrix);
+          counts[type] = count + 1;
+        }
       }
     }
     slot.roadside.forEach((mesh, type) => {
@@ -368,38 +435,62 @@ export class ChunkView {
       mesh.material = element.material;
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
-      mesh.visible = !this.view2d;
+      mesh.visible = true;
     });
   }
 
-  /** 近景低矮元素：每 6m 一个槽位、两侧各一个，|offset| ∈ [6.2, 8.8]，其余规则同路侧 */
+  /** 近景低矮元素：3D 每 6m 槽位两侧散布（|offset| 6.1–8.7）；2D 换摆到赛道后方（+x 5.4–7.4）当街边花草 */
   private fillForeground(slot: Slot, chunk: ChunkRuntime, theme: ThemeDefinition): void {
     const counts = slot.foreground.map(() => 0);
     const dummy = this.dummy;
     const groundY = CONFIG.world.groundY;
-    let slotIndex = 0;
-    for (
-      let z = Math.ceil(chunk.startZ / FG_PERIOD) * FG_PERIOD;
-      z < chunk.endZ;
-      z += FG_PERIOD
-    ) {
-      const yaw = Math.atan(chunk.slopeAt(z));
-      const centerX = chunk.centerX(z);
-      for (const side of [-1, 1]) {
-        const rng = createRng(chunk.index * 131 + slotIndex * 2 + (side > 0 ? 1 : 0) + 9973);
+    if (this.view2d) {
+      let slotIndex = 0;
+      for (
+        let z = Math.ceil(chunk.startZ / FG_PERIOD_2D) * FG_PERIOD_2D;
+        z < chunk.endZ;
+        z += FG_PERIOD_2D
+      ) {
+        const rng = createRng(chunk.index * 251 + slotIndex * 3 + 8813);
         slotIndex += 1;
-        if (rng() < FG_SKIP) continue;
+        if (rng() < FG_SKIP_2D) continue;
         const type = Math.floor(rng() * slot.foreground.length);
         const mesh = slot.foreground[type];
         const count = counts[type];
         if (mesh === undefined || count === undefined) continue;
-        const offset = side * randomRange(rng, FG_MIN_OFFSET, FG_MAX_OFFSET);
-        dummy.position.set(centerX + offset * Math.cos(yaw), groundY, z - offset * Math.sin(yaw));
-        dummy.rotation.set(0, yaw + randomRange(rng, -0.5, 0.5), 0);
-        dummy.scale.setScalar(randomRange(rng, FG_MIN_SCALE, FG_MAX_SCALE));
+        const offset = 5.3 + rng() * 1.8;
+        dummy.position.set(chunk.centerX(z) + offset, groundY, z);
+        dummy.rotation.set(0, Math.PI / 2 + randomRange(rng, -0.22, 0.22), 0);
+        dummy.scale.setScalar(randomRange(rng, 0.72, 1.04));
         dummy.updateMatrix();
         mesh.setMatrixAt(count, dummy.matrix);
         counts[type] = count + 1;
+      }
+    } else {
+      let slotIndex = 0;
+      for (
+        let z = Math.ceil(chunk.startZ / FG_PERIOD) * FG_PERIOD;
+        z < chunk.endZ;
+        z += FG_PERIOD
+      ) {
+        const yaw = Math.atan(chunk.slopeAt(z));
+        const centerX = chunk.centerX(z);
+        for (const side of [-1, 1]) {
+          const rng = createRng(chunk.index * 131 + slotIndex * 2 + (side > 0 ? 1 : 0) + 9973);
+          slotIndex += 1;
+          if (rng() < FG_SKIP) continue;
+          const type = Math.floor(rng() * slot.foreground.length);
+          const mesh = slot.foreground[type];
+          const count = counts[type];
+          if (mesh === undefined || count === undefined) continue;
+          const offset = side * randomRange(rng, FG_MIN_OFFSET, FG_MAX_OFFSET);
+          dummy.position.set(centerX + offset * Math.cos(yaw), groundY, z - offset * Math.sin(yaw));
+          dummy.rotation.set(0, yaw + randomRange(rng, -0.5, 0.5), 0);
+          dummy.scale.setScalar(randomRange(rng, FG_MIN_SCALE, FG_MAX_SCALE));
+          dummy.updateMatrix();
+          mesh.setMatrixAt(count, dummy.matrix);
+          counts[type] = count + 1;
+        }
       }
     }
     slot.foreground.forEach((mesh, type) => {
@@ -410,7 +501,7 @@ export class ChunkView {
       mesh.material = element.material;
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
-      mesh.visible = !this.view2d;
+      mesh.visible = true;
     });
   }
 }

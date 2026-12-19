@@ -77,7 +77,7 @@ dimension-parkour/
 │  │
 │  ├─ gameplay/                        # 玩法逻辑：**可在 Node 无渲染运行**（单测与 headless 模拟的前提）
 │  │  ├─ RunManager.ts                 # P2 自动前进；P4 起恒定速度（现为 11 m/s）；P3 维护速度钟（Stumble 掉速与恢复、失败后冻结）；`speedRatioAt` 参考区间 `[CONFIG.stumble.minSpeed, CONFIG.run.speed]`（仅表现）
-│  │  ├─ PlayerController.ts           # P3 运动学胶囊：重力、地面检测、扫掠碰撞、低梁/立柱致命、失败慢镜头、跳/二段跳/一次性滑铲；P4 过渡保护（跳过障碍判定）；P6 第一段：弹跳板触发、按 `obstacleId` 的「同一障碍只触发一次」与上一步盒快照
+│  │  ├─ PlayerController.ts           # P3 运动学胶囊：重力、地面检测、扫掠碰撞、低梁/立柱致命、失败慢镜头、跳/二段跳/一次性滑铲；P4 过渡保护（跳过障碍判定）；P6 第一段：弹跳板触发、按 `obstacleId` 的「同一障碍只触发一次」与上一步盒快照；第十八批：`projectileHazards` 飞行物致命盒最先扫，碰到即 `die('hitProjectile')`（同 hitObstacle 失败慢镜头与 resultsReady）
 │  │  ├─ PlayerState.ts                # P3 Run / Jump / DoubleJump / Fall / Slide / LaneChange / Stumble / Dead
 │  │  ├─ LaneSystem.ts                 # P2 车道中心（屏幕左→右）+2.5 / 0 / -2.5；P4 snapToCenter（2D 锁中道）；P5 改为相对中心线的车道偏移
 │  │  ├─ jumpMetrics.ts                # P6 第一段 跳跃派生量（最高点 / 滞空 / 距离 / 弹跳板起跳速度与飞行距离），由 `CONFIG.jump` 推出
@@ -92,7 +92,7 @@ dimension-parkour/
 │  │  │  ├─ ChunkValidator.ts          # P5 字段校验 + 可解性 + 中心线连续性/斜率 + 出入口净空校验；P6 第一段改为规则层（类型专属参数、几何自洽、反应净距、弹跳板落地区），路线存在性交给 `ChunkSolver`；P6 第三段校验 `stage`（0–最高阶段的整数）
 │  │  │  ├─ ChunkSpawner.ts            # P5 前方约 190m（5–9 个 chunk）、回收后方 40m；选池 + C1 衔接 + 换维排期（原 DimensionDirector 已并入）；`resolveCandidate` 定案三步：① 边界斜率 ≠ 0 → 补衔接 chunk（`deferred`）② 切点前 11m 内有障碍 → 追加等长无障碍直线进场段 `switch-approach`（`curve: null`、运行时构造不经 `ChunkValidator`、最多推迟一次）③ 剔除暂存内容里与落地窗相交的障碍（不区分车道）后提交；`SwitchAdjustment` 仅 `'normal' | 'deferred'`，不再有扫描与兜底硬切；P6 第一段按障碍的占位区间（含摆锤锯摆幅）判定；P6 第三段 `append` 前做主题变体与难度阶梯 / 滑窗兜底、`draw` 按排期点放喘息段（空轨模式已随调试轨道删除）
 │  │  │  ├─ ChunkRuntime.ts            # P5 chunk 实例生命周期与障碍/拾取物更新；P6 第一段持有障碍运行时实例（`OBSTACLE_ID_STRIDE = 64`）
-│  │  │  ├─ ChunkWorld.ts              # P5 激活 chunk 的碰撞世界；P6 第一段实现 `CollisionSink`：每步推进动态障碍、按模式收集实体 / 危险 / 致命 / 触发盒与 2D 投影、相位层过滤、地面缺口；P6 第二段 `attach(source)` 追加与 chunk 无关的碰撞源（飞行物）
+│  │  │  ├─ ChunkWorld.ts              # P5 激活 chunk 的碰撞世界；P6 第一段实现 `CollisionSink`：每步推进动态障碍、按模式收集实体 / 危险 / 致命 / 触发盒与 2D 投影、相位层过滤、地面缺口；P6 第二段 `attach(source)` 追加与 chunk 无关的碰撞源；第十八批新增 `pushProjectileLethal` → `projectileHazards`（同样 2D 投影）
 │  │  │  ├─ ChunkSolver.ts             # P6 第一段 无头求解：进入车道 × 进入状态 × 周期相位下搜索无伤动作序列（复用运行时障碍实例），`replayPlan` 交给真实 `PlayerController` 回放
 │  │  │  ├─ SafeChunks.ts              # P5 内置安全 / 衔接 chunk（起点、喘息段 `breather`、切点衔接、校验失败兜底）
 │  │  │  ├─ centerline.ts              # P5 中心线（三次 Hermite）偏移 / 斜率与直线判定
@@ -118,35 +118,37 @@ dimension-parkour/
 │  │  │     ├─ JumpPad.ts              # P6 第一段 弹跳板（固定 4m）
 │  │  │     └─ MovingBlock.ts          # P6 第一段 移动块（车道间横移，low / high）
 │  │  ├─ projectiles/
-│  │  │  ├─ ProjectileSpawner.ts       # P6 第二段 对象池（4 槽位）、35–50m 生成、弹速自适应（20–24.7 m/s）、≥1.4s 预警、会合区安全（不与固定障碍重叠、不落在换维切点禁区）、只推 hazard 盒；2026-12-16/17 三车道加权出导弹（玩家车道权重 2、其余各 1，被挡随机回退）
+│  │  │  ├─ ProjectileSpawner.ts       # P6 第二段 对象池（4 槽位）、35–50m 生成、弹速自适应（20–24.7 m/s）、≥1.4s 预警、会合区安全（不与固定障碍重叠、不落在换维切点禁区）；2026-12-16/17 三车道加权出导弹（玩家车道权重 2、其余各 1，被挡随机回退）；2026-12-19 第十一批 `PROJECTILE_KINDS` 只剩 `missile_low / missile_high`（陨石已删）；第十八批 collect 改推 `pushProjectileLethal`（碰到即失败死亡）
 │  │  │  ├─ Missile.ts                 # P6 第二段 missile_low / missile_high 的判定盒（纯函数）
-│  │  │  ├─ Meteor.ts                  # P6 第二段 陨石（斜线下落高度、落地冲击波判定盒）
-│  │  │  └─ Warning.ts                 # P6 第二段 预警轨迹 / 落点圈的数据与计时
+│  │  │  └─ Warning.ts                 # P6 第二段 预警数据（laneX / meetZ / height / leadTime / elapsed）与进度；2026-12-19 去掉陨石落点的 kind / radius 字段
 │  │  ├─ pickups/
 │  │  │  └─ PickupManager.ts           # P6 第二段 金币 / 星星：按 chunk 障碍程序化生成（弧线 / 滑铲线 / 变道引导线 / 直线）、收集判定、计分回调；第四批 `sync(chunks, revision)` 版本未变直接跳过
 │  │  ├─ appearances.json              # P7 外观视觉配置（数据驱动：palette 4 色 / model，不含数值属性）；2026-12-18 起只保留棱镜 · Prism（已移除 entrance / silhouette / tagline / trail）
 │  │  └─ appearanceCatalog.ts          # P7 外观目录（json → 类型化 APPEARANCES / appearanceById / resolveAppearanceId / APPEARANCE_FIELDS；旧 id 回退棱镜）
 │  │
 │  ├─ render/                          # 表现层：three / WebGL / 副作用，只读 gameplay 状态
-│  │  ├─ Renderer.ts                   # P1 WebGLRenderer、像素比 ≤2、resize；2026-12-18 第四批重写为自适应手写后期链：场景 → 离屏 HalfFloat（high MSAA 2x）→ 亮部提取 → 可分离高斯 H/V → 单次合成（泛光 0.36 + 饱和度 1.08 / 暖冷分级 / 颗粒 0.022 / 暗角 0.58 / 3 采样高速径向拉伸 / 受击红晕 + Neutral 色调映射 + sRGB）；`setGradeState` 写合成材质 uniform（修复失效）；PCFShadowMap 由 App 按档位节奏调用 `requestShadowUpdate()`；像素预算 6.0M / 2.1M / 2.4M；dev-only ?fx=high|medium|low|nobloom|nomsaa
+│  │  ├─ Renderer.ts                   # P1 WebGLRenderer、像素比 ≤2、resize；2026-12-18 第四批重写为自适应手写后期链：场景 → 离屏 HalfFloat（high MSAA 2x）→ 亮部提取 → 可分离高斯 H/V → 单次合成（泛光 + 饱和度 / 暖冷分级 / 颗粒 / 暗角 / 3 采样高速径向拉伸 / 受击红晕 + Neutral 色调映射 + sRGB）；第十六批画风升级调色：泛光 0.46 / 阈值 0.72、饱和度 1.15、暖色 0.052、颗粒 0.018、暗角 0.46、曝光 1.08；`setGradeState` 写合成材质 uniform；PCFShadowMap 由 App 按档位节奏调用 `requestShadowUpdate()`；像素预算 6.0M / 2.1M / 2.4M；dev-only ?fx=high|medium|low|nobloom|nomsaa
 │  │  ├─ QualityGovernor.ts            # 2026-12-18 第四批：画质三档预设 `QUALITY_PRESETS`（high / medium / low）、`pickInitialTier(gpu)`、只降不升的自适应降档器（预热 1.5s / 0.5s 窗口 / 平均 >22ms 或 ≥2 帧 >45ms 连续 2 窗降档 / 超大间隔丢窗 / `lock`）
 │  │  ├─ CameraRig.ts                  # P4 方案 A：3D 追尾（FOV 58°）↔ 2D 正交侧视（ortho 半高 6.2、lookAhead 4.2），转镜（绕角色圆弧 + yaw / pitch / projectionMatrix 插值）→ 缓拍登场（3D→2D 左边缘 6%→31%；2D→3D 从角色身后 2.5m 退到追尾位、下缘→居中）；持有切片裁剪平面（保留 normal·p + constant >= 0 一侧、两平面取交集）；P5 机位与裁剪中心跟随中心线
-│  │  ├─ SceneBuilder.ts               # P1 场景装配、灯光、雾；画质升级：太阳方向光启用 2048² PCF 实时阴影（正交 ±26m，跟随镜头锚点）；画质 2.0 新增冷色补光 fill（0xaecbff / 0.42，不投影）
-│  │  ├─ ThemeManager.ts               # 2026-12-17 单主题化：构造时一次性应用纸雕白昼调色板（天空渐变贴图 / 雾 / 半球光 / 太阳光 / 共享赛道材质）+ 5 层远景（offset 62/52/44/36/27m，视差 0.14/0.30/0.48/0.68/0.85，±X 各两份副本，2D 纵向缩放 0.3）
+│  │  ├─ SceneBuilder.ts               # P1 场景装配、灯光、雾；画质升级：太阳方向光启用 2048² PCF 实时阴影（正交 ±26m，跟随镜头锚点）；画质 2.0 冷色补光 fill；第十六批灯光调暖调亮（hemi 0xe2f0ff/0xe0c9a0 1.08、sun 0xfff0cf 2.7、fill 0xb8d2ff 0.52）
+│  │  ├─ ThemeManager.ts               # 2026-12-17 单主题化：构造时应用纸雕白昼调色板（天空 / 雾 / 灯光 / 共享赛道材质）；第十六批：6 层远景（offset 68/58/49/41/34/27m，视差 0.10/0.24/0.40/0.56/0.72/0.86，2D 纵向缩放 0.36）+ 360m 拼布田野平面（2D 隐藏）+ 10 朵 3D 纸云 InstancedMesh（随相机 0.92 倍速前方 40–270m 循环）；路面 / 草地改用纸砖 / 草坪贴图，verge 双面可见
+│  │  ├─ models/                       # 2026-12-19 第九批 纸雕建模层（纯表现）
+│  │  │  ├─ paperKit.ts                # 折纸几何工具箱：折面棱台 / 四棱锥 / 硬折面圆柱 / 低面数多面球 / 环面 / 多边形挤出 / 菱形 / 三角片 / V 形折纸箭头；按参数缓存几何；shade / mixHex / merge（顶点色 + uv）
+│  │  │  └─ obstacleModels.ts          # 12 类障碍纸雕几何：主色几何 primary（角色材质）+ 多配色辅助几何 accent（中性纸雕材质）；激光双塔 / 横梁 / 光束、摆锤锯支架 / 摆臂 / 齿圈 / 锯芯 / 轴心 / 地面警示带、崩塌平台碎石板、相位墙箭头等
 │  │  ├─ themes/
 │  │  │  ├─ index.ts                    # 2026-12-17 只保留纸雕白昼：THEMES = [PAPER_DAYLIGHT]，themeAt(0)
-│  │  │  ├─ types.ts                   # P5 第二段 ThemePalette / RoadsideElement / BackdropLayer（含 elevation）/ ThemeDefinition（含 sky 贴图与画质 2.0 的 foreground 近景层）与 BACKDROP_LENGTH；ThemeId 只有 'paper'
-│  │  │  ├─ geometry.ts                # mergeParts（支持顶点色）/ 山脊剪影 createRidgeSilhouette / 速度带 V 形箭头 createChevronGeometry（原 tintByHeight / 阶梯楼群已随霓虹主题删除）
-│  │  │  ├─ surfaceTextures.ts         # createCollageTexture（拼贴纸 + 纸纤维噪点 / 接缝 / 纸片明暗差，可平铺）+ createPaperSkyTexture（256² 四段渐变 / 12 道放射光芒 / 太阳圆盘 / 5 朵带投影层叠剪纸云 / 3 只纸鸟）
+│  │  │  ├─ types.ts                   # P5 第二段 ThemePalette（含 2026-12-19 新增 verge / curb 草地与路缘色）/ RoadsideElement / BackdropLayer（含 elevation）/ ThemeDefinition（含 sky 贴图与画质 2.0 的 foreground 近景层）与 BACKDROP_LENGTH；ThemeId 只有 'paper'
+│  │  │  ├─ geometry.ts                # mergeParts（支持顶点色 + uv）/ 山脊剪影 createRidgeSilhouette / 速度带双层 V 形箭头 createChevronGeometry / 2026-12-19 纸雕提灯边柱 createLanternPostGeometry（原 tintByHeight / 阶梯楼群已随霓虹主题删除）
+│  │  │  ├─ surfaceTextures.ts         # createCollageTexture（赛道拼贴 overlay）+ createPaperGrainTexture（纸纤维颗粒 map）+ createFloorStrataTexture（第十六批重绘：128² 草皮压边 + 四道波浪纸层接缝 + 纤维 + 石粒）+ createPaperSkyTexture（第十六批重绘：512² 多段晴空渐变 / 暖阳光晕与 16 瓣光芒 / 两层卷云带 / 九朵立体层叠纸云 / 纸鸟 / 颗粒）+ 第十六批新增 createRoadTexture（256² 4m 平铺纸砖）/ createMeadowTexture（512² 分层草坪 + 草丛 + 六色野花）/ createOuterFieldTexture（512² 拼布农田 + 田垄 + 树篱田埂 + 蜿蜒纸河）+ 导弹预瞄贴图 createArrowTapeTexture / createGroundLaneTexture / createReticleTexture
 │  │  │  ├─ obstaclePalette.ts         # 障碍调色板：只剩纸雕白昼 3D / 2D 两套（3D 自发光系数 0.3）；12 个角色语义色不变（低梁 / 立柱 / 移动块 / 相位墙 / 轻障碍 / 激光束 / 发射架 / 弹跳板 / 崩塌平台 / 洞口 / 警示边）；`obstaclePaletteFor(dim, theme = 'paper')`
-│  │  │  └─ PaperDaylight.ts           # 纸雕白昼（唯一主题）：10 类多色纸雕路侧（拱门 / 剪纸树 / 樱花纸树 / 纸箱堆 / 纸房子 / 纸风车 / 纸旗杆 / 热气球 / 纸灯塔 / 彩旗架）+ 4 类近景前景（花丛 / 草丛 / 矮栅栏 / 蘑菇）+ 5 层远景（含树线剪影）+ 拼贴路面 + 256² 天空贴图（霓虹折纸 / 水墨宣纸已在 2026-12-17 删除）
-│  │  ├─ ChunkView.ts                  # P5 第一段 chunk → 网格（路面 ribbon 2m 采样、地板侧壁、边轨、车道虚线、速度带、边柱；按中心线生成弯道）；P5 第二段接主题材质、路面细节 overlay 与路侧 InstancedMesh（2D 下整体隐藏）；画质升级：车道虚线周期 3m、速度带改 V 形纸雕箭头（周期 6m、横跨 86%、长 1.3m）、新增前景 InstancedMesh 层（每 6m 一槽、|offset| 6.2–8.8m、32% 留空）；第四批 `setView2d` 仅值变化时遍历槽位
-│  │  ├─ ObstacleView.ts               # P6 第一段 障碍网格与危险提示（取代 ObstacleVisual）：12 类障碍的 3D 真实几何 + 2D 切片内代理（白色描边）+ 动态同步（激光 / 摆锤 / 移动块 / 崩塌平台）；相位墙只在自身维度显示；P6 第三段 `create(obstacle, dimension, theme, centered)` 按「主题 × 维度」缓存整套材质
-│  │  ├─ ProjectileView.ts             # P6 第二段 导弹 / 陨石 / 预警：3D 与弹体同高红色激光射线（沿本车道固定射向会合点、不追角色左右）+ 红点 + 落点圈；2D 收拢到中道、同高代理带白色描边并叠独立红线 + 亮芯 + 红点、一直射到角色身上；按对象池槽位一一对应
-│  │  ├─ PickupView.ts                 # P6 第二段 金币 / 星星（两个实例化网格，每帧按未收集的拾取物重写矩阵）；P7 画质升级：金币 = 车削圆边硬币、星星 = 带倒角立体五角星，MeshStandard 自发光 + 脉动 + 投射阴影；第四批无拾取物时跳过实例矩阵上传
+│  │  │  └─ PaperDaylight.ts           # 纸雕白昼（唯一主题）：第十六批全量重做资产库——17 类多层纸雕路侧（拱门 / 圆树 / 樱花 / 松 / 柏 / 枫 / 小屋 / 联排小铺 / 谷仓筒仓 / 风车 / 灯塔 / 热气球 / 旗杆 / 彩旗 / 集市箱 / 水井 / 花车）+ 7 类前景（花丛 / 草丛 / 栅栏 / 蘑菇 / 灌木 / 岩石 / 向日葵）+ 6 层远景（雪线远山 alpineRidge / 蓝绿山脉 / 缓丘 / 尖顶树线 / 近丘 / 草坡）+ 新调色板（白底材质由贴图供色）+ 512² 天空贴图 + 共享纸雕材质（顶点色 + 纸纹 map）（霓虹折纸 / 水墨宣纸已在 2026-12-17 删除）
+│  │  ├─ ChunkView.ts                  # P5 第一段 chunk → 网格（路面 ribbon 2m 采样、地板侧壁带纸层剖面 uv、边轨、车道虚线、速度带、边柱；按中心线生成弯道）；2026-12-19：新增草地绿坡 / 奶油路缘带（3D 可见 2D 隐藏）、提灯边柱、双层 V 形箭头速度带、近景前景层；第十六批：top/verge 补 uv 承载纸砖 / 草坪贴图、surface overlay 限赛道 8m、路侧留空 12% / offset 10–13.4 / scale 0.8–1.22、前景留空 20% / 6.1–8.7 / 0.82–1.28；`slot.chunk` + `setView2d` 把路侧 / 前景在 2D 重排到赛道后方（+x）当纸雕街景（路侧 2.9m 周期 / 8.6–12.8m / 0.56–0.9 面向 -x；前景 2.15m / 5.3–7.1m / 0.72–1.04；容量 roadside 17 / foreground 22）
+│  │  ├─ ObstacleView.ts               # P6 第一段 障碍网格与危险提示：12 类障碍 3D 纸雕真实几何（主色角色材质 + 中性纸雕顶点色材质，按样式缓存合并几何）+ 2D 切片内代理（白色描边）+ 动态同步（激光 / 摆锤锯片自转 / 移动块 / 崩塌平台）；相位墙只在自身维度显示；`create(obstacle, dimension, theme, centered)`
+│  │  ├─ ProjectileView.ts             # P6 第二段 导弹 / 预警：2026-12-19 网格升级为纸雕火箭（折面弹体 / 红尖锥 / 后掠纵尾翼 + 十字弹翼 / 奶油墨色环带 / 橙黄双层尾焰）；第十批导弹预瞄重构（含二次迭代）：3D 极淡红命中走廊薄雾（1.5%–6%）+ 越过会合点朝玩家侧延伸 1.5m 的纤细红白激光（红线 / 0.07m 白金亮芯 / 0.13m 红色柔光）+ 贴地警示车道（角色脚下→会合点，透明底细边界线 + 稀疏人字纹）+ 会合点目标组（贴地分段圆环 + 面向相机的锁定准星外环 / 随进度扩张内环 + 垂直定位光线）；2D 纤细红线（0.075m）+ 亮芯 + 细流动箭头带（0.22m 高，朝角色滚动）+ 目标准星（2.05→1.08m 收紧 / 自转 / 脉动）射到角色；第十一批移除陨石网格 / 落点圈 / 冲击波 / 2D 落点代理，每槽根节点 7 个（group / strip / proxyBand / proxyRay / proxyDot / dot / proxyFlow）；按对象池槽位一一对应
+│  │  ├─ PickupView.ts                 # P6 第二段 金币 / 星星（两个实例化网格，每帧按未收集的拾取物重写矩阵）；2026-12-19 金币改为 16 边硬折面纪念币（阶梯外圈 / 中心台 + 正反菱形浮雕）、星星 = 带倒角立体五角星，MeshStandard 自发光 + 脉动 + 投射阴影；第四批无拾取物时跳过实例矩阵上传
 │  │  ├─ ParticleFx.ts                 # 2026-12-18 新增：纸屑粒子池（InstancedMesh 128 片，coin / star / land / hit 四种爆发，重力 11 m/s²，仅表现）
 │  │  ├─ AmbientPaper.ts              # 画质 2.0 新增：环境纸瓣（InstancedMesh 48 片小纸瓣围绕相机锚点 z −10..+38m / x ±14m / y 0.35–6.6m 飘落摇曳自转，重开 / 瞬移自动重铺，仅表现）
-│  │  ├─ PlayerView.ts                 # P2 角色装配与位置同步；P3 脚底 y / 滑铲压缩 / 受击闪红；P7 按外观装配（setCharacter：GLB / 程序化模型 + 阴影色调随外观 + castShadow）；2026-12-19 第五批：按 16 节点名重挂层级（含踝关节）驱动自然步态（legGait 单腿周期 + 脚踝世界姿态滚动 / 对侧摆臂 / 躯干反扭 / 起伏与重心摆动 / 腾空分腿 / 低姿滑铲 / 待机）、披帛二级摆动、`injectRimLight` 菲涅尔轮廓光（onBeforeCompile 注入 `<opaque_fragment>` 前）、核心 / 棱翼自发光呼吸、棱镜光环（加色柔光 Sprite + 5 枚浮游晶片）+ 地面光环 + 速度拖尾飘带 + 落地冲击环
+│  │  ├─ PlayerView.ts                 # P2 角色装配与位置同步；P3 脚底 y / 受击闪红；P7 按外观装配（setCharacter：GLB / 程序化模型 + 阴影色调随外观 + castShadow）；2026-12-19 第五批：按 GLB 关节名重挂层级驱动自然步态（legGait 单腿周期 + 脚踝世界姿态滚动 / 对侧摆臂 / 躯干反扭 / 起伏与重心摆动 / 腾空分腿 / 低姿滑铲 / 待机）、披帛二级摆动、`injectRimLight` 菲涅尔轮廓光、核心 / 棱翼自发光呼吸、棱镜光环 + 地面光环 + 速度拖尾飘带 + 落地冲击环；第十一批滑铲重做，第十二批按用户「不后仰、参考天天酷跑」改为**前倾低姿掠地滑铲**：下沉 0.58m（髋约 0.36m）、躯干前倾约 60°（`torsoX +1.05`）、抬头看路（`headX -0.92`）、左腿前伸脚跟着地（累计脚掌 -0.60 rad）、右腿折叠小腿后收微离地（累计 +1.90 rad、外展 +0.32）、左臂前探右臂后掠、整身侧转 11° 侧倾 6°；滑铲贴地速度光带 `slideStreak`、16 粒池化纸屑 / 棱晶尾尘（入铲爆尘 + 26–46 粒/s）、阴影拉长、地面光环 / 晶片压低绕开
 │  │  ├─ SpeedLines.ts                 # P2 近景风线（速度感最小版；P4 2D / 切片时隐藏）；画质升级：暖白 `0xfff6e2` 普通混合、64 条、长 1.8–4.2m、不透明度 0.08–0.30
 │  │  ├─ SideSpeedLines.ts             # 2026-12-13 新增 2D 侧视速度线：24 条沿 +Z 流动的细长光条，世界坐标固定（按锚点增量反推流动，z ∈ [−12, +24) 循环回收、两端 4m 渐隐），高度带 y ∈ [6, 8.6]（高于障碍最高 1.7m 与二段跳头顶约 5.6m，不遮挡角色与障碍），不透明度 `lerp(0.10, 0.34, speedRatio) × smoothStep(view2d)`（2D 淡入、3D 淡出，`view2d = 0` 时 `visible = false`），暖白普通混合、`depthWrite: false`、不挂裁剪平面、不参与任何判定；由 `App` 每帧调用 `update(playerZ, speedRatio, blend2d, centerline)`
 │  │  ├─ BlobShadow.ts                 # P1 接触阴影；画质升级：径向渐变软边贴图（64² DataTexture），不透明度 0.06–0.30 随离地高度衰减（与实时阴影叠加）
@@ -163,19 +165,19 @@ dimension-parkour/
 │  └─ ui/                              # 原生 DOM / CSS 覆盖层
 │     ├─ styles/
 │     │  ├─ base.css                   # P1 变量、字体栈、层级；P2 暂停样式
-│     │  ├─ hud.css                    # P2 HUD；P4 换维徽章 / 预警 / 闪光样式；2026-12-13 换维预警简化为两态（普通 / `is-deferred`），删除 `is-complex`；2026-12-18 第四批去掉全部 `backdrop-filter`（纸面底色加深至 74%–90%）
+│     │  ├─ hud.css                    # P2 HUD；P4 换维徽章 / 预警 / 闪光样式；2026-12-13 换维预警两态；2026-12-18 第四批去掉全部 `backdrop-filter`；2026-12-19 第十五批极简重设计；第十六批：删除右上卡片样式，左上卡片加 `.hud-stats`（距离 / 速度）行；换维预警横幅移至画面下方中部（`top: 40%` / `translate(-50%, -50%)`，滑入动画同步）；第十七批删除 `.hud-multiplier*` 样式
 │     │  └─ screens.css                # P7 各界面（通用按钮 / 主菜单 / 说明 / 设置 / 暂停 / 结算 / 小屏适配）；2026-12-18 移除 `.appearance-*` 外观卡与出场动画样式
 │     ├─ texts.ts                      # P1 全部中文文案（唯一文案来源）；P7 补全各界面文案
 │     ├─ uiKit.ts                      # P7 UI 动作回调接口 UIActions + 按钮 / 标题工厂
 │     ├─ UIRoot.ts                     # P1 覆盖层根节点；P2 加 HUD 与暂停提示；P7 管全部界面 show*/hide*
-│     ├─ Hud.ts                        # P2 HUD 实时字段；P4 底部维度徽章（3D/2D 交叉淡入）+ 1.5s 切换预警 + 换维闪光（降维/升维）；2026-12-13 换维预警三态 → 两态（普通 / 已自动避让 `deferred`），删除「前方复杂」文案 `warnComplex`；P6 第二段加顶部中央总分、右上倍率、左下金币 / 星星计数；P7 补全底部维度徽章旁的下次切换倒计时 + 速度；2026-12-18 第四批只在值变化时写 DOM（`setText` + 缓存 is2d / 闪光 / 车道 / 预警态）
+│     ├─ Hud.ts                        # P2 HUD 实时字段；P4 底部维度徽章 + 1.5s 切换预警 + 换维闪光（降维/升维）；2026-12-13 换维预警两态；P6 第二段加总分 / 倍率 / 金币 / 星星；P7 加下次切换倒计时；第四批只在值变化时写 DOM；第十五批极简重做（左上总分卡片、底部分段维度徽章、换维预警横幅 + 转镜延续态、全屏闪光大号降维 / 升维）；第十六批：距离 / 速度并入左上卡片（删除右上卡片）、闪光起势（>0.06）时隐藏转镜延续横幅避免与大字重叠；第十七批：移除倍率显示（状态行只留金币 / 星星）
 │     └─ screens/
 │        ├─ Loading.ts                 # P1 加载页
 │        ├─ Menu.ts                    # P7 主菜单（开始跑酷 / 操作说明 / 设置 + 存档摘要；2026-12-18 单外观后移除「外观选择」入口）
 │        ├─ HowTo.ts                   # P7 操作说明
 │        ├─ Settings.ts                # P7 设置（主音量 / 屏幕震动 / 减少动态效果）
 │        ├─ Pause.ts                   # P2 最小暂停（Esc 冻结 + 提示）→ P7 完整暂停菜单（继续 / 重新开始 / 设置 / 返回主菜单）
-│        └─ Results.ts                 # P3 临时结算提示（失败原因 + 玩家距离 + R 重开）→ P7 完整结算（7 字段 + 新纪录；重试 / 主菜单）
+│        └─ Results.ts                 # P3 临时结算提示（失败原因 + 玩家距离 + R 重开）→ P7 完整结算（7 字段 + 新纪录；重试 / 主菜单）；第十八批失败原因新增 `hitProjectile`（被导弹击中）
 │
 └─ tests/
    ├─ unit/                            # 与 src 分层镜像的单元测试（2026-12-17 按 core / app / gameplay / render 分子目录）
@@ -198,7 +200,7 @@ dimension-parkour/
    │  │  ├─ chunkSpawner.test.ts       # P5 前瞻约 190m 与回收、C1 衔接、换维排期；2026-12-13 进场段追加与落地窗剔除（无扫描、无兜底硬切）、同种子可复现；P6 第三段删除空轨模式用例
    │  │  ├─ themeVariant.test.ts       # 2026-12-17 取代 themeCycle.test.ts：单主题（THEMES 只有纸雕白昼、2D 天空不暗于 3D 背景）+ 纸雕变体（激光 3.0s / 崩塌 7.2m、常亮不变、不改入参、清单重校验）
    │  │  ├─ score.test.ts              # P6 第二段 计分公式与倍率
-   │  │  ├─ projectiles.test.ts        # P6 第二段 生成距离、弹速、≥1.4s 预警、会合区安全（含正式轨道）、三种躲法、2D 投影、连续受击；2026-12-16/17 三车道加权生成统计
+   │  │  ├─ projectiles.test.ts        # P6 第二段 生成距离、弹速、≥1.4s 预警、会合区安全（含正式轨道）、导弹躲法（滑铲 / 跳跃）、2D 投影、连续受击；2026-12-16/17 三车道加权生成统计；2026-12-19 第十一批删除陨石用例并断言配置 / 生成器无 meteor
    │  │  ├─ pickups.test.ts            # P6 第二段 程序化生成的不变量（范围 / 不落在障碍里 / 2D 中道 / 可复现）、四类排法、收集判定
    │  │  ├─ difficulty.test.ts         # P6 第三段 难度阶段与密度上限、喘息排期、内容阶梯（只放出 stage ≤ 当前阶段）、滑窗兜底先剔除本阶段新增的；清单阶梯（阶段 0 只简单类型、3D 3/5/7/8、2D 3/4/4–5/5）；正式轨道上任意 100m 窗口不超上限（多种子）、曲线逐阶段上升、每 500m 一段喘息段、抽稀后可解
    │  │  ├─ obstacles.test.ts          # P6 第一段 各障碍行为（crumble 0.6s/3s、laser 周期、saw 摆动、moving_block、phase_wall 维度、jump_pad 4m）与类型表 2D / 3D 解法
@@ -208,7 +210,8 @@ dimension-parkour/
    │  └─ render/
    │     ├─ cameraRig.test.ts          # P4 全程透视、3D 环绕 / 2D 正侧视位姿、角色横向稳定、A13 前视距离、切片裁剪；P5 裁剪中心跟随中心线与裁剪保留侧
    │     ├─ obstacleDimension.test.ts  # P5 第二段 2D / 3D 障碍调色板逐键不同、材质风格与描边、2D 池直线 / 3D 池含弯与车道选择；P6 第三段 纸雕白昼 3D / 2D 两套调色板与 2D 代理白色描边
-   │     ├─ projectileView.test.ts     # P6 第二段 飞行物 / 拾取物外观：2D 收拢到中道且代理带白色描边、尾翼高度 = 判定盒高度；2026-12-16/17 3D 与弹体同高射线固定在本车道不追角色、2D 独立红线 + 红点射到角色（playerZ）
+   │     ├─ projectileView.test.ts     # P6 第二段 飞行物 / 拾取物外观：2D 收拢到中道且代理带白色描边、尾翼高度 = 判定盒高度；第十批 3D / 2D 预瞄几何（细激光 / 贴地车道 / 地面靶心 / 面向相机准星 / 流动箭头 / 目标准星）；第十一批无陨石槽位（每槽 7 根子节点）
+   │     ├─ playerSlide.test.ts        # 2026-12-19 第十一至十四批 滑铲姿态：假 12 关节模型 + 真 PlayerView，验证下沉 0.58m / 侧转侧倾 / 前倾躯干 1.12 rad（不后仰）/ 抬头 / 左腿前伸脚跟着地 / 右腿折叠抬膝靴底贴地 / 双臂后垂微屈，以及光带 / 尾尘 / 阴影出现与起身恢复
    │     ├─ chunkView.test.ts          # 2026-12-17 ChunkView 槽位复用：槽位数 ≥ 4000m 轨道最大活跃 chunk 数、新 chunk 生成时已占用槽位不闪、0–700m 推进中可见槽位 == 活跃 chunk 数
    │     └─ qualityGovernor.test.ts    # 2026-12-18 第四批 画质三档预设、GPU 初档判定、连续慢窗降档（high→medium→low）、高帧不降、预热忽略、卡顿帧计慢窗、超大间隔丢窗、lock 锁定
    └─ sim/

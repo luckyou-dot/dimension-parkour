@@ -54,6 +54,8 @@ export interface CollisionWorld {
   readonly hazards: readonly Aabb[];
   /** 致命障碍（如三车道低梁）：命中直接失败 */
   readonly lethalHazards: readonly Aabb[];
+  /** 飞行物致命盒（导弹）：碰到即失败死亡，结算原因「被导弹击中」；缺省视为无飞行物 */
+  readonly projectileHazards?: readonly Aabb[];
   /** trigger 层实体：踩到弹跳板 */
   readonly triggers: readonly Aabb[];
   /**
@@ -89,7 +91,12 @@ export interface PlayerControllerCallbacks {
   onDeath?: (reason: PlayerDeathReason) => void;
 }
 
-export type PlayerDeathReason = 'fall' | 'leftBehind' | 'hitObstacle' | 'secondHit';
+export type PlayerDeathReason =
+  | 'fall'
+  | 'leftBehind'
+  | 'hitObstacle'
+  | 'hitProjectile'
+  | 'secondHit';
 
 /**
  * 玩家运动学控制器（P3）。
@@ -100,8 +107,8 @@ export type PlayerDeathReason = 'fall' | 'leftBehind' | 'hitObstacle' | 'secondH
  * - 滑铲：一次性动作，0.6s 后自动站起（头顶有实体时保持到通过），按住 S 不会持续；
  * - 受击：扫掠检测 hazard；同一个轻障碍只在进入时触发一次 Stumble；
  *   速度未恢复时再次进入另一个轻障碍，直接判「连续受击」失败；无无敌窗口；
- * - 失败：坠落 y < -1.5m；撞上致命横梁（撞上障碍）或立柱（被甩出画面）立即失败，
- *   两者失败后镜头都按 Stumble 的减速曲线继续前移，直到 lead 走满 death.maxLead
+ * - 失败：坠落 y < -1.5m；撞上致命横梁（撞上障碍）、立柱（被甩出画面）或被导弹碰到（被导弹击中）
+ *   立即失败；这几种失败后镜头都按 Stumble 的减速曲线继续前移，直到 lead 走满 death.maxLead
  *   （角色与障碍都落在镜头下方）并停留 resultsDelay 后进入结算；由 App 在 resultsReady 后显示。
  */
 export class PlayerController {
@@ -223,7 +230,11 @@ export class PlayerController {
    */
   get resultsReady(): boolean {
     if (!this.dead) return false;
-    if (this.deathReason === 'hitObstacle' || this.deathReason === 'leftBehind') {
+    if (
+      this.deathReason === 'hitObstacle' ||
+      this.deathReason === 'leftBehind' ||
+      this.deathReason === 'hitProjectile'
+    ) {
       return (
         this.cameraLead >= CONFIG.death.maxLead &&
         this.deathCameraHoldElapsed >= CONFIG.death.resultsDelay
@@ -264,7 +275,11 @@ export class PlayerController {
       this.deathElapsed += step;
       if (this.deathReason === 'fall') {
         this.fallWhileDead(step);
-      } else if (this.deathReason === 'hitObstacle' || this.deathReason === 'leftBehind') {
+      } else if (
+        this.deathReason === 'hitObstacle' ||
+        this.deathReason === 'leftBehind' ||
+        this.deathReason === 'hitProjectile'
+      ) {
         this.advanceDeathCamera(step);
       }
       this.lastX = context.laneX;
@@ -568,6 +583,23 @@ export class PlayerController {
       bottomY: this.lastBottomY,
       topY: this.lastBottomY + this.lastHeight,
     };
+
+    // 飞行物（导弹）碰到即失败死亡：与普通轻障碍的 Stumble / 连续受击无关，任何接触都直接结算
+    for (const box of context.world.projectileHazards ?? []) {
+      if (
+        capsuleSweepIntersectsAabb(
+          capsule,
+          this.lastX,
+          this.lastZ,
+          context.laneX,
+          this.playerZ,
+          box,
+        )
+      ) {
+        this.die('hitProjectile');
+        return;
+      }
+    }
 
     // 致命障碍优先：三车道低梁等命中直接失败
     for (const box of context.world.lethalHazards) {

@@ -11,14 +11,18 @@ export interface GeometryPart {
 }
 
 /**
- * 把若干子几何烘焙成一个非索引 BufferGeometry（position + normal [+ color]），
- * 用于路侧元素的单次实例化绘制。任意子几何带 `color` 时，结果为所有顶点写颜色属性。
+ * 把若干子几何烘焙成一个非索引 BufferGeometry（position + normal [+ uv] [+ color]），
+ * 用于路侧元素的单次实例化绘制 / 纸雕模型的单次绘制合并。
+ * 任意子几何带 `uv` 时，结果为所有顶点写 uv（缺 uv 的子几何补 0）；
+ * 任意子几何带 `color` 时，结果为所有顶点写颜色属性。
  */
 export function mergeParts(parts: readonly GeometryPart[]): THREE.BufferGeometry {
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
+  const uvs: number[] = [];
   const withColors = parts.some((part) => part.color !== undefined);
+  const withUvs = parts.some((part) => part.geometry.getAttribute('uv') !== undefined);
   const vertex = new THREE.Vector3();
   const normal = new THREE.Vector3();
   const partMatrix = new THREE.Matrix4();
@@ -34,6 +38,7 @@ export function mergeParts(parts: readonly GeometryPart[]): THREE.BufferGeometry
     const source = part.geometry.index === null ? part.geometry : part.geometry.toNonIndexed();
     const sourcePosition = source.getAttribute('position');
     const sourceNormal = source.getAttribute('normal');
+    const sourceUv = source.getAttribute('uv');
     const [px, py, pz] = part.position ?? [0, 0, 0];
     const [rx, ry, rz] = part.rotation ?? [0, 0, 0];
     const [sx, sy, sz] = part.scale ?? [1, 1, 1];
@@ -52,32 +57,76 @@ export function mergeParts(parts: readonly GeometryPart[]): THREE.BufferGeometry
         const c = part.color === undefined ? white : color;
         colors.push(c.r, c.g, c.b);
       }
+      if (withUvs) {
+        if (sourceUv !== undefined) uvs.push(sourceUv.getX(i), sourceUv.getY(i));
+        else uvs.push(0, 0);
+      }
     }
   }
 
   const merged = new THREE.BufferGeometry();
   merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  if (withUvs) merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   if (withColors) merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return merged;
 }
 
 /**
- * 纸雕箭头（速度带）：平躺在地面上、指向 +Z 的 V 形双翼（单位尺寸 x∈[-0.5,0.5]、z∈[-0.5,0.5]），
- * 用两个旋转的细长盒合并；实例化时按（赛道宽 × 高度 × 长度）缩放。
+ * 纸雕箭头（速度带）：平躺在地面上、指向 +Z 的双层 V 形（大 V 在前、小 V 在后，
+ * 单位尺寸 x∈[-0.5,0.5]、z∈[-0.5,0.5]），实例化时按（赛道宽 × 高度 × 长度）缩放。
  */
 export function createChevronGeometry(): THREE.BufferGeometry {
   return mergeParts([
     {
-      geometry: new THREE.BoxGeometry(0.17, 1, 1),
-      position: [-0.25, 0, 0],
+      geometry: new THREE.BoxGeometry(0.18, 1, 0.72),
+      position: [-0.25, 0, 0.2],
       rotation: [0, -0.56, 0],
     },
     {
-      geometry: new THREE.BoxGeometry(0.17, 1, 1),
-      position: [0.25, 0, 0],
+      geometry: new THREE.BoxGeometry(0.18, 1, 0.72),
+      position: [0.25, 0, 0.2],
       rotation: [0, 0.56, 0],
     },
+    {
+      geometry: new THREE.BoxGeometry(0.15, 1, 0.52),
+      position: [-0.21, 0, -0.3],
+      rotation: [0, -0.56, 0],
+    },
+    {
+      geometry: new THREE.BoxGeometry(0.15, 1, 0.52),
+      position: [0.21, 0, -0.3],
+      rotation: [0, 0.56, 0],
+    },
+  ]);
+}
+
+/**
+ * 赛道边柱（纸雕提灯柱，高 1.2m、底在 y = 0、居中于原点）：
+ * 石座 + 藏青灯杆 + 朱红纸灯笼 + 杏黄顶饰，顶点色烘焙进单个几何体供实例化绘制。
+ */
+export function createLanternPostGeometry(): THREE.BufferGeometry {
+  const red = 0xc2452d;
+  const navy = 0x2f5d8a;
+  const cream = 0xfff1dc;
+  const stone = 0x8d7b5e;
+  const amber = 0xf2b544;
+  return mergeParts([
+    { geometry: new THREE.BoxGeometry(0.34, 0.1, 0.34), position: [0, 0.05, 0], color: stone },
+    { geometry: new THREE.BoxGeometry(0.24, 0.07, 0.24), position: [0, 0.13, 0], color: cream },
+    { geometry: new THREE.BoxGeometry(0.09, 0.84, 0.09), position: [0, 0.58, 0], color: navy },
+    // 灯笼
+    {
+      geometry: new THREE.CylinderGeometry(0.13, 0.16, 0.26, 8),
+      position: [0, 1.03, 0],
+      color: red,
+    },
+    { geometry: new THREE.BoxGeometry(0.3, 0.055, 0.3), position: [0, 1.17, 0], color: cream },
+    { geometry: new THREE.BoxGeometry(0.26, 0.045, 0.26), position: [0, 0.89, 0], color: cream },
+    // 灯面亮芯（四面小金片）
+    { geometry: new THREE.BoxGeometry(0.12, 0.14, 0.34), position: [0, 1.03, 0], color: amber },
+    { geometry: new THREE.BoxGeometry(0.34, 0.14, 0.12), position: [0, 1.03, 0], color: amber },
+    { geometry: new THREE.OctahedronGeometry(0.08, 0), position: [0, 1.26, 0], color: amber },
   ]);
 }
 

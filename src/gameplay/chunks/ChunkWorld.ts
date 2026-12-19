@@ -30,6 +30,7 @@ export class ChunkWorld implements CollisionWorld, CollisionSink {
   private readonly solidsList: Aabb[] = [];
   private readonly hazardsList: Aabb[] = [];
   private readonly lethalList: Aabb[] = [];
+  private readonly projectileList: Aabb[] = [];
   private readonly triggersList: Aabb[] = [];
 
   sync(chunks: readonly ChunkRuntime[]): void {
@@ -83,6 +84,10 @@ export class ChunkWorld implements CollisionWorld, CollisionSink {
     this.lethalList.push(this.place(box, obstacleId));
   }
 
+  pushProjectileLethal(box: Aabb, obstacleId: number): void {
+    this.projectileList.push(this.place(box, obstacleId));
+  }
+
   get solids(): readonly Aabb[] {
     this.rebuild();
     return this.solidsList;
@@ -96,6 +101,12 @@ export class ChunkWorld implements CollisionWorld, CollisionSink {
   get lethalHazards(): readonly Aabb[] {
     this.rebuild();
     return this.lethalList;
+  }
+
+  /** 飞行物致命盒（碰到即失败死亡，与固定障碍的 lethalHazards 分开以区分结算原因） */
+  get projectileHazards(): readonly Aabb[] {
+    this.rebuild();
+    return this.projectileList;
   }
 
   get triggers(): readonly Aabb[] {
@@ -125,6 +136,7 @@ export class ChunkWorld implements CollisionWorld, CollisionSink {
     this.solidsList.length = 0;
     this.hazardsList.length = 0;
     this.lethalList.length = 0;
+    this.projectileList.length = 0;
     this.triggersList.length = 0;
     for (const chunk of this.chunks) {
       for (const obstacle of chunk.obstacles) obstacle.collect(this, this.mode);

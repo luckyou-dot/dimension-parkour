@@ -326,7 +326,7 @@ const SHARD_RADIUS = 0.068;
 const SHARD_ORBIT_RADIUS = 0.56;
 const SHARD_HEIGHT = 0.98;
 
-/** 落地压缩的回弹时长（s）与强度、整身下沉量（m） */
+/** 落地压缩的回弹时长（s）与强度、整身下沉量（m，落地缓冲专用，与滑铲下沉无关） */
 const LAND_SQUASH_TIME = 0.2;
 const LAND_SQUASH_AMOUNT = 0.11;
 const LAND_DROP = 0.09;
@@ -339,26 +339,61 @@ const RUN_SWAY = 0.022;
 /** 变道侧倾上限（rad）与转向偏航上限（rad） */
 const TURN_LEAN_MAX = 0.24;
 const TURN_YAW_MAX = 0.14;
-/** 滑铲整身下沉量（m）：姿态折出的低姿由下沉配合（不再整身纵向压扁） */
-const SLIDE_DROP = 0.46;
+/**
+ * 滑铲整身下沉量（m，2026-12-19 第十二批：按用户「不应该后仰，参考天天酷跑滑铲」再重做）：
+ * 髋部从 0.94 降到约 0.36m——**躯干大幅前倾约 60°**（俯身压低、头顶朝前，不再后仰），
+ * 前腿前伸脚跟贴地、后腿折叠小腿后收（靴子略微离地后踢），一掌前探贴近地面、一臂后掠；
+ * 视觉最高点（头顶）约 0.91m，仍在低梁 / 激光 1.0m 下沿之内（判定高 0.9m 不变）。
+ */
+const SLIDE_DROP = 0.58;
 /** 滑铲混合速率（进入 / 退出，1/s） */
-const SLIDE_BLEND_IN = 18;
+const SLIDE_BLEND_IN = 20;
 const SLIDE_BLEND_OUT = 10;
+/** 滑铲时整身绕 Y 微侧转 / 绕 Z 微侧倾（rad）：保持 2D 干净侧影，3D 追尾下露出一点斜向轮廓 */
+const SLIDE_ROOT_YAW = -0.12;
+const SLIDE_ROOT_ROLL = 0.08;
+/** 滑铲尾尘粒子池容量、每帧发射速率范围（个 / s）与初始爆尘数量 */
+const SLIDE_DUST_COUNT = 16;
+const SLIDE_DUST_RATE_MIN = 26;
+const SLIDE_DUST_RATE_MAX = 46;
+const SLIDE_DUST_BURST = 7;
+/** 滑铲贴地速度光带长度（m）与高度（m） */
+const SLIDE_STREAK_LENGTH = 2.1;
+const SLIDE_STREAK_Y = 0.036;
+
+interface SlideDustParticle {
+  readonly mesh: THREE.Mesh;
+  readonly material: THREE.MeshBasicMaterial;
+  active: boolean;
+  readonly velocity: THREE.Vector3;
+  age: number;
+  life: number;
+  baseSize: number;
+  spin: THREE.Vector3;
+}
 
 /**
- * 角色视图（2026-12-19 第六版：v6 折面硬甲 + 内嵌 PBR 贴图 + 16 关节链含踝关节 + 自然跑姿）：
- * - `setCharacter(root)` 接收 AssetLoader 加载的 prism.glb（16 个关节节点，材质带 baseColor / emissive / ORM / normal 贴图）
- *   或 ProceduralCharacter 程序化纯色兜底模型，按节点名重新挂成骨骼层级：躯干 →（头 / 上臂 → 前臂 / 披帛 1 → 2），腿 → 小腿 → 脚踝；
- *   材质只注入菲涅尔轮廓光（不动贴图）；核心 / 棱翼自发光呼吸与受击闪红通过 emissive 颜色 / 强度驱动（与 emissiveTexture 相乘兼容）；
+ * 角色视图（2026-12-19 第十一批：滑铲姿态重做「棱镜掠地滑铲」）：
+ * - `setCharacter(root)` 接收 AssetLoader 加载的 prism.glb（12 个关节部件，材质带 baseColor / emissive / ORM / normal 贴图）
+ *   或 ProceduralCharacter 程序化纯色兜底模型，按节点名重新挂成骨骼层级：躯干 →（头 / 上臂 → 前臂），腿 → 小腿 → 脚踝；
+ *   材质只注入菲涅尔轮廓光（不动贴图）；核心 / 棱翼自发光呼吸与受击闪红通过 emissive 颜色 / 强度驱动；
  * - 碰撞始终是代码里的胶囊（参见 FILE_STRUCTURE 硬规则 7），外观只影响表现；
  * - 自然动作（仅表现）：单腿周期步态（关键帧三次 Hermite：脚跟着地 → 支撑吸收蹬伸 → 蹬离 → 折腿提膝回收 →
  *   前伸落地；支撑相 21%，11 m/s 约 5.1 步/秒；**支撑期骨盆高度由支撑腿长度反推**，鞋底始终贴地不悬空，
  *   腾空段平滑抬升；脚踝按「世界脚掌角度」做滚动：勾脚落地 → 放平 → 蹬地压脚背 → 摆动放松 → 落地前再勾脚）、
  *   对侧摆臂（摆臂 / 前臂逐级相位滞后，前摆屈肘加深 / 后摆略打开）、肩髋反向扭转 + 头部反向补偿稳视线、
  *   重心左右摆动，相位在腾空 / 滑铲中缓慢延续，落地不冻结；起跳提膝 / 下落伸腿、落地屈膝 + 整身缓冲下沉（脚掌保持贴地）、
- *   滑铲低姿折腿（前腿前伸脚跟着地、后腿折叠、躯干后仰、后手撑地，视觉高度约 1.05m）、待机呼吸与缓慢转头、
- *   变道按横向速度侧倾 + 轻微转向（与帧率无关）、受击轻微后仰；
- * - 披帛二级运动：随速度后飘，两段相位滞后波动 + 跑步起伏 + 变道 / 腾空 / 滑铲扰动；
+ *   **滑铲「天天酷跑式前倾流线滑铲」（2026-12-19 第十二批重做 + 第十三 / 十四批精修）**：整身下沉 0.58m（髋约 0.36m），
+ *   躯干**大幅前倾约 64°**（不后仰，俯身压低、头顶在前上方约 0.91m，仍在低梁 / 激光 1.0m 下沿内；
+ *   碰撞高 0.9m 不变），头在前倾躯干上抬起约 55° 看路（累计俯仰约 +0.10 rad）；左腿前伸
+ *   （大腿 -1.42、膝微屈 0.30、脚跟着地脚尖上翘，累计脚掌 -0.68 rad）；右腿折叠收起但膝盖离地
+ *   （大腿 -1.25、小腿累计 +1.35 rad 向后收折、靴底平贴 0 rad 收在身下，膝盖外展 +0.26）；
+ *   双臂顺着前倾躯干向后下方拖曳、肘弯约 35–45° 收在髋侧后方（上臂局部 +0.16 / +0.28、外展 -0.18 / +0.20、
+ *   前臂 -0.62 / -0.78），既不撑地也不平举成翅膀，避免「爬行 / 单膝跪地 / 超人飞」观感；
+ *   整身绕 Y 微侧转 ~7°、绕 Z 微侧倾 ~5°；
+ *   待机呼吸与缓慢转头、变道按横向速度侧倾 + 轻微转向（与帧率无关）、受击轻微后仰；
+ * - 滑铲特效（纯表现）：贴地速度光带（加色、向后拖）、池化纸屑 / 棱晶火花尾尘（入铲爆尘 + 持续拖尾，
+ *   世界坐标留在身后自然拉开）、地面光环略扩 / 浮游晶片压低绕开、接触阴影沿前进方向拉长；
  * - 材质增强：菲涅尔轮廓光（onBeforeCompile 注入）、核心 / 棱翼自发光呼吸、受击闪红；
  * - 棱镜特效：光环精灵、5 枚浮游晶片、地面光环、速度拖尾、落地冲击环；glb / 程序化网格都投射并接收实时阴影。
  */
@@ -384,6 +419,13 @@ export class PlayerView {
   private readonly shockMaterial: THREE.MeshBasicMaterial;
   private shockTime = SHOCK_TIME;
   private readonly shockOrigin = new THREE.Vector3();
+  /** 滑铲贴地速度光带（贴地、向后拖）与纸屑尾尘粒子池 */
+  private readonly slideStreak: THREE.Mesh;
+  private readonly slideStreakMaterial: THREE.MeshBasicMaterial;
+  private readonly slideDust: SlideDustParticle[] = [];
+  private dustAccumulator = 0;
+  private dustSeed = 0x9e3779b9;
+  private wasSliding = false;
   private tracked: TrackedMaterial[] = [];
   private rig: CharacterRig | null = null;
   private pose = emptyPose();
@@ -504,6 +546,46 @@ export class PlayerView {
     this.shockRing.renderOrder = 2;
     this.shockRing.visible = false;
     scene.add(this.shockRing);
+
+    // 滑铲速度光带：贴地、比普通拖尾更宽更亮，只在下滑时出现
+    this.slideStreakMaterial = new THREE.MeshBasicMaterial({
+      map: createTrailTexture(),
+      color: 0xbffaf0,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.slideStreak = new THREE.Mesh(createTrailGeometry(), this.slideStreakMaterial);
+    this.slideStreak.renderOrder = 2;
+    this.slideStreak.visible = false;
+    scene.add(this.slideStreak);
+
+    // 滑铲尾尘：小纸屑 / 棱晶火花（每粒独立材质便于逐粒淡出；池化，不在运行期分配）
+    const dustGeometry = new THREE.OctahedronGeometry(1, 0);
+    for (let i = 0; i < SLIDE_DUST_COUNT; i += 1) {
+      const material = new THREE.MeshBasicMaterial({
+        color: 0xfff0d2,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(dustGeometry, material);
+      mesh.visible = false;
+      mesh.renderOrder = 2;
+      scene.add(mesh);
+      this.slideDust.push({
+        mesh,
+        material,
+        active: false,
+        velocity: new THREE.Vector3(),
+        age: 0,
+        life: 0,
+        baseSize: 0.06,
+        spin: new THREE.Vector3(),
+      });
+    }
   }
 
   /** 切换 / 装配外观模型（可反复调用；旧模型会被移除） */
@@ -679,14 +761,20 @@ export class PlayerView {
       this.squashXZ * (2 - this.stretchY),
     );
     this.group.position.set(state.x + swayX, state.y + bob - slideDrop - landDrop, state.z);
-    this.group.rotation.set(0, this.steerYaw, this.leanZ);
+    // 滑铲时整身略侧转 + 侧倾：追尾视角下露出斜向动态轮廓（肩线 / 尾腿 / 拖后手臂错开）
+    this.group.rotation.set(
+      0,
+      this.steerYaw + SLIDE_ROOT_YAW * this.slideBlend,
+      this.leanZ + SLIDE_ROOT_ROLL * this.slideBlend,
+    );
 
     // 骨骼姿态：自然步态 / 起跳 / 下落 / 落地缓冲 / 滑铲 / 待机 / 受击
     this.applyRigPose(landFactor);
     // 飘带：速度后飘 + 波动 + 变道 / 腾空 / 滑铲影响
 
-    // 棱镜特效：光晕呼吸、晶片绕身浮动、地面光环、速度拖尾、落地冲击环
+    // 棱镜特效：光晕呼吸、晶片绕身浮动、地面光环、速度拖尾、落地冲击环 + 滑铲光带 / 纸屑尾尘
     this.updateAura(state, dt, grounded, speedRatio);
+    this.updateSlideFx(state, dt, grounded, speedRatio);
 
     if (state.groundY === null) {
       this.shadow.mesh.visible = false;
@@ -694,6 +782,8 @@ export class PlayerView {
       this.shadow.mesh.visible = true;
       this.shadow.mesh.position.y = state.groundY + 0.02;
       this.shadow.setPosition(state.x, state.z);
+      // 滑铲时影子顺着身体拉长（局部 Y 对应世界 Z 轴）
+      this.shadow.mesh.scale.set(1 + 0.1 * this.slideBlend, 1 + 0.5 * this.slideBlend, 1);
       const heightAboveGround = Math.max(0, state.y - state.groundY);
       this.shadow.setOpacity(clamp(0.3 - heightAboveGround * 0.1, 0.06, 0.3));
     }
@@ -790,24 +880,36 @@ export class PlayerView {
     const airHeadX = -0.08;
     const airHeadY = -0.07 * ascend;
 
-    // ---- 滑铲（低姿折腿：前腿前伸脚跟着地、后腿折叠膝贴地、躯干后仰、后手撑地前手配平）----
-    const slideThighL = -1.25;
-    const slideKneeL = 0.25;
-    const slideFootL = 0.62; // 叠加小腿后世界角度约 -0.38（脚尖微翘）
-    const slideThighR = -0.35;
-    const slideKneeR = 2.05;
-    const slideFootR = 0.6; // 世界角度约 +2.3（脚尖向后）
-    const slideArmL = 0.85;
-    const slideArmR = -0.18;
-    const slideArmLZ = -0.4;
-    const slideArmRZ = 0.35;
-    const slideForeL = -0.25;
+    // ---- 滑铲（2026-12-19 第十四批精修：「天天酷跑式」前倾流线滑铲）----
+    // 第十三批解决了「一手撑地前探 + 后腿靴子翘起」的爬行感，但近看仍有「单膝跪地 + 双臂张翅」：
+    // 右膝几乎贴地、双臂外展过大且肘超伸。本批：
+    // - 躯干前倾约 64° 压低（绝不后仰），头在前上方看路；
+    // - 左腿前伸脚跟着地（累计脚掌 -0.68 rad，脚尖上翘）；
+    // - 右腿折叠收起但膝盖离地抬高（大腿 -1.25、小腿累计 +1.35、脚掌归零平贴），不再单膝跪地；
+    // - 双臂顺着前倾的躯干向后下方拖曳（上臂局部约 +0.16 / +0.28 rad）、肘弯约 35–45° 收在髋侧后方，
+    //   既不撑地也不平举成「翅膀 / 超人飞」。
+    const slideBreath = Math.sin(this.elapsed * 11) * 0.014;
+    const slideThighL = -1.42;
+    const slideKneeL = 0.3;
+    const slideFootL = 0.44; // 左脚累计 -0.68 rad：脚跟贴地、脚尖上翘
+    const slideThighR = -1.25;
+    const slideKneeR = 2.6; // 累计小腿 +1.35 rad：小腿向后收折、膝盖离地
+    const slideFootR = -1.35; // 累计脚掌 0 rad：靴底平贴地面收在身下
+    const slideArmL = 0.16 + slideBreath;
+    const slideArmR = 0.28 - slideBreath;
+    const slideArmLZ = -0.18;
+    const slideArmRZ = 0.2;
+    const slideForeL = -0.62;
     const slideForeR = -0.78;
-    const slideTorsoX = -0.92;
-    const slideTorsoY = 0.1;
-    const slideTorsoZ = -0.05;
-    const slideHeadX = 0.55;
-    const slideHeadY = -0.08;
+    const slideTorsoX = 1.12 + slideBreath * 0.7; // 正值 = 前倾约 64°（绝不后仰）
+    const slideTorsoY = 0.12;
+    const slideTorsoZ = 0.06;
+    const slideHeadX = -1.02; // 前倾躯干上抬头看前方（累计约 +0.10 rad）
+    const slideHeadY = -0.1;
+    const slideHeadZ = -0.05;
+    // 大腿外展：左腿轻微外开、右腿略外展（膝盖从侧后方探出）
+    const slideThighLZ = -0.08;
+    const slideThighRZ = 0.26;
 
     // ---- 待机（重心轻摆 + 呼吸 + 缓慢环顾；手臂自然下垂略屈肘，脚掌贴地）----
     const breath = Math.sin(this.elapsed * 1.8);
@@ -838,7 +940,7 @@ export class PlayerView {
     p.torsoZ = wRun * torsoRunZ + aWeight * airTorsoZ + sWeight * slideTorsoZ + wIdle * idleTorsoZ;
     p.headX = wRun * headRunX + aWeight * airHeadX + sWeight * slideHeadX + wIdle * idleHeadX;
     p.headY = wRun * headRunY + aWeight * airHeadY + sWeight * slideHeadY + wIdle * idleHeadY;
-    p.headZ = wRun * headRunZ + wIdle * idleHeadZ;
+    p.headZ = wRun * headRunZ + sWeight * slideHeadZ + wIdle * idleHeadZ;
     p.armLX = wRun * armRunL + aWeight * airArmL + sWeight * slideArmL + wIdle * idleArmL;
     p.armRX = wRun * armRunR + aWeight * airArmR + sWeight * slideArmR + wIdle * idleArmR;
     p.armLZ = wRun * armRunLZ + aWeight * airArmLZ + sWeight * slideArmLZ + wIdle * idleArmLZ;
@@ -847,10 +949,10 @@ export class PlayerView {
     p.foreRX = wRun * foreRunR + aWeight * airForeR + sWeight * slideForeR + wIdle * idleForeR;
     p.thighLX = wRun * gaitL.hip + aWeight * airThighL + sWeight * slideThighL + wIdle * idleThighL;
     p.thighRX = wRun * gaitR.hip + aWeight * airThighR + sWeight * slideThighR + wIdle * idleThighR;
-    // 大腿内外展：跑动 / 待机微微内收（膝盖朝前）、腾空略开、滑铲外展
-    const thighInward = wRun * 0.03 + aWeight * 0.04 + wIdle * 0.02 - sWeight * 0.12;
-    p.thighLZ = thighInward;
-    p.thighRZ = -thighInward;
+    // 大腿内外展：跑动 / 待机微微内收（膝盖朝前）、腾空略开；滑铲左右腿不对称外展
+    const thighInward = wRun * 0.03 + aWeight * 0.04 + wIdle * 0.02;
+    p.thighLZ = thighInward + sWeight * slideThighLZ;
+    p.thighRZ = -thighInward + sWeight * slideThighRZ;
     p.shinLX = wRun * gaitL.knee + aWeight * airKneeL + sWeight * slideKneeL + wIdle * idleKneeL;
     p.shinRX = wRun * gaitR.knee + aWeight * airKneeR + sWeight * slideKneeR + wIdle * idleKneeR;
     p.footLX = wRun * gaitL.foot + aWeight * airFootL + sWeight * slideFootL + wIdle * idleFootL;
@@ -904,6 +1006,105 @@ export class PlayerView {
     set(rig.footR, p.footRX);
   }
 
+  /** 滑铲特效（2026-12-19 第十一批）：贴地速度光带 + 池化纸屑尾尘（纯表现，不影响判定） */
+  private updateSlideFx(
+    state: PlayerViewState,
+    dt: number,
+    grounded: boolean,
+    speedRatio: number,
+  ): void {
+    const slide = this.slideBlend;
+    const groundY = state.groundY;
+    const slidingNow = slide > 0.08 && grounded && groundY !== null;
+    if (slidingNow) {
+      if (!this.wasSliding) {
+        // 入铲瞬间的爆尘：脚下一圈向后外侧扬起
+        for (let i = 0; i < SLIDE_DUST_BURST; i += 1) {
+          this.emitSlideDust(state, groundY, 0.75 + speedRatio * 0.45);
+        }
+      }
+      this.dustAccumulator +=
+        dt *
+        (SLIDE_DUST_RATE_MIN +
+          (SLIDE_DUST_RATE_MAX - SLIDE_DUST_RATE_MIN) * speedRatio);
+      let guard = 0;
+      while (this.dustAccumulator >= 1 && guard < 8) {
+        this.dustAccumulator -= 1;
+        guard += 1;
+        this.emitSlideDust(state, groundY, 1);
+      }
+    } else {
+      this.dustAccumulator = Math.min(this.dustAccumulator, 1);
+    }
+    this.wasSliding = slidingNow;
+
+    // 贴地速度光带：只在下滑时显现，长度随混合权重拉长
+    if (slide > 0.02 && groundY !== null) {
+      this.slideStreak.visible = true;
+      const length = SLIDE_STREAK_LENGTH * (0.75 + 0.35 * slide);
+      this.slideStreak.position.set(state.x, groundY + SLIDE_STREAK_Y, state.z - length / 2 + 0.24);
+      this.slideStreak.scale.set(1.02 + 0.25 * slide, 1, length);
+      this.slideStreakMaterial.opacity = slide * (0.28 + 0.07 * Math.sin(this.elapsed * 19));
+    } else if (this.slideStreak.visible) {
+      this.slideStreak.visible = false;
+    }
+
+    // 尾尘粒子推进（世界坐标：粒子留在原地被角色甩在后面，自然形成拖尾）
+    for (const p of this.slideDust) {
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.active = false;
+        p.mesh.visible = false;
+        continue;
+      }
+      p.velocity.y -= 6.2 * dt;
+      p.mesh.position.addScaledVector(p.velocity, dt);
+      const t = p.age / p.life;
+      const size = p.baseSize * (0.75 + 0.9 * (1 - t)) * (1 - 0.35 * t);
+      p.mesh.scale.setScalar(size);
+      p.mesh.rotation.x += p.spin.x * dt;
+      p.mesh.rotation.y += p.spin.y * dt;
+      p.mesh.rotation.z += p.spin.z * dt;
+      p.material.opacity = Math.pow(1 - t, 1.25) * 0.9;
+    }
+  }
+
+  /** 确定性伪随机（尾尘抖动，不污染全局 RNG） */
+  private nextDustRandom(): number {
+    this.dustSeed = (Math.imul(this.dustSeed, 1664525) + 1013904223) >>> 0;
+    return this.dustSeed / 4294967296;
+  }
+
+  private emitSlideDust(state: PlayerViewState, groundY: number, strength: number): void {
+    const particle = this.slideDust.find((p) => !p.active);
+    if (particle === undefined) return;
+    const rand = (): number => this.nextDustRandom();
+    // 起尘点：后腿 / 脚跟拖地附近（略偏右后），burst 时向外散开
+    const spread = (rand() - 0.5) * 0.5;
+    particle.mesh.position.set(
+      state.x + 0.1 + spread * (0.6 + 0.5 * (1 - strength)),
+      groundY + 0.035 + rand() * 0.05,
+      state.z - 0.2 + (rand() - 0.5) * 0.55,
+    );
+    particle.velocity.set(
+      (rand() - 0.55) * 1.8,
+      (0.65 + rand() * 1.35) * strength,
+      -0.7 - rand() * 2.1,
+    );
+    particle.age = 0;
+    particle.life = 0.26 + rand() * 0.3;
+    particle.baseSize = 0.045 + rand() * 0.055;
+    particle.spin.set((rand() - 0.5) * 12, (rand() - 0.5) * 10, (rand() - 0.5) * 12);
+    // 三分之二奶油色纸屑、三分之一青色棱晶火花
+    particle.material.color.setHex(rand() < 0.34 ? 0x9cf7e4 : 0xfff0d2);
+    particle.material.opacity = 0.9;
+    particle.mesh.scale.setScalar(particle.baseSize);
+    particle.mesh.rotation.set(rand() * 6, rand() * 6, rand() * 6);
+    particle.mesh.visible = true;
+    particle.active = true;
+  }
+
   /** 光环 / 晶片 / 地面圈 / 拖尾 / 冲击环（纯表现） */
   private updateAura(
     state: PlayerViewState,
@@ -911,32 +1112,43 @@ export class PlayerView {
     grounded: boolean,
     speedRatio: number,
   ): void {
-    // 棱镜光环：光晕随呼吸脉动，晶片绕身浮动（跟脚底位置、不随身体压缩）
+    // 棱镜光环：光晕随呼吸脉动，晶片绕身浮动（跟脚底位置、不随身体压缩）；滑铲时整体压低、绕得更开
     this.aura.position.set(state.x, state.y, state.z);
+    const auraLift = 1 - 0.42 * this.slideBlend;
     this.haloMaterial.opacity = 0.22 + 0.1 * (0.5 + 0.5 * Math.sin(this.elapsed * 3.4));
-    this.halo.scale.setScalar(1.95 + 0.18 * Math.sin(this.elapsed * 2.6));
-    const orbit = this.elapsed * 2.1;
+    this.halo.position.y = SHARD_HEIGHT * auraLift;
+    this.halo.scale.setScalar((1.95 + 0.18 * Math.sin(this.elapsed * 2.6)) * (1 + 0.14 * this.slideBlend));
+    const orbit = this.elapsed * (2.1 + 1.1 * this.slideBlend);
     for (let i = 0; i < this.shards.length; i += 1) {
       const shard = this.shards[i];
       if (shard === undefined) continue;
       const angle = orbit + (i * Math.PI * 2) / SHARD_COUNT;
-      const radius = SHARD_ORBIT_RADIUS + 0.08 * Math.sin(this.elapsed * 1.8 + i * 1.3) + (i % 2) * 0.06;
-      const height = SHARD_HEIGHT + 0.34 * Math.sin(this.elapsed * 2.2 + i * 1.9);
+      const radius =
+        SHARD_ORBIT_RADIUS +
+        0.08 * Math.sin(this.elapsed * 1.8 + i * 1.3) +
+        (i % 2) * 0.06 +
+        0.16 * this.slideBlend;
+      const height =
+        SHARD_HEIGHT * auraLift + 0.34 * Math.sin(this.elapsed * 2.2 + i * 1.9);
       shard.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
       shard.rotation.set(this.elapsed * 1.9 + i * 0.7, this.elapsed * 2.8 + i, this.elapsed * 1.3);
     }
 
-    // 地面光环：贴地呼吸 + 速度 / 滑铲时稍亮
+    // 地面光环：贴地呼吸 + 速度 / 滑铲时稍亮、扩开
     const groundY = state.groundY;
     if (groundY === null) {
       this.groundRing.visible = false;
     } else {
       this.groundRing.visible = true;
       this.groundRing.position.set(state.x, groundY + 0.03, state.z);
-      const scale = 0.82 + 0.1 * Math.sin(this.elapsed * 2.4) + 0.08 * speedRatio - 0.1 * this.slideBlend;
+      const scale =
+        0.82 +
+        0.1 * Math.sin(this.elapsed * 2.4) +
+        0.08 * speedRatio +
+        0.08 * this.slideBlend;
       this.groundRing.scale.setScalar(scale);
       this.groundRingMaterial.opacity =
-        (0.2 + 0.12 * speedRatio) * (grounded ? 1 : 0.45);
+        (0.2 + 0.12 * speedRatio + 0.04 * this.slideBlend) * (grounded ? 1 : 0.45);
     }
 
     // 速度拖尾：贴地飘带，移动 / 高速时显现，腾空时减弱

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Pickup } from '../gameplay/pickups/PickupManager';
+import { merge } from './models/paperKit';
 
 /** 实例化容量：激活 chunk（≤ 16 个）里金币 / 星星的上限 */
 const COIN_CAPACITY = 512;
@@ -10,19 +11,42 @@ const STAR_RADIUS = 0.48;
 const SPIN_SPEED = 3.2;
 const BOB_AMPLITUDE = 0.06;
 
-/** 金币：车削出的带圆边硬币（轴向 +Z），比圆柱更立体，泛光下边缘有高光 */
+/**
+ * 金币（2026-12-19 纸雕化）：16 边硬折面纪念币（轴向 +Z）——
+ * 阶梯状外圈 / 内凹币面 / 凸起中心台 + 正反两面的菱形纸雕浮雕；硬法线让转动时逐面反光。
+ */
 function createCoinGeometry(): THREE.BufferGeometry {
   const profile = [
-    new THREE.Vector2(0, 0.055),
-    new THREE.Vector2(0.24, 0.055),
-    new THREE.Vector2(0.3, 0.03),
-    new THREE.Vector2(0.3, -0.03),
-    new THREE.Vector2(0.24, -0.055),
-    new THREE.Vector2(0, -0.055),
+    new THREE.Vector2(0.001, 0.078),
+    new THREE.Vector2(0.1, 0.078),
+    new THREE.Vector2(0.115, 0.05),
+    new THREE.Vector2(0.22, 0.05),
+    new THREE.Vector2(0.252, 0.088),
+    new THREE.Vector2(0.296, 0.076),
+    new THREE.Vector2(0.3, 0.032),
+    new THREE.Vector2(0.3, -0.032),
+    new THREE.Vector2(0.296, -0.076),
+    new THREE.Vector2(0.252, -0.088),
+    new THREE.Vector2(0.22, -0.05),
+    new THREE.Vector2(0.115, -0.05),
+    new THREE.Vector2(0.1, -0.078),
+    new THREE.Vector2(0.001, -0.078),
   ];
-  const geometry = new THREE.LatheGeometry(profile, 24);
-  geometry.rotateX(Math.PI / 2);
-  return geometry;
+  const lathe = new THREE.LatheGeometry(profile, 16);
+  const faceted = lathe.index === null ? lathe : lathe.toNonIndexed();
+  faceted.computeVertexNormals();
+  faceted.rotateX(Math.PI / 2);
+  // 正反两面的菱形浮雕（八面体压扁成菱形纸钉）
+  const boss = new THREE.OctahedronGeometry(0.105, 0);
+  const merged = merge([
+    { geometry: faceted },
+    { geometry: boss, position: [0, 0, 0.088], scale: [1.05, 1.05, 0.42], rotation: [0, 0, 0] },
+    { geometry: boss, position: [0, 0, -0.088], scale: [1.05, 1.05, 0.42], rotation: [0, 0, 0] },
+  ]);
+  lathe.dispose();
+  faceted.dispose();
+  boss.dispose();
+  return merged;
 }
 
 /** 五角星：带倒角的立体星（外径 1、内径 0.47，正面朝 +Z） */

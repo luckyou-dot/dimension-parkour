@@ -148,7 +148,8 @@ interface P6bResult {
   projectileShots2d: number;
   /** HUD 上的文本 */
   hudScore: string | null;
-  hudMultiplier: string | null;
+  /** 2026-12-19 第十七批：HUD 不再显示倍率（核对 DOM 与文本中均无倍率） */
+  hudHasMultiplier: boolean;
   hudCoins: string | null;
   hudStars: string | null;
   /** 每次定格截图时的 F1 面板文本（核对飞行物类型 / 距离 / 会合点） */
@@ -773,7 +774,7 @@ async function main(): Promise<void> {
 
   /**
    * P6 第二段（飞行物 + 金币 / 星星 + 计分 + HUD）：dev-only `?god=1` 不判定障碍，角色直行收集拾取物。
-   * 飞行物在场时按 Esc 定格再截图（软件渲染下截图约 1s，而飞行物 1.4s 就到）；同时读 HUD 的总分 / 倍率 / 计数。
+   * 飞行物在场时按 Esc 定格再截图（软件渲染下截图约 1s，而飞行物 1.4s 就到）；同时读 HUD 的总分 / 计数，并确认倍率已移除。
    */
   async function runP6bScenario(): Promise<P6bResult> {
     const screenshots: string[] = [];
@@ -832,15 +833,17 @@ async function main(): Promise<void> {
       const pickups = [...document.querySelectorAll('.hud-pickup-value')].map((el) => el.textContent ?? null);
       return {
         score: text('.hud-score .hud-number'),
-        multiplier: text('.hud-multiplier .hud-number'),
         coins: pickups[0] ?? null,
         stars: pickups[1] ?? null,
+        hasMultiplier:
+          document.querySelector('.hud-multiplier') !== null ||
+          (document.querySelector('.hud')?.textContent ?? '').includes('倍率'),
       };
     })()`)) as {
       score: string | null;
-      multiplier: string | null;
       coins: string | null;
       stars: string | null;
+      hasMultiplier: boolean;
     };
 
     const score = numberOf(final, '得分');
@@ -856,7 +859,7 @@ async function main(): Promise<void> {
       projectileShots3d: shots3d,
       projectileShots2d: shots2d,
       hudScore: hud.score,
-      hudMultiplier: hud.multiplier,
+      hudHasMultiplier: hud.hasMultiplier,
       hudCoins: hud.coins,
       hudStars: hud.stars,
       shotDebug,
@@ -865,7 +868,7 @@ async function main(): Promise<void> {
         coinsCollected: coins > 0,
         // HUD 每 0.1s 刷新一次，与面板读数允许一个刷新周期的差
         hudScoreMatches: hud.score !== null && Math.abs(Number(hud.score) - score) < 40,
-        hudMultiplierShown: hud.multiplier !== null && Number(hud.multiplier) >= 1,
+        hudMultiplierRemoved: !hud.hasMultiplier,
         hudPickupCountsShown: hud.coins !== null && hud.stars !== null,
         projectileSeen3d: shots3d > 0,
         noExceptions: exceptions.length === 0,
@@ -1121,7 +1124,10 @@ async function main(): Promise<void> {
         ),
         hudVisible,
         hudHasNewFields:
-          hudText.includes('下次切换') && hudText.includes('总分') && hudText.includes('倍率'),
+          hudText.includes('下次切换') &&
+          hudText.includes('总分') &&
+          hudText.includes('距离') &&
+          !hudText.includes('倍率'),
         pauseVisible,
         pauseFreezesWorld:
           Number.isFinite(distanceAtPause) &&

@@ -9,10 +9,34 @@ import { pillarHeight } from '../gameplay/chunks/obstacles/Pillar';
 import { SawObstacle } from '../gameplay/chunks/obstacles/Saw';
 import type { ObstacleRuntime } from '../gameplay/chunks/obstacles/ObstacleTypes';
 import {
+  crumbleDecorGeometry,
+  gapGeometries,
+  guardrailGeometries,
+  ironFrameGeometries,
+  jumpPadGeometries,
+  laserBeamGeometry,
+  laserGateLintelGeometry,
+  laserPylonsGeometry,
+  lowBarGeometries,
+  movingBlockGeometries,
+  phaseWallAccentGeometry,
+  pillarGeometries,
+  sawArmAccentGeometry,
+  sawArmGeometry,
+  sawBladeCoreGeometry,
+  sawBladeRimGeometry,
+  sawGroundStripGeometry,
+  sawHubGeometry,
+  sawMountGeometry,
+  spikeGeometries,
+  type ObstacleGeometries,
+} from './models/obstacleModels';
+import {
   obstaclePaletteFor,
   OBSTACLE_THEME_STYLES,
   type ObstaclePalette,
 } from './themes/obstaclePalette';
+import { createPaperGrainTexture } from './themes/surfaceTextures';
 import type { ThemeId } from './themes/types';
 
 /** 轻障碍 2D 可读性代理的最小可视 z 厚度（m）：避免侧视下退化成小点 / 细线 */
@@ -23,6 +47,8 @@ const PROXY_X = CONFIG.world.sliceHalfWidth - 0.05;
 const SIDE_X = -CONFIG.world.floorWidth / 2 - 0.04;
 /** 崩塌平台下坠用的重力（仅表现） */
 const CRUMBLE_FALL_GRAVITY = 30;
+/** 锯片自转角速度（rad/s，仅表现） */
+const SAW_SPIN_SPEED = 8.5;
 
 /** chunk 所属维度：决定障碍的调色板与材质风格 */
 export type ObstacleDimension = '3d' | '2d';
@@ -68,14 +94,21 @@ const ROLES: readonly Role[] = [
 interface ObstacleStyle {
   /** 2D 维度：扁平纸片材质 + 白色描边 */
   readonly flat: boolean;
+  readonly palette: ObstaclePalette;
   readonly real: Readonly<Record<Role, THREE.Material>>;
   readonly proxy: Readonly<Record<Role, THREE.Material>>;
+  /** 中性纸雕材质：顶点色承载多配色零件（条纹 / 徽记 / 装饰） */
+  readonly paper: THREE.Material;
   /** 断崖 / 崩塌平台贴地的黑色洞面（不写深度，盖在赛道地面上） */
   readonly hole: THREE.Material;
   /** 2D 断面：朝 −X 的黑色面，不参与切片裁剪 */
   readonly section: THREE.Material;
   /** 代理用到的全部材质：盒体据此标记自己是真实几何还是代理（`userData.part`） */
   readonly proxyMaterials: ReadonlySet<THREE.Material>;
+  /** 纸雕模型几何缓存（同一障碍类型 + 尺寸只合并一次） */
+  readonly geometries: Map<string, THREE.BufferGeometry>;
+  /** 多部件纸雕模型缓存（主色几何 + 辅助配色几何） */
+  readonly models: Map<string, ObstacleGeometries>;
 }
 
 interface BuildResult {
@@ -89,11 +122,12 @@ interface BuildResult {
 
 /**
  * 障碍外观工厂：chunk 场景共用。几何体与材质全部共享
- * （单位盒 / 单位平面 / 单位圆锥按尺寸缩放），创建障碍只分配 Object3D。
+ * （纸雕模型合并成单个顶点色几何 + 每种障碍少量网格，创建障碍只分配 Object3D）。
  *
- * - 3D：真实几何（体积感材质 + 自发光），参与切片裁剪；
+ * - 3D：纸雕真实几何（主色角色材质 + 中性纸雕材质承载多色零件），参与切片裁剪与实时阴影；
  * - 2D：切片内侧面上的扁平代理（白色描边），与 2D 碰撞投影一致——A/B/C 三车道的障碍
  *   投影到中央道后都会撞上，所以每个会碰撞的障碍在 2D 下都有可见代理；
+ * - 2D 池的障碍在 3D 视图里以扁平纸片 + 白色描边显示（切过去之后的样子）；
  * - 主题变体（P6 第三段）：每个主题 × 维度一套调色板与自发光强度，语义色不变。
  */
 export class ObstacleViewFactory {
@@ -102,9 +136,7 @@ export class ObstacleViewFactory {
   private readonly boxEdges = new THREE.EdgesGeometry(this.box);
   private readonly plane = new THREE.PlaneGeometry(1, 1);
   private readonly planeEdges = new THREE.EdgesGeometry(this.plane);
-  private readonly cone = new THREE.ConeGeometry(1, 1, 4);
-  /** 轴线沿 x 的单位圆柱：摆锤锯的锯片 */
-  private readonly disc = new THREE.CylinderGeometry(1, 1, 1, 24).rotateZ(Math.PI / 2);
+  /** 摆锤锯的 2D 代理圆盘 */
   private readonly circle = new THREE.CircleGeometry(1, 24);
   private readonly circleEdges = new THREE.EdgesGeometry(this.circle);
   /** 单位三角形（底宽 1 在 y = 0、顶点在 y = 1）：地刺的 2D 代理 */
@@ -112,6 +144,7 @@ export class ObstacleViewFactory {
   private readonly triangleEdges = new THREE.EdgesGeometry(this.triangle);
   private readonly outline = new THREE.LineBasicMaterial({ color: 0xffffff });
   private readonly styles = new Map<string, ObstacleStyle>();
+  private readonly edgeCache = new WeakMap<THREE.BufferGeometry, THREE.EdgesGeometry>();
 
   constructor(clipPlanes: THREE.Plane[]) {
     this.clipPlanes = clipPlanes;
@@ -215,7 +248,7 @@ export class ObstacleViewFactory {
     return style;
   }
 
-  /** 3D 维度：体积感着色 + 自发光；2D 维度：不受光的扁平纸片（白色描边在 boxMesh 里加） */
+  /** 3D 维度：纸雕哑光体积材质 + 自发光；2D 维度：不受光的扁平纸片（白色描边在 realMesh / boxMesh 里加） */
   private createStyle(
     palette: ObstaclePalette,
     flat: boolean,
@@ -223,10 +256,22 @@ export class ObstacleViewFactory {
   ): ObstacleStyle {
     const real = {} as Record<Role, THREE.Material>;
     const proxy = {} as Record<Role, THREE.Material>;
+    const emissiveBase: Record<Role, number> = {
+      lowBar: 0.8,
+      pillar: 0.8,
+      entity: 0.8,
+      wall: 1.2,
+      slow: 0.8,
+      beam: 5.6,
+      frame: 0.3,
+      pad: 2.6,
+      crumble: 0.3,
+      gapEdge: 1.6,
+    };
     for (const role of ROLES) {
       const color = palette[role];
       const translucent = role === 'wall';
-      const emissive = (role === 'beam' ? 0.9 : role === 'pad' ? 0.6 : 0.3) * emissiveScale;
+      const emissive = emissiveBase[role] * emissiveScale;
       real[role] = this.clipped(
         flat
           ? new THREE.MeshBasicMaterial({
@@ -237,8 +282,8 @@ export class ObstacleViewFactory {
               color,
               emissive: color,
               emissiveIntensity: emissive,
-              roughness: 0.5,
-              metalness: 0.1,
+              roughness: 0.8,
+              metalness: 0.02,
               ...(translucent ? { transparent: true, opacity: 0.6, depthWrite: false } : {}),
             }),
       );
@@ -247,21 +292,90 @@ export class ObstacleViewFactory {
         ...(translucent ? { transparent: true, opacity: 0.6 } : {}),
       });
     }
+    const paper: THREE.Material = this.clipped(
+      flat
+        ? new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true })
+        : new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            map: createPaperGrainTexture(),
+            roughness: 0.86,
+            metalness: 0.01,
+          }),
+    );
     const section = new THREE.MeshBasicMaterial({ color: palette.gap });
     return {
       flat,
+      palette,
       real,
       proxy,
+      paper,
       hole: this.clipped(new THREE.MeshBasicMaterial({ color: palette.gap, depthWrite: false })),
       section,
       proxyMaterials: new Set<THREE.Material>([...Object.values(proxy), section]),
+      geometries: new Map<string, THREE.BufferGeometry>(),
+      models: new Map<string, ObstacleGeometries>(),
     };
+  }
+
+  /** 按 key 缓存多部件纸雕模型 */
+  private model(
+    style: ObstacleStyle,
+    key: string,
+    build: () => ObstacleGeometries,
+  ): ObstacleGeometries {
+    let model = style.models.get(key);
+    if (model === undefined) {
+      model = build();
+      style.models.set(key, model);
+    }
+    return model;
   }
 
   /** 真实几何参与 2D 切片裁剪 */
   private clipped<T extends THREE.Material>(material: T): T {
     material.clippingPlanes = this.clipPlanes;
     return material;
+  }
+
+  /** 按 key 缓存合并后的纸雕几何（每个样式 / 维度各自一套调色板） */
+  private geo(
+    style: ObstacleStyle,
+    key: string,
+    build: () => THREE.BufferGeometry,
+  ): THREE.BufferGeometry {
+    let geometry = style.geometries.get(key);
+    if (geometry === undefined) {
+      geometry = build();
+      style.geometries.set(key, geometry);
+    }
+    return geometry;
+  }
+
+  private edgesOf(geometry: THREE.BufferGeometry): THREE.EdgesGeometry {
+    let edges = this.edgeCache.get(geometry);
+    if (edges === undefined) {
+      edges = new THREE.EdgesGeometry(geometry, 38);
+      this.edgeCache.set(geometry, edges);
+    }
+    return edges;
+  }
+
+  /** 真实几何网格：3D 用体积材质；2D 池的扁平纸片带白色描边（与 3D 障碍区分） */
+  private realMesh(
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    style: ObstacleStyle,
+  ): THREE.Mesh {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.userData.part = 'real';
+    if (style.flat) mesh.add(new THREE.LineSegments(this.edgesOf(geometry), this.outline));
+    return mesh;
+  }
+
+  /** 多配色纸雕零件（中性纸雕材质 + 顶点色） */
+  private accentMesh(geometry: THREE.BufferGeometry, style: ObstacleStyle): THREE.Mesh {
+    return this.realMesh(geometry, style.paper, style);
   }
 
   private boxMesh(
@@ -286,8 +400,7 @@ export class ObstacleViewFactory {
 
   /**
    * 切片内侧面 x = PROXY_X 上朝 −X 的扁平代理（矩形 / 圆 / 三角形），**一律带白色描边**。
-   * 2D 背景可能是深色远景（霓虹主题）或浅色纸面（纸雕 / 水墨），深色填充 + 白描边在两者上都读得出来；
-   * 2026-12-14 修复：摆锤锯与地刺的代理此前没有描边，在深蓝远景上等于隐身，却照样触发 Stumble。
+   * 2D 背景可能是深色远景或浅色纸面，深色填充 + 白描边在两者上都读得出来。
    */
   private proxyMesh(
     geometry: THREE.BufferGeometry,
@@ -340,16 +453,11 @@ export class ObstacleViewFactory {
 
   private buildLowBar(root: THREE.Group, style: ObstacleStyle, depth: number): BuildResult {
     const { lowBarBottom, lowBarHeight } = CONFIG.obstacle;
-    const mesh = this.boxMesh(
-      style,
-      style.real.lowBar,
-      CONFIG.world.trackWidth,
-      lowBarHeight,
-      depth,
-      0,
-      lowBarBottom + lowBarHeight / 2,
-      0,
+    const model = this.model(style, `low-bar:${depth}`, () =>
+      lowBarGeometries(depth, style.palette),
     );
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.lowBar, style);
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
     // 全宽横梁在 2D 切片下会被裁掉朝向相机的近面，只剩空壳 → 2D 用不透明代理
     const proxy = this.proxyRect(
       style.proxy.lowBar,
@@ -357,8 +465,8 @@ export class ObstacleViewFactory {
       lowBarHeight,
       lowBarBottom + lowBarHeight / 2,
     );
-    root.add(mesh, proxy);
-    return { real: [mesh], proxies: [proxy] };
+    root.add(primary, accent, proxy);
+    return { real: [primary, accent], proxies: [proxy] };
   }
 
   private buildPillar(
@@ -369,19 +477,17 @@ export class ObstacleViewFactory {
   ): BuildResult {
     const height = pillarHeight(obstacle.def);
     const groundY = CONFIG.world.groundY;
-    const mesh = this.boxMesh(
-      style,
-      style.real.pillar,
-      CONFIG.obstacle.pillarWidth,
-      height,
-      obstacle.depth,
-      laneXOf(obstacle.lane, centered),
-      groundY + height / 2,
-      0,
+    const laneX = laneXOf(obstacle.lane, centered);
+    const model = this.model(style, `pillar:${height}:${obstacle.depth}`, () =>
+      pillarGeometries(height, obstacle.depth, style.palette),
     );
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.pillar, style);
+    primary.position.x = laneX;
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
+    accent.position.x = laneX;
     const proxy = this.proxyRect(style.proxy.pillar, obstacle.depth, height, groundY + height / 2);
-    root.add(mesh, proxy);
-    return { real: [mesh], proxies: [proxy] };
+    root.add(primary, accent, proxy);
+    return { real: [primary, accent], proxies: [proxy] };
   }
 
   private buildIronFrame(
@@ -390,30 +496,16 @@ export class ObstacleViewFactory {
     obstacle: ObstacleRuntime,
     centered: boolean,
   ): BuildResult {
-    const { ironFrameWidth, ironFrameHeight } = CONFIG.obstacle;
+    const { ironFrameHeight } = CONFIG.obstacle;
     const groundY = CONFIG.world.groundY;
     const laneX = laneXOf(obstacle.lane, centered);
-    const post = this.boxMesh(
-      style,
-      style.real.slow,
-      ironFrameWidth,
-      ironFrameHeight,
-      obstacle.depth,
-      laneX,
-      groundY + ironFrameHeight / 2,
-      0,
+    const model = this.model(style, `iron-frame:${ironFrameHeight}:${obstacle.depth}`, () =>
+      ironFrameGeometries(ironFrameHeight, obstacle.depth, style.palette),
     );
-    // 顶部横梁，读起来更像「铁架」而不是细柱
-    const top = this.boxMesh(
-      style,
-      style.real.slow,
-      0.7,
-      0.08,
-      obstacle.depth,
-      laneX,
-      groundY + ironFrameHeight - 0.05,
-      0,
-    );
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.slow, style);
+    primary.position.x = laneX;
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
+    accent.position.x = laneX;
     // 轻障碍在 2D 侧视下只有真实厚度（≈0.18m）那么宽，会退化成细线 → 2D 用拼出轮廓的代理
     const topY = groundY + ironFrameHeight;
     const half = MIN_PROXY_DEPTH / 2;
@@ -423,8 +515,8 @@ export class ObstacleViewFactory {
       { z: half - postHalf, zSize: postHalf * 2, y: (groundY + topY) / 2, ySize: topY - groundY },
       { z: 0, zSize: MIN_PROXY_DEPTH, y: topY - 0.06, ySize: 0.12 },
     ]);
-    root.add(post, top, proxy);
-    return { real: [post, top], proxies: [proxy] };
+    root.add(primary, accent, proxy);
+    return { real: [primary, accent], proxies: [proxy] };
   }
 
   private buildGuardrail(
@@ -433,37 +525,21 @@ export class ObstacleViewFactory {
     obstacle: ObstacleRuntime,
     centered: boolean,
   ): BuildResult {
-    const { guardrailWidth, guardrailHeight, guardrailBottom } = CONFIG.obstacle;
+    const { guardrailHeight, guardrailBottom } = CONFIG.obstacle;
     const groundY = CONFIG.world.groundY;
     const laneX = laneXOf(obstacle.lane, centered);
     const railBottom = groundY + guardrailBottom;
     const railTop = railBottom + guardrailHeight;
-    const rail = this.boxMesh(
-      style,
-      style.real.slow,
-      guardrailWidth,
-      guardrailHeight,
-      obstacle.depth,
-      laneX,
-      railBottom + guardrailHeight / 2,
-      0,
+    const model = this.model(style, `guardrail:${obstacle.depth}`, () =>
+      guardrailGeometries(obstacle.depth, style.palette),
     );
-    const posts = [-1, 1].map((side) =>
-      this.boxMesh(
-        style,
-        style.real.slow,
-        0.08,
-        0.7,
-        0.08,
-        laneX + side * (guardrailWidth / 2 - 0.1),
-        groundY + 0.35,
-        0,
-      ),
-    );
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.slow, style);
+    primary.position.x = laneX;
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
+    accent.position.x = laneX;
     const half = MIN_PROXY_DEPTH / 2;
     const postHalf = 0.05;
     const proxy = this.proxyParts(style.proxy.slow, [
-      // 两根立柱：地面 → 栏顶
       {
         z: -half + postHalf,
         zSize: postHalf * 2,
@@ -476,11 +552,10 @@ export class ObstacleViewFactory {
         y: (groundY + railTop) / 2,
         ySize: railTop - groundY,
       },
-      // 顶部横杆：横跨整组 z 宽度
       { z: 0, zSize: MIN_PROXY_DEPTH, y: (railBottom + railTop) / 2, ySize: railTop - railBottom },
     ]);
-    root.add(rail, ...posts, proxy);
-    return { real: [rail, ...posts], proxies: [proxy] };
+    root.add(primary, accent, proxy);
+    return { real: [primary, accent], proxies: [proxy] };
   }
 
   private buildGap(root: THREE.Group, style: ObstacleStyle, depth: number): BuildResult {
@@ -493,14 +568,11 @@ export class ObstacleViewFactory {
     hole.renderOrder = 1;
     hole.userData.part = 'real';
 
-    // 前后警示边缘，提示断崖位置
-    const edges = [-halfDepth, halfDepth].map((z) =>
-      this.boxMesh(style, style.real.gapEdge, CONFIG.world.trackWidth, 0.02, 0.12, 0, 0.045, z),
-    );
+    const model = this.model(style, `gap:${depth}`, () => gapGeometries(depth, style.palette));
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.gapEdge, style);
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
 
     // 2D 正交侧视专用：贴在近侧地板侧壁、朝 −X 的黑色断面 + 警示上沿 / 竖边。
-    // 断崖本身是水平地面上的洞，2D 侧视会把它压成一条边；没有这块断面就会出现
-    // 「角色掉进看不见的坑」。单面材质朝 −X：2D 相机看得到，3D 追尾在 +X 侧看到背面被剔除。
     const section = new THREE.Mesh(this.plane, style.section);
     section.scale.set(depth, CONFIG.world.floorThickness, 1);
     section.rotation.y = -Math.PI / 2;
@@ -530,9 +602,9 @@ export class ObstacleViewFactory {
         z,
       ),
     );
-    root.add(hole, ...edges, section, sectionEdge, ...sectionSides);
+    root.add(hole, primary, accent, section, sectionEdge, ...sectionSides);
     return {
-      real: [hole, ...edges],
+      real: [hole, primary, accent],
       proxies: [section, sectionEdge, ...sectionSides],
     };
   }
@@ -546,16 +618,13 @@ export class ObstacleViewFactory {
     const height = CONFIG.obstacle.spikeHeight;
     const width = obstacleWidth(obstacle.lane);
     const laneX = laneXOf(obstacle.lane, centered);
-    const count = Math.max(2, Math.round(width / 0.42));
-    const real: THREE.Object3D[] = [];
-    for (let i = 0; i < count; i++) {
-      const x = laneX - width / 2 + ((i + 0.5) * width) / count;
-      const cone = new THREE.Mesh(this.cone, style.real.slow);
-      cone.scale.set(0.2, height, obstacle.depth / 2);
-      cone.position.set(x, CONFIG.world.groundY + height / 2, 0);
-      cone.userData.part = 'real';
-      real.push(cone);
-    }
+    const model = this.model(style, `spike:${width}:${obstacle.depth}`, () =>
+      spikeGeometries(width, obstacle.depth, style.palette),
+    );
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.slow, style);
+    primary.position.x = laneX;
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
+    accent.position.x = laneX;
     // 2D 代理：并排三根带白描边的尖刺，侧视读作一排锯齿
     const proxies: THREE.Object3D[] = [];
     for (const z of [-0.2, 0, 0.2]) {
@@ -571,8 +640,8 @@ export class ObstacleViewFactory {
         ),
       );
     }
-    root.add(...real, ...proxies);
-    return { real, proxies };
+    root.add(primary, accent, ...proxies);
+    return { real: [primary, accent], proxies };
   }
 
   private buildLaserGate(
@@ -586,21 +655,22 @@ export class ObstacleViewFactory {
     const laneX = laneXOf(gate.lane, centered);
     const beamY = bottom + height / 2;
     const postHeight = bottom + height + 0.15;
-    const edge = width / 2 - 0.06;
-    // 发射架：立在障碍两端的立柱 + 顶梁（纯装饰，不参与判定）
-    const posts = [-1, 1].map((side) =>
-      this.boxMesh(
-        style,
-        style.real.frame,
-        0.12,
-        postHeight,
-        Math.max(gate.depth, 0.12),
-        laneX + side * edge,
-        CONFIG.world.groundY + postHeight / 2,
-        0,
-      ),
+    const pylonGeo = this.geo(style, `laser-pylons:${width}:${gate.depth}`, () =>
+      laserPylonsGeometry(width, beamY, height, postHeight, gate.depth, style.palette),
     );
-    const beam = this.boxMesh(style, style.real.beam, width, height, gate.depth, laneX, beamY, 0);
+    const lintelGeo = this.geo(style, `laser-lintel:${width}:${gate.depth}`, () =>
+      laserGateLintelGeometry(width, postHeight, gate.depth, style.palette),
+    );
+    const beamGeo = this.geo(style, `laser-beam:${width}:${gate.depth}`, () =>
+      laserBeamGeometry(width, height, gate.depth),
+    );
+    const pylons = this.accentMesh(pylonGeo, style);
+    pylons.position.x = laneX;
+    const lintel = this.accentMesh(lintelGeo, style);
+    lintel.position.x = laneX;
+    const beam = this.realMesh(beamGeo, style.real.beam, style);
+    beam.position.set(laneX, beamY, 0);
+
     const proxyFrame = this.proxyParts(style.proxy.frame, [
       { z: -0.25, zSize: 0.1, y: postHeight / 2, ySize: postHeight },
       { z: 0.25, zSize: 0.1, y: postHeight / 2, ySize: postHeight },
@@ -609,9 +679,9 @@ export class ObstacleViewFactory {
     const proxyBeam = this.proxyRect(style.proxy.beam, MIN_PROXY_DEPTH, height, beamY);
     // 即将点亮：细线闪烁预警（此时还没有判定）
     const preBeam = this.proxyRect(style.proxy.beam, MIN_PROXY_DEPTH, 0.06, beamY, 0, false);
-    root.add(...posts, beam, proxyFrame, proxyBeam, preBeam);
+    root.add(pylons, lintel, beam, proxyFrame, proxyBeam, preBeam);
     return {
-      real: [...posts, beam],
+      real: [pylons, lintel, beam],
       proxies: [proxyFrame, proxyBeam, preBeam],
       update: (time, view2d) => {
         beam.visible = gate.on && !view2d;
@@ -631,41 +701,56 @@ export class ObstacleViewFactory {
     const { pivotHeight, armLength, bladeRadius, bladeThickness } = saw.params;
     const laneX = laneXOf(saw.lane, centered);
     const span = saw.end - saw.start;
-    // 3D 追尾相机在正后方：锯片是法线沿 x 的圆盘，从正后方看正好是一条细线（2026-12-14 用户反馈「3D 下不显形」）。
-    // 所以 3D 下把锯片做成有厚度的鼓形（黄面 + 红边 + 红轴心）、加粗摆臂，并在地面铺一条红色警示带：
-    // 警示带的长度 = 摆动占位（start–end），宽度 = 锯片厚度 + 玩家直径（即「身体压上去就会被打到」的宽度），
-    // 都在碰撞盒之内，不改变判定，也不会出现「画出来的比实际判定大」。
-    const mount = this.boxMesh(style, style.real.frame, 0.4, 0.4, 0.4, laneX, pivotHeight, 0);
+    // 3D 追尾相机在正后方：锯片做厚、加齿、加地面警示带；警示带长度 = 摆动占位、
+    // 宽度 = 锯片厚度 + 玩家直径（都在碰撞盒之内，不改变判定）。
+    const mountGeo = this.geo(style, 'saw-mount', () => sawMountGeometry(style.palette));
+    const mount = this.accentMesh(mountGeo, style);
+    mount.position.set(laneX, pivotHeight, 0);
     const stripWidth = bladeThickness + 2 * CONFIG.player.radius;
-    const strip = this.boxMesh(style, style.real.gapEdge, stripWidth, 0.02, span, laneX, 0.02, 0);
+    const stripGeo = this.geo(style, `saw-strip:${span.toFixed(3)}:${stripWidth.toFixed(3)}`, () =>
+      sawGroundStripGeometry(span, stripWidth, style.palette),
+    );
+    const strip = this.accentMesh(stripGeo, style);
+    strip.position.x = laneX;
+
     const arm = new THREE.Group();
     arm.position.set(laneX, pivotHeight, 0);
-    const armMesh = this.boxMesh(
-      style,
+    const armMesh = this.realMesh(
+      this.geo(style, `saw-arm:${armLength}`, () => sawArmGeometry(armLength)),
       style.real.frame,
-      0.16,
-      armLength,
-      0.16,
-      0,
-      -armLength / 2,
-      0,
+      style,
     );
-    const rim = new THREE.Mesh(this.disc, style.real.gapEdge);
-    rim.scale.set(bladeThickness - 0.02, bladeRadius, bladeRadius);
-    rim.position.set(0, -armLength, 0);
-    rim.userData.part = 'real';
-    const blade = new THREE.Mesh(this.disc, style.real.slow);
-    blade.scale.set(bladeThickness, bladeRadius - 0.06, bladeRadius - 0.06);
-    blade.position.set(0, -armLength, 0);
-    blade.userData.part = 'real';
-    const hub = new THREE.Mesh(this.disc, style.real.gapEdge);
-    hub.scale.set(bladeThickness + 0.04, 0.1, 0.1);
-    hub.position.set(0, -armLength, 0);
-    hub.userData.part = 'real';
-    arm.add(armMesh, rim, blade, hub);
+    const armAccent = this.accentMesh(
+      this.geo(style, `saw-arm-accent:${armLength}`, () =>
+        sawArmAccentGeometry(armLength, style.palette),
+      ),
+      style,
+    );
+    const bladePivot = new THREE.Group();
+    bladePivot.position.set(0, -armLength, 0);
+    const coreMesh = this.realMesh(
+      this.geo(style, `saw-core:${bladeRadius}:${bladeThickness}`, () =>
+        sawBladeCoreGeometry(bladeRadius, bladeThickness),
+      ),
+      style.real.slow,
+      style,
+    );
+    const rimMesh = this.accentMesh(
+      this.geo(style, `saw-rim:${bladeRadius}:${bladeThickness}`, () =>
+        sawBladeRimGeometry(bladeRadius, bladeThickness, style.palette),
+      ),
+      style,
+    );
+    const hubMesh = this.accentMesh(
+      this.geo(style, `saw-hub:${bladeThickness}`, () =>
+        sawHubGeometry(bladeThickness, style.palette),
+      ),
+      style,
+    );
+    bladePivot.add(coreMesh, rimMesh, hubMesh);
+    arm.add(armMesh, armAccent, bladePivot);
 
     // 2D 代理：切片内侧面的摆臂 + 圆锯片，绕支点摆动（与碰撞同一角度）。
-    // 锯片用轻障碍色 + 白描边 + 红色轴心：之前用深灰且无描边，在深蓝远景上等于隐身。
     const proxyArm = new THREE.Group();
     proxyArm.position.set(PROXY_X, pivotHeight, 0);
     const proxyMount = this.proxyRect(style.proxy.frame, 0.4, 0.4, pivotHeight);
@@ -694,9 +779,10 @@ export class ObstacleViewFactory {
     return {
       real: [mount, strip, arm],
       proxies: [proxyMount, proxyStrip, proxyArm],
-      update: () => {
+      update: (time) => {
         arm.rotation.x = -saw.angle;
         proxyArm.rotation.x = -saw.angle;
+        bladePivot.rotation.x = time * SAW_SPIN_SPEED;
       },
     };
   }
@@ -707,9 +793,8 @@ export class ObstacleViewFactory {
     crumble: CrumbleObstacle,
   ): BuildResult {
     const depth = crumble.depth;
-    const halfDepth = depth / 2;
     const slabThickness = 0.3;
-    // 3D：贴地黑洞 + 盖在上面的平台板 + 前后警示边
+    // 3D：贴地黑洞 + 盖在上面的承重板 + 顶面碎石纸板装饰
     const hole = new THREE.Mesh(this.plane, style.hole);
     hole.scale.set(CONFIG.world.trackWidth, depth, 1);
     hole.rotation.x = -Math.PI / 2;
@@ -727,8 +812,11 @@ export class ObstacleViewFactory {
       slabY,
       0,
     );
-    const edges = [-halfDepth, halfDepth].map((z) =>
-      this.boxMesh(style, style.real.gapEdge, CONFIG.world.trackWidth, 0.02, 0.12, 0, 0.045, z),
+    const decor = this.accentMesh(
+      this.geo(style, `crumble-decor:${depth}`, () =>
+        crumbleDecorGeometry(depth, style.palette),
+      ),
+      style,
     );
     // 2D 断面：近侧地板侧壁上的黑洞 + 平台板侧影 + 警示上沿
     const section = new THREE.Mesh(this.plane, style.section);
@@ -753,9 +841,9 @@ export class ObstacleViewFactory {
       0.04,
       0,
     );
-    root.add(hole, slab, ...edges, section, proxySlab, sectionEdge);
+    root.add(hole, slab, decor, section, proxySlab, sectionEdge);
     return {
-      real: [hole, slab, ...edges],
+      real: [hole, slab, decor],
       proxies: [section, proxySlab, sectionEdge],
       update: (time, view2d) => {
         let offset = 0;
@@ -769,6 +857,8 @@ export class ObstacleViewFactory {
         }
         slab.position.y = slabY + offset;
         slab.visible = visible && !view2d;
+        decor.position.y = offset;
+        decor.visible = visible && !view2d;
         proxySlab.position.y = slabY + offset;
         proxySlab.visible = visible && view2d;
       },
@@ -781,29 +871,54 @@ export class ObstacleViewFactory {
     obstacle: ObstacleRuntime,
     centered: boolean,
   ): BuildResult {
-    const band = phaseWallBand(phaseWallVariant(obstacle.def));
+    const variant = phaseWallVariant(obstacle.def);
+    const band = phaseWallBand(variant);
     const height = band.top - band.bottom;
     const centerY = (band.top + band.bottom) / 2;
+    const width = obstacleWidth(obstacle.lane);
+    const laneX = laneXOf(obstacle.lane, centered);
     const wall = this.boxMesh(
       style,
       style.real.wall,
-      obstacleWidth(obstacle.lane),
+      width,
       height,
       obstacle.depth,
-      laneXOf(obstacle.lane, centered),
+      laneX,
       centerY,
       0,
     );
+    const accent = this.accentMesh(
+      this.geo(style, `phase-accent:${width}:${height}:${obstacle.depth}:${variant}`, () =>
+        phaseWallAccentGeometry(width, height, obstacle.depth, variant, style.palette),
+      ),
+      style,
+    );
+    accent.position.set(laneX, centerY, 0);
     const proxy = this.proxyRect(style.proxy.wall, obstacle.depth, height, centerY);
-    root.add(wall, proxy);
+    const proxyTrimTop = this.proxyRect(
+      style.proxy.gapEdge,
+      obstacle.depth + 0.04,
+      0.12,
+      centerY + height / 2 - 0.06,
+    );
+    const proxyTrimBottom = this.proxyRect(
+      style.proxy.gapEdge,
+      obstacle.depth + 0.04,
+      0.12,
+      centerY - height / 2 + 0.06,
+    );
+    root.add(wall, accent, proxy, proxyTrimTop, proxyTrimBottom);
     // 相位墙只在自身维度里是实体：另一个维度下完全不显示
     const solidIn2d = obstacle.def.phase === '2d';
     return {
-      real: [wall],
-      proxies: [proxy],
+      real: [wall, accent],
+      proxies: [proxy, proxyTrimTop, proxyTrimBottom],
       setView2d: (value) => {
         wall.visible = !value && !solidIn2d;
+        accent.visible = !value && !solidIn2d;
         proxy.visible = value && solidIn2d;
+        proxyTrimTop.visible = value && solidIn2d;
+        proxyTrimBottom.visible = value && solidIn2d;
       },
     };
   }
@@ -816,21 +931,16 @@ export class ObstacleViewFactory {
   ): BuildResult {
     const width = obstacleWidth(obstacle.lane);
     const laneX = laneXOf(obstacle.lane, centered);
-    const pad = this.boxMesh(
-      style,
-      style.real.pad,
-      width - 0.2,
-      0.12,
-      obstacle.depth,
-      laneX,
-      0.06,
-      0,
+    const model = this.model(style, `jump-pad:${width}:${obstacle.depth}`, () =>
+      jumpPadGeometries(width, obstacle.depth, style.palette),
     );
-    // 顶面的箭头标记：读作「向上弹」
-    const chevron = this.boxMesh(style, style.real.frame, width * 0.45, 0.02, 0.12, laneX, 0.13, 0);
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.pad, style);
+    primary.position.x = laneX;
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
+    accent.position.x = laneX;
     const proxy = this.proxyRect(style.proxy.pad, obstacle.depth, 0.2, 0.1);
-    root.add(pad, chevron, proxy);
-    return { real: [pad, chevron], proxies: [proxy] };
+    root.add(primary, accent, proxy);
+    return { real: [primary, accent], proxies: [proxy] };
   }
 
   private buildMovingBlock(
@@ -840,10 +950,16 @@ export class ObstacleViewFactory {
     centered: boolean,
   ): BuildResult {
     const { width, height, highBottom } = CONFIG.obstacle.movingBlock;
-    const bottom = movingBlockVariant(block.def) === 'high' ? highBottom : CONFIG.world.groundY;
+    const variant = movingBlockVariant(block.def);
+    const bottom = variant === 'high' ? highBottom : CONFIG.world.groundY;
     const centerY = bottom + height / 2;
     const group = new THREE.Group();
-    group.add(this.boxMesh(style, style.real.entity, width, height, block.depth, 0, centerY, 0));
+    const model = this.model(style, `moving-block:${variant}:${block.depth}`, () =>
+      movingBlockGeometries(bottom, width, height, block.depth, variant, style.palette),
+    );
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.entity, style);
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
+    group.add(primary, accent);
     // 2D 投影后恒在中道：代理不随横移变化
     const proxy = this.proxyRect(style.proxy.entity, block.depth, height, centerY);
     root.add(group, proxy);
@@ -858,6 +974,7 @@ export class ObstacleViewFactory {
 }
 
 const EMPTY_BUILD: BuildResult = { real: [], proxies: [] };
+const EMPTY_GEOMETRY = new THREE.BufferGeometry();
 
 /** 真实几何的车道偏移；centered = 2D 段的障碍在 3D 视图里一律居中（切过去之后的样子） */
 function laneXOf(lane: number | null, centered: boolean): number {

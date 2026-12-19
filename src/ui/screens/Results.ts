@@ -1,7 +1,12 @@
 import { TEXTS } from '../texts';
 import { createButton, createHeading, type UIActions } from '../uiKit';
 
-export type ResultsReason = 'fall' | 'leftBehind' | 'hitObstacle' | 'secondHit';
+export type ResultsReason =
+  | 'fall'
+  | 'leftBehind'
+  | 'hitObstacle'
+  | 'hitProjectile'
+  | 'secondHit';
 
 export interface ResultsSnapshot {
   readonly distance: number;

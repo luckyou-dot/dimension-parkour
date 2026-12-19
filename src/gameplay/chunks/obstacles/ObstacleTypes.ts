@@ -20,6 +20,11 @@ export interface CollisionSink {
   push(layer: CollisionLayerName, box: Aabb, obstacleId: number): void;
   /** 追加致命盒（撞上直接失败） */
   pushLethal(box: Aabb, obstacleId: number): void;
+  /**
+   * 追加飞行物致命盒（碰到即失败死亡，结算原因「被导弹击中」）。
+   * 缺省时调用方退回 pushLethal；ChunkWorld 单独收集到 projectileHazards。
+   */
+  pushProjectileLethal?(box: Aabb, obstacleId: number): void;
 }
 
 /** 与 chunk 无关的碰撞源（飞行物）：ChunkWorld 每步重建时与 chunk 障碍一并收集 */

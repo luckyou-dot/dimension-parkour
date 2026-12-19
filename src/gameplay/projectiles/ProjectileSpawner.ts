@@ -8,11 +8,11 @@ import type { CollisionSink, ObstacleRuntime } from '../chunks/obstacles/Obstacl
 import { jumpPadFlightDistance } from '../jumpMetrics';
 import { CENTER_LANE, LANE_COUNT, laneCenterAt } from '../LaneSystem';
 import { computeSwitchSafetyWindowLength } from '../switchSafety';
-import { meteorHeightAt, meteorShockBox } from './Meteor';
 import { missileBox, missileCenterY } from './Missile';
 import type { ProjectileWarning } from './Warning';
 
-export const PROJECTILE_KINDS = ['missile_low', 'missile_high', 'meteor'] as const;
+/** 飞行物类型：只有低空 / 高空导弹（2026-12-19 用户确认移除陨石） */
+export const PROJECTILE_KINDS = ['missile_low', 'missile_high'] as const;
 export type ProjectileKind = (typeof PROJECTILE_KINDS)[number];
 
 /** 飞行物的 obstacleId 起点：与 chunk 障碍 id（chunk 序号 × 64 + 序号）不重叠 */
@@ -24,9 +24,6 @@ const DEFAULT_SEED = 20261214;
 /** 3D 车道加权：玩家当前车道的抽签权重（其余车道各 1）——三条车道都能出导弹，玩家车道更容易被选 */
 const PLAYER_LANE_WEIGHT = 2;
 
-/** flying = 飞行中（导弹有判定）；impact = 陨石已落地，冲击波有判定 */
-export type ProjectilePhase = 'flying' | 'impact';
-
 export interface Projectile {
   /** 稳定标识：「同一障碍只触发一次」按它判断 */
   id: number;
@@ -37,7 +34,7 @@ export interface Projectile {
   x: number;
   /** 当前 z（世界前进轴） */
   z: number;
-  /** 当前高度（m）：导弹为弹体中心高度，陨石为球心高度 */
+  /** 当前高度（m）：弹体中心高度 */
   y: number;
   /** 出现位置 / 预定会合点（世界 z） */
   spawnZ: number;
@@ -49,9 +46,6 @@ export interface Projectile {
   /** 已经过的时长（s） */
   elapsed: number;
   warning: ProjectileWarning;
-  phase: ProjectilePhase;
-  /** 冲击波剩余时间（s），仅陨石 */
-  impactRemaining: number;
   active: boolean;
 }
 
@@ -103,13 +97,6 @@ export function resolveLaunch(playerSpeed: number, fraction: number): Projectile
   return { distance, speed, leadTime: distance / (speed + playerSpeed) };
 }
 
-/** 陨石沿斜线下落时的合速度（m/s）：水平速度 = 弹速，竖直速度 = 出现高度 / 预警时长 */
-export function meteorTotalSpeed(speed: number): number {
-  const { startHeight } = CONFIG.projectiles.meteor;
-  const vertical = startHeight / CONFIG.projectiles.warnLeadTime;
-  return Math.hypot(speed, vertical);
-}
-
 /** 障碍在「会合区」判定里算到多远为止：弹跳板要到落地点，其余到占位末端 */
 function obstacleFarEdge(obstacle: ObstacleRuntime): number {
   if (obstacle.kind === 'jump_pad') {
@@ -122,11 +109,13 @@ function obstacleFarEdge(obstacle: ObstacleRuntime): number {
  * 飞行物生成器：固定容量的对象池，前方 35–50m 生成，弹速 20–28 m/s，预警 ≥ 1.4s。
  *
  * 只在**会合区安全**时生成：会合点前 `clearance.before`、后 `clearance.after` 的范围内，
- * 飞行物所在车道不能有固定障碍（2D 下所有车道的障碍都会投影到中道，一律算），
- * 也不能落在换维切点到落地安全窗之间。躲法：导弹滑铲或跳跃都能躲（用户 2026-12-14），陨石跳或变道；
+ * 导弹所在车道不能有固定障碍（2D 下所有车道的障碍都会投影到中道，一律算），
+ * 也不能落在换维切点到落地安全窗之间。躲法：低空 / 高空导弹滑铲或跳跃都能躲（用户 2026-12-14）；
  * 会合区与固定障碍重叠会出现「必须同时跳又滑」的必死组合。
  *
- * 碰撞只走 hazard 层（与轻障碍同一套判定）：命中触发 Stumble；恢复期再被命中判「连续受击」失败。
+ * 碰撞走致命层（2026-12-19 用户要求「撞到或者碰上导弹都判定为失败死亡」）：
+ * 任何接触（站立 / 跳跃 / 滑铲，无论在不在受击恢复期）都直接判「被导弹击中」失败死亡；
+ * 滑铲从下方、跳跃从上方躲开则不判定。
  */
 export class ProjectileSpawner {
   /** 对象池：槽位复用，不在运行期分配 */
@@ -151,14 +140,10 @@ export class ProjectileSpawner {
     this.rng = createRng(this.seed);
     this.cooldown = CONFIG.projectiles.intervalMin;
     this.serial = 0;
-    for (const projectile of this.slots) {
-      projectile.active = false;
-      projectile.phase = 'flying';
-      projectile.impactRemaining = 0;
-    }
+    for (const projectile of this.slots) projectile.active = false;
   }
 
-  /** 每逻辑步：推进在飞的飞行物，并在冷却结束后尝试生成（条件不满足则每 0.2s 重试） */
+  /** 每逻辑步：推进在飞的导弹，并在冷却结束后尝试生成（条件不满足则每 0.2s 重试） */
   update(dt: number, context: ProjectileSpawnContext): void {
     const step = Math.max(dt, 0);
     for (const projectile of this.slots) {
@@ -170,14 +155,15 @@ export class ProjectileSpawner {
     if (!this.trySpawn(context)) this.cooldown = SPAWN_RETRY_INTERVAL;
   }
 
-  /** 把当前有判定的盒写入收集器（2D 投影与层激活由 ChunkWorld 处理） */
+  /** 把当前有判定的盒写入收集器（2D 投影与层激活由 ChunkWorld 处理；走致命层，碰到即失败死亡） */
   collect(sink: CollisionSink): void {
     for (const projectile of this.slots) {
       if (!projectile.active) continue;
-      if (projectile.phase === 'impact') {
-        sink.push('hazard', meteorShockBox(projectile.x, projectile.z), projectile.id);
-      } else if (projectile.kind !== 'meteor') {
-        sink.push('hazard', missileBox(projectile.kind, projectile.x, projectile.z), projectile.id);
+      const box = missileBox(projectile.kind, projectile.x, projectile.z);
+      if (sink.pushProjectileLethal !== undefined) {
+        sink.pushProjectileLethal(box, projectile.id);
+      } else {
+        sink.pushLethal(box, projectile.id);
       }
     }
   }
@@ -185,25 +171,7 @@ export class ProjectileSpawner {
   private advance(projectile: Projectile, step: number, playerZ: number): void {
     projectile.elapsed += step;
     projectile.warning.elapsed = projectile.elapsed;
-
-    if (projectile.phase === 'impact') {
-      projectile.impactRemaining -= step;
-      if (projectile.impactRemaining <= 0) projectile.active = false;
-      return;
-    }
-
     projectile.z = projectile.spawnZ - projectile.speed * projectile.elapsed;
-    if (projectile.kind === 'meteor') {
-      projectile.y = meteorHeightAt(projectile.elapsed, projectile.leadTime);
-      if (projectile.elapsed >= projectile.leadTime) {
-        projectile.phase = 'impact';
-        projectile.z = projectile.meetZ;
-        projectile.y = CONFIG.world.groundY;
-        projectile.impactRemaining = CONFIG.projectiles.meteor.impactDuration;
-      }
-      return;
-    }
-
     if (projectile.z < playerZ - CONFIG.projectiles.despawnBehind) projectile.active = false;
   }
 
@@ -231,8 +199,8 @@ export class ProjectileSpawner {
   }
 
   /**
-   * 占用一个空闲槽位并放入飞行物；池满时返回 null。
-   * 正常游玩由 `update` 在会合区安全时调用；单测用它摆放指定类型 / 车道的飞行物。
+   * 占用一个空闲槽位并放入导弹；池满时返回 null。
+   * 正常游玩由 `update` 在会合区安全时调用；单测用它摆放指定类型 / 车道的导弹。
    */
   spawn(
     kind: ProjectileKind,
@@ -245,7 +213,6 @@ export class ProjectileSpawner {
     if (slot === undefined) return null;
 
     const x = laneCenterAt(lane);
-    const isMeteor = kind === 'meteor';
     slot.id = PROJECTILE_ID_BASE + this.serial;
     this.serial += 1;
     slot.kind = kind;
@@ -257,18 +224,12 @@ export class ProjectileSpawner {
     slot.leadTime = launch.leadTime;
     slot.elapsed = 0;
     slot.z = slot.spawnZ;
-    slot.y = isMeteor
-      ? CONFIG.world.groundY + CONFIG.projectiles.meteor.startHeight
-      : missileCenterY(kind);
-    slot.phase = 'flying';
-    slot.impactRemaining = 0;
+    slot.y = missileCenterY(kind);
     slot.active = true;
     slot.warning = {
-      kind: isMeteor ? 'landing' : 'trajectory',
       laneX: x,
       meetZ,
-      height: isMeteor ? CONFIG.projectiles.meteor.shockHeight : slot.y,
-      radius: isMeteor ? CONFIG.projectiles.meteor.radius : 0,
+      height: slot.y,
       leadTime: launch.leadTime,
       elapsed: 0,
     };
@@ -343,7 +304,7 @@ export class ProjectileSpawner {
   }
 }
 
-/** 2D 下所有车道的障碍都投影到中道；3D 下看它是否占用飞行物所在车道（全宽障碍占所有车道） */
+/** 2D 下所有车道的障碍都投影到中道；3D 下看它是否占用导弹所在车道（全宽障碍占所有车道） */
 function occupiesLane(obstacle: ObstacleRuntime, lane: number, mode: DimensionMode): boolean {
   if (mode === '2d') return true;
   const lanes = obstacleLanes(obstacle.def);
@@ -364,16 +325,12 @@ function idleProjectile(): Projectile {
     leadTime: 0,
     elapsed: 0,
     warning: {
-      kind: 'trajectory',
       laneX: 0,
       meetZ: 0,
       height: 0,
-      radius: 0,
       leadTime: 0,
       elapsed: 0,
     },
-    phase: 'flying',
-    impactRemaining: 0,
     active: false,
   };
 }
