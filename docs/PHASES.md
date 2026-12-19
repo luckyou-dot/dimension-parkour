@@ -8,18 +8,84 @@
 
 ## 当前进度与交接（新对话先读这里）
 
-**当前状态：P1–P6 已提交，P7 已提交（`ce88433`，本地，未推送）。2026-12-18 两批改动均已落码、未提交，等用户实机审查：① 主题收敛为只有「纸雕白昼」+ 第一轮画质升级；② 用户追加：角色外观只保留「棱镜 · Prism」+ 移除开始界面的外观选择入口 / 界面 + 画质 2.0（见下）。**
+**当前状态：P1–P7 已提交并推送（最新提交 `094a7a5`，2026-12-18；P8 未开始）。当前工作区有第三批「死代码清理 + 文档校正」、第四批「自适应画质修复卡帧」、第五批「角色建模 / 动作重塑（v5）」、第六批「棱镜 v6 折面造型 + 程序化贴图」、第七批「v7 人物化重塑 + 跑步摆臂修正」与第八批「v8 美术升级（象牙白折纸机能外套 / 动漫风五官 / 层次长发 / 重绘贴图）」（均未提交，等用户审查）。**
 
-**2026-12-18 第二批：外观只留棱镜 + 画质 2.0（已落码，未提交，等用户审查）**：
-- **外观只保留「棱镜 · Prism」**：删除重锚 Anchor / 幽狐 Wisp —— `public/assets/models/anchor.glb` 与 `wisp.glb` 已删，`src/gameplay/appearances.json` 只剩 prism；`AppearanceId` / `AppearanceSilhouette` 收窄为 `'prism'`，`resolveAppearanceId` 把旧存档里的 `anchor` / `wisp` / 中文名 / 未知值一律安全回退到 `prism`；`ProceduralCharacter.ts`、`Appearance.ts`（`SILHOUETTE_SHAPES` 只剩 prism）、`screens.css`（外观网格单列居中，删除 drop / fade 关键帧，只留 `appearance-enter-slice`）同步收敛；外观页副标题改为「唯一外观『棱镜』：折光成刃，只改变外形与配色」，`unlockedNote` 改为「外观默认解锁」；`build_characters.py` 只导出 prism（Blender 5.3 无头重导：高 1.85m / 126 三角面），`scripts/check-assets.ts` `EXPECTED = ['prism']`；单测 `appearanceParity.test.ts` 重写为单外观约束、`save.test.ts` 改为旧 id 回退断言；冒烟 `p7` 新增 `appearanceSingleCard`（仅 1 张卡 / id 为 prism / 已选中禁用 / 文案不含「重锚」「幽狐」），16 项全过。
+**2026-12-19 第八批：v8 人物建模美术大升级 + v9 精修（已落码，未提交）**：
+- 用户反馈「人物建模外观上还是可以提升 100 倍」，随后反馈「效果可以，但还是存在着继续优化的空间」；保留 16 关节节点 / 7 材质 / 28 张贴图管线，v8 重做造型与全部贴图，v9 针对观感继续精修。
+- **v19-v21 跑姿 3D 观感修正（按反馈「3D 维度下跑姿奇怪，摆臂太靠近躯干」）**：`PlayerView.ts` 把跑动时的肩 Z 旋转由**内收**改为**外展**（原 `0.04 ∓ 0.05·cos` 正向=内收，把肘拉向躯干侧面），改为 `armRunLZ = −(0.18 + 0.05·cosArm)` / `armRunRZ = 0.18 − 0.05·cosArm`，即前摆外展约 7.5°、后摆约 13°，双臂在躯干两侧留出明显间隙后再前后钟摆；同时肘部屈曲基准 1.16→1.08（前摆手略放低到胸前，不再贴着胸口横穿），躯干 Y 扭转 0.26→0.20、头部补偿 0.21→0.16 减少肩膀过度内转。`typecheck / lint / test(312) / build` 全绿；预览 `.screenshots/char-v19/`、`v20/`、`v21/`（`run-back`、`run-threeq`、`run-side`、`run-chase`）。
+- **v15-v18 跑姿优化（按目标「继续优化人物建模跑步时的姿态」）**：全部在 `src/render/PlayerView.ts`：
+  - v15 步态节奏：后蹬髋摆 +0.72、小腿折叠峰值 103°（u=0.5），并把提膝相位后移到 u=0.72（髋 −0.46 / 膝 1.26）形成「膝领先前摆」冲刺腿型；脚掌触地勾脚 −0.26、蹬离压脚背 0.68；腾空抬升 `FLIGHT_LIFT` 0.055→0.07。
+  - v18 摆臂：上臂 `0.18 ± 0.62·cos`（前摆世界角约 −25°、后摆约 +63°），肘部 `1.16 ∓ 0.72·cos − 0.06·cosFore`（前摆收约 111° 手抬到胸前 / 下巴，后摆打开到约 22° 手明确甩到臀后外侧约 0.26m）；肩内收随摆臂变化（前摆内收 0.09 / 后摆外展 0.01）。
+  - 躯干：前倾 0.28 + 俯仰随步态 0.025，肩髋反向扭转 −0.26·cosArm、侧滚 0.05·sinArm；头部反向补偿 −0.20 / 0.21·cosArm / −0.038·sinArm 稳住视线。
+  - 校验：`typecheck / lint / test(312) / build` 全绿；预览 `.screenshots/char-v15/`、`char-v16/`、`char-v17/`、`char-v18/`（`run-side`、`run-threeq`、`run-back`、`run-chase`）。
+- **v14 修复 3D 追尾视角背臀观感（按反馈「3D 维度下这个地方看着很怪」）**：移除 `build_characters.py` 中夹克后摆双燕尾（垂在臀部的象牙白布片）与裤腿外侧宽象牙白条，后者改为 `front` 细发光运动线（宽度减半、厚 0.003）；背面衣摆在腰线干净收口，腰下读作整条深靛蓝长裤。12 节点 / 高 1.88m / 居中偏移 0.0885 / 脚本 14292 三角面 / `check-assets.ts` 三角面 3247 / 前侧 z 0.060 / 后侧 z -0.228 / 28 贴图内嵌；`typecheck / lint / test(312) / build` 全绿；预览 `.screenshots/char-v14/`（`model-back`、`run-chase` 对应游戏内视角）。
+- **v13 移除背后披帛外部配套（按反馈「有些怪、没有灵动效果，去掉」）**：删除 `prism.glb` 中 4 个披帛节点（`prism_ribbon_l1/l2/r1/r2`）及 `build_characters.py` 的 `Part.ribbon()` / `ribbon_rows()` / RIBBON 常量；同步移除 `PlayerView` 的 ribbon 绑骨字段、`applyRibbonPose()` 与重挂行，及 `ProceduralCharacter` 兜底披帛节点 / `ribbonGeometry` / `ribbonRows` / `StripRow`。节点 16 → **12**（`torso / head / arm_l,r / forearm_l,r / leg_l,r / shin_l,r / foot_l,r`），居中偏移仍 0.0885（PIVOTS 无需改），高 1.88m / 脚本 14380 三角面 / `check-assets.ts` 三角面 3268 / 后侧 z -0.228 / 28 贴图内嵌；背后仅剩双燕尾 + 单层棱晶小翼。`typecheck / lint / test(312) / build` 全绿；预览 `.screenshots/char-v13/`。
+- **v12 P2 材质去塑料感与画风统一**：全部材质金属度下调（primary ≤0.06 / secondary ≤0.08 / hair ≤0.04 / front 0.04~0.16 / back 0.03~0.16）、粗糙度提高（布料 0.66~0.86、头发 0.54+、眼睛 0.24）；贴图加入低频**假 AO 斑驳**与 `paper_grain()` 纸纤维颗粒法线；primary / secondary 主色与青色滚边降饱和（灰蓝 / 莫兰迪青）；`PlayerView` 轮廓光整体压低（core 0.42 / wing 0.40 / primary 0.20 / secondary 0.16 / other 0.08）。几何与节点不变（14700 三角面 / 高 1.88m / 3340 check-assets 口径 / 28 贴图）；`typecheck / lint / test(312) / build` 全绿，冒烟 `basic`（`.screenshots/v12-basic/`）；预览 `.screenshots/char-v12/`。
+- **v11 P1 身体结构与衣服简化**：上臂三角肌鼓点 → 肱二头微前鼓 → 肘收细、前臂肘窄 → 肌腹微鼓 → 腕收，袖口 / 腕环同步收细，肩片压扁变小贴合肩线；手掌放大、四指加指节环并加长；大腿臀腿衔接收窄并向膝收细，小腿加膝部收窄 + 裤褶环 + 小腿肚曲线，外侧条纹随裤型内收；骨盆底环放宽衔接。夹克前襟白色厚折边改为前侧强调色**细滚边**，立领降低减外翻，移除左侧垂坠腰饰与背翼下层（背后只留 1 层小翼 + 双燕尾 + 披帛）；象牙白底色压到 0.935 / 0.815 并降滚边自发光 0.42 兼顾防过曝与不发灰。结果：高 1.88m / 脚本 14700 三角面 / 居中偏移 0.0885（PIVOTS 同步 0.089 / 0.077 / −0.023 / −0.071）/ `check-assets.ts` 三角面 3340 / 前侧 z 0.063 / 后侧 z -0.114；`typecheck / lint / test(312) / build` 全绿；预览 `.screenshots/char-v11/`、`char-v11b/`。
+- **v10 头发 + 脸深度重构（按用户「有些角色建模地方奇怪」建议选定方向）**：头发改为**发片层方案**——`open_loft` 开脸发壳（连续覆盖两侧 / 后脑 / 头顶，发丝纹理沿环向垂落）+ 头顶发量球 + 9 片更宽更薄（0.0055）的偏分刘海（含顶前衔接片）+ 头顶发旋到后脑 10 片薄长束（取代放射状「花冠」尖刺）+ 更薄的鬓发，高马尾 / 呆毛保留；脸部立体化——脸型加颧骨 / 眉弓环并略收中庭，眼片内嵌进脸面（边缘沉入皮肤）并新增**上眼睑 / 眉骨脊**皮肤薄片压住眼片上缘，鼻子改为从眉间延伸的鼻梁（不再是孤立水滴），嘴加宽、唇线加粗，腮红内收，脖子略收细。结果 `prism.glb` 高 1.88m / 脚本 14288 三角面 / `check-assets.ts` 三角面 3304 / 28 贴图内嵌；`typecheck / lint / test(312) / build` 全绿；预览 `.screenshots/char-v10c/`（过程 `char-v10/`、`char-v10b/`）。
+- **v9 精修**：`PlayerView` 降低 skin / hair / eye（`other` 角色）的青色轮廓光 0.28 → 0.14（secondary 仍 0.28），肤色与发色不再被染绿；头发贴图再压暗降光泽（更偏蓝紫、发梢冰青减弱）、虹膜纵向略收（iry 0.54）眼神更聚焦；肩育克压扁（rz 0.032）减轻球状肩；头顶发束压低收窄轮廓更利落；运动鞋新增 2 道靛蓝鞋带横条。结果 `prism.glb` 高 1.88m / 脚本 13416 三角面 / `check-assets.ts` 三角面 3141 / 28 贴图内嵌；`typecheck / lint / test(312) / build` 全绿，预览 `.screenshots/char-v9/`。
+- **配色与服装重设计**：`secondary` 由宝蓝改为**象牙白折纸机能面料**（折纸切面明暗 + 钴蓝细折线 + 青色微滚边）做**开襟短夹克**（新增 `Part.open_loft()` 前襟 V 形敞开的壳面放样 + 门襟折边 + 低立领 + 颈后垂帽 + 后摆双燕尾）＋肩育克＋罗纹袖口 / 裤口＋手套背＋运动鞋面；`primary` 由墨青改为**深靛蓝斜纹机能布**（弱 V 形运动纹 + 拼缝车线）做内搭 / 束脚长裤 / 拼袖 / 腰带 / 鞋头鞋跟鞋底 / 手套；蓝白撞色在暖色纸雕白昼场景里远近景都更有层次。
+- **动漫风人脸**：脸型改尖下颌 + 前突下颌线；`prism_eye` 重绘为 2×2 图集——**杏眼**（杏眼开口 + 大青蓝渐变虹膜 + 放射纹理 + 深色角膜缘 + 竖椭圆瞳孔 + 双高光 + 粗上睫毛 / 眼角上挑 / 下眼线 / 双眼皮褶 / 上眼睑投影 + 眼周桃色眼影）、弧眉、微笑唇（上唇线 + 下唇高光）、**腮红**；眼睛卡片放大到 49×50mm。
+- **层次长发**：8 片更宽更薄的交叠偏分刘海（露出眉眼）+ 鬓发 + 平滑羽状头顶 / 后脑层次发束 + 高马尾（主束 + 两侧发丝 + 后层）+ 呆毛 + 发圈晶饰 / 左右棱晶发夹；`hair` 贴图降对比降光泽（发丝频率 18、rough 0.44、metal 0.06、发色更蓝紫 + 冰青发梢），消除「塑料管 / 条纹头盔」感。
+- **其它**：夹克拼袖肩头收窄 + 象牙白肩育克消除泡泡肩，袖外侧象牙白条 + 发光滚边；运动鞋重塑（象牙白鞋面 + 靛蓝鞋头 / 鞋跟包片 / 橡胶鞋底 + 鞋舌光条 + 鞋侧发光标）；披帛第二段 0.46 → 0.50m。
+- **结果**：`prism.glb` 高 1.88m / 脚本 `loop_triangles` 13336 / 1.73MB / 居中偏移 z = 0.0865 ≈ 0.087（`ProceduralCharacter.PIVOTS` 已同步 0.087 / 0.075 / −0.025 / −0.073）；`check-assets.ts`：`✓ prism.glb：高 1.88m | 脚底 y 0.000m | x 对称误差 0.000 | 前侧 z 0.061 | 后侧 z -0.137 | 三角面 3115 | UV + 28 贴图内嵌`。
+- **验证**：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` 28 文件 / 312 用例全绿；`pnpm build` 成功；冒烟 `basic`（`.screenshots/v8-basic/`）与 `p7`（`.screenshots/v8-p7/`）；角色预览 `.screenshots/char-v8c/`（模型与跑步序列，`.screenshots/char-v8a/`、`char-v8b/` 为迭代过程）。未改任何玩法数值。
+
+**2026-12-19 第七批：v7 人物化重塑 + 跑步摆臂修正（已落码，未提交；造型 / 贴图已被第八批 v8 升级，摆臂修正保留）**：
+- 用户反馈「角色建模没有人脸、衣服、头发等人类特征，跑步摆臂姿势也有问题」；重做 `prism.glb` 为**人类跑者「棱镜 Prism」**，并重调 `PlayerView` 跑姿手臂。
+- **人脸（`prism_skin` + `prism_eye`）**：皮肤材质做脸型放样（下巴 → 下颌 → 脸颊 → 眼线 → 额头 → 颅顶）+ 鼻梁鼻尖 + 耳朵 + 脖子；`prism_eye` 面部细节图集 + `Part.card()` 弯曲面片贴出眼睛（眼白 / 青蓝虹膜 / 瞳孔 / 高光 / 睫毛）、深靛蓝斜挑眉、肤色底微笑唇线。
+- **头发（`prism_hair`，深靛蓝发丝 + 冰青挑染高光 + 发梢渐亮）**：发顶 / 后脑发量 + 7 片交叠尖束刘海 + 鬓发 + 头顶 / 后脑刺猬发束 + 高马尾（发束 + 两侧发丝）+ 呆毛 + 发圈 / 右侧棱晶发夹（front accent）。
+- **衣服**：深墨青运动内搭 + 束脚长裤（`primary`，接缝 / 青色滚边 / 棱镜暗纹 + 裤腿外侧白色条纹）与宝蓝短款运动夹克（`secondary`：立领 + 颈后垂帽 + 前襟发光拉链 + 胸口棱镜徽章 + 后摆双燕尾 + 左侧垂坠腰饰 + 夹克长袖 + 露指手套 + 发光腕环 + 运动鞋）；腰带 + 腰扣晶；袖外侧发光条 / 鞋侧晶标；双手为掌心朝内的手掌 + 四指（半握微屈）+ 拇指（皮肤）；背部保留 2 层棱晶翼饰 + 2 段式披帛（`back`）。
+- **贴图**：`prism_textures.py` 扩为 **7 材质 × 4 = 28 张内嵌 JPEG**（新增 `skin` / `hair` / `eye`，`_tex_eye` 为 2×2 面部细节图集：眼睛 / 眉毛 / 嘴 / 睫毛深色块）；7 材质都带 baseColor / emissive / ORM / normal，`PlayerView` 材质角色识别兼容（skin / hair / eye → other，仅轮廓光）。
+- **关节链**：仍为 16 节点、同名同枢轴约定（仅整体居中后 z 偏移回到 0.074，`ProceduralCharacter.PIVOTS` 已同步）；高 1.87m、脚底 y = 0、脚本 `loop_triangles` 8720（check-assets 口径 2254）。
+- **跑步摆臂修正（`PlayerView.ts`）**：
+  - 原：上臂摆幅 -0.71…+0.43 rad、肘屈 1.04–1.60 rad 且肩外展 0.11 rad，导致前摆时前臂接近水平伸出、手像「端盘子 / 僵直前伸」，几乎看不到后摆。
+  - 新：上臂 `-0.04 ± 0.48·cos`（前摆 -0.52 / 后摆 +0.44，相对前倾躯干 ≈ 前 24° / 后 39°）；肘屈 `1.42 ∓ 0.34·cos`（前摆约 100° 收紧、后摆约 62° 打开，且带 0.05 前臂相位滞后），前摆时前臂上抬约 20° 指向胸前、手到胸高，后摆时前臂接近垂直、手自然落到髋侧；肩内收 `+0.035 − 0.02·cos`（左）/ `-(0.035 + 0.02·cos)`（右），肘尖朝后不朝外；腾空手臂外展 0.26 → 0.12、肘屈同步收敛。手部几何由扁平「手刀」改为掌心朝内、四指半握，侧面轮廓不再像水平伸掌。
+- **校验与验证**：`check-assets.ts` 贴图检查改为 7 材质 × 28 张内嵌，结果 `✓ prism.glb：高 1.87m | 脚底 y 0.000m | x 对称误差 0.000 | 前侧 z 0.063 | 后侧 z -0.119 | 三角面 2254 | UV + 28 贴图内嵌`；`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` 28 文件 / 312 用例全绿；`pnpm build` 成功；冒烟 `p7`、`p4`、`basic`（dev 5174，截图 `.screenshots/v7-p7/`、`.screenshots/v7-p4/`、`.screenshots/v7-basic/`）；角色预览 `.screenshots/char-v7c/`（模型）与 `.screenshots/char-v7d/`（跑步序列）；未改任何玩法数值。
+- 说明：本次起若 Blender MCP 不可用，可用无头方式重建：`blender --background --python art-source/blender/build_characters.py`（已验证，脚本自动 reload `prism_textures`）。
+
+**2026-12-19 第六批：棱镜 v6 折面造型 + 程序化贴图（已落码，未提交；造型与贴图已被第七批 v7 取代）**：
+- 用户反馈「外观还是不好看，这一轮完成人物贴图，目标是特征鲜明、棱角分明」；通过 Blender MCP 在 Blender 5.3 实机迭代 `art-source/blender/build_characters.py`、新增 `art-source/blender/prism_textures.py` 并重新导出 `prism.glb`。
+- **造型 v6（棱角分明）**：全身改为低边数硬折面放样（`smooth=False`、8–12 边超椭圆截面）：折面胸甲（V 形下探 + 两道 Λ 折脊 + 胸前 V 形棱光嵌条）、尖瓣立领 + 颈后领翼、棱甲肩盖 + 双层后掠肩翼 + 肩顶晶刺、肘后尖刃 / 腕刃、菱形膝盾 + 膝晶、前胫棱脊护胫 + 小腿后掠鳍、尖头战靴 + 脚背棱脊、多面盔体 + V 形折线双层护目镜（外框 + 发光镜片）+ 额心晶 + 后掠耳翼 + 三叉风卷头冠、背后 6 片扇形棱晶翼（3 层 × 左右）+ 硬折双燕尾 + 左侧垂坠腰饰 + 保留 2 段式披帛（与硬甲形成柔和对比）。16 节点名 / 层级与枢轴约定不变（整体居中后 z 偏移由 0.074 → 0.105，`ProceduralCharacter.PIVOTS` 已同步），高 1.88m、脚底 y = 0、脚本 `loop_triangles` 4600（check-assets 口径 2781）。
+- **贴图（UV + 16 张内嵌贴图）**：所有几何体生成 UV（放样：环向 × 纵向；棱片：截面周长 × 沿脊；护目镜 / 披帛：网格 uv）；`prism_textures.py` 用 numpy 程序化生成 4 材质 × 4 张可平铺贴图——baseColor 1024² JPEG（sRGB）、emissive 1024² JPEG（sRGB）、ORM 512² JPEG（Non-Color，G = 粗糙度 / B = 金属度）、normal 512² JPEG（Non-Color，切线空间法线）——写入 Principled BSDF（Base Color / Emission Color / Roughness / Metallic / Normal，Emission Strength = 1.0），JPEG 原样内嵌进 GLB（1.9MB，无外部 uri、无扩展）。四套图案：primary 深青黑机能底衣 + 青色菱形棱镜网格（克制自发光）；secondary 钴蓝折纸甲 + 大块菱形切面明暗 + 冰白镶边 + 刻线；front 冰白冰晶 + 青 / 蓝 / 紫 / 品红 / 金棱镜色散；back 深蓝 → 青 → 冰白 → 尾端彩虹光谱 + 星屑（披帛 / 背棱翼共用）。`PlayerView` 仍按材质名识别核心 / 棱翼做自发光呼吸与受击闪红（emissiveFactor = [1,1,1] 搭配 emissiveTexture），菲涅尔轮廓光注入兼容。脚本在已打开的 Blender 会话里通过 `importlib.reload(prism_textures)` 确保贴图代码每次生效。
+- **校验与验证**：`scripts/check-assets.ts` 新增 `uvOnAllPrimitives` / `texturedMaterials`（4 材质 × 4 贴图，16 张图）/ `texturesEmbedded` 三项检查，结果 `✓ prism.glb：高 1.88m | 脚底 y 0.000m | x 对称误差 0.000 | 前侧 z 0.116 | 后侧 z -0.147 | 三角面 2781 | UV + 16 贴图内嵌`；`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` 28 文件 / 312 用例全绿；`pnpm build` 成功；冒烟（dev 5174）`p7`、`p4`、`basic` 通过（截图 `.screenshots/v6-p7/`、`.screenshots/v6-p4/`、`.screenshots/v6-basic/`）；角色预览 `.screenshots/char-v6/`（正面 / 侧面 / 背面 / 四分之三 / 脸部 / 躯干 + 跑动序列，对照 Blender `look` 多视角）。未改任何玩法数值。
+- 说明：`char-preview.html` 预览机位（front / back / side / threeq 等）已调远以完整框住 1.88m 角色（该文件为未跟踪的本地预览页，不入库）。
+
+**2026-12-19 第五批：角色建模 / 动作重塑（v5，已落码，未提交；造型与贴图已被第六批 v6 取代，步态 / 动作保留）**：
+- 用户反馈「角色建模过于坚硬，动作也不自然」；通过 Blender MCP（端口 9876）在 Blender 5.3 实机迭代 `art-source/blender/build_characters.py` 并重新导出 `prism.glb`。
+- **建模 v5（有机流线 + 飘逸层次 + 踝关节）**：去掉人偶感球关节——躯干→骨盆→大腿、肩→上臂→前臂、髋→膝→小腿都是 Catmull-Rom 细分平滑的连续放样（收腰宽肩、三角肌隆起、袖口微喇叭、小腿肚弧度、膝 / 肘衔接不鼓球）；开放式薄壳立领、胸甲 V 形护胸、燕尾短袍下摆（前开衩上提、后摆垂落，遮住髋部过渡）；宽羽片肩饰取代球状肩甲；风卷式层叠头冠羽 + 后掠耳翼；双层弧面护目镜（外框副色 + 发光镜片，镜片凸出 5mm 消除两层曲面相交锯齿）；背后两对棱晶翼 + 左侧垂坠腰带 + 加长披帛。**新增 `prism_foot_l / prism_foot_r` 踝部枢轴节点**，战靴独立于小腿；共 **16 个节点**（torso / head / arm×2 / forearm×2 / leg×2 / shin×2 / foot×2 / ribbon×4），高 1.84m、脚底 y=0、x 对称误差 0、脚本 `loop_triangles` 11778（check-assets 口径 2114），4 材质名不变；`check-assets` 通过（前侧 z 0.090 / 后侧 z -0.109）。
+- **`ProceduralCharacter.ts`** 同步为 16 节点（新枢轴 / 踝节点）与同风格近似造型（`?proc=1` 预览可核对）。
+- **动作 v5（`PlayerView.ts`）**：单腿周期步态改为**关键帧三次 Hermite 周期采样** `sampleCycle(keys, u)`（u=0 脚跟着地；支撑相 21%：髋 -0.64→+0.62、膝 0.42→0.64→0.18、脚掌世界角 -0.22→0→+0.66；摆动相提膝峰值 1.76、前伸落地；步频 `RUN_CADENCE = 16` ≈ 5.1 步/秒，蹬地行程 ≈ 0.78m / 地面 0.91m，滑步仅约 14%）；**支撑期骨盆高度由支撑腿长度反推** `gaitVerticalOffset(u)`（大腿 0.42 / 小腿 0.39 / 踝高 0.135，鞋底在支撑相始终贴地 y=0；腾空段在蹬离 / 触地两端间平滑缓动 + 0.055m 半正弦抬升）；**脚踝按「世界脚掌角度」做滚动**（再减去大腿 + 小腿累计转角换算成踝相对小腿旋转）；对侧摆臂（摆臂滞后 0.2、前臂滞后 0.55 rad：后摆 +0.44 / 前摆 -0.72，屈肘 -1.04 ~ -1.60）；躯干前倾 0.24 + 肩髋反向扭转 0.19 + 头部反向补偿；重心左右摆动 0.022m（支撑中期压向支撑侧）；腾空（起跳提膝 / 下落伸腿分腿、手臂配平）、落地（屈膝下沉 + 脚踝反向抵消保持脚掌贴地）、滑铲（低姿折腿：前腿前伸脚跟着地、后腿折叠膝贴地、躯干后仰 -0.92、后手撑地、前手配平，视觉高度约 1.05m，整身下沉 0.46m）、待机（自然垂臂微屈肘 + 呼吸 + 重心轻摆 + 缓慢环顾）、变道侧倾 / 受击后仰保留；披帛加长后加大后飘基角（跑动 `0.34 + 0.62·flow·wind`）与波动幅度。
+- **验证**：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **28 文件 / 312 用例全绿**；`pnpm build` 成功；`node scripts/check-assets.ts` 通过；冒烟（dev 5174）`p7` 16/16、`p4` 17/17、`p6b` 7/7、`p6` 5/5、`p6c` 4/4、`p5` 5/5、`basic` 无异常，控制台异常 0；角色预览截图 `.screenshots/char-v5/`、`.screenshots/char-v5b/`（GLB 模型 / 跑 / 跳 / 滑 / 待机 / 变道）与 `.screenshots/char-v5-proc/`（程序化兜底）。未改任何玩法数值。
+
+**2026-12-18 第四批：角色建模升级 + 自适应画质 / 卡帧修复（角色模型与动画已被第五批 v5 取代，画质 / 卡帧部分保留；已落码，未提交）**：
+- **角色建模升级（Blender MCP + `art-source/blender/build_characters.py` 重写）**：~~当时为 6 个部件节点 / 3144 三角面 / 高 1.86m~~ → 见上方第五批 v5（16 节点 / 11778 三角面 / 高 1.84m）。
+- **角色动画与建模效果（`PlayerView.ts`）**：材质**菲涅尔轮廓光**（`onBeforeCompile` 在 `<opaque_fragment>` 前把 `rimColor · pow(1 − dot(normal, viewDir), 2.6) · rimStrength` 加进 `outgoingLight`；主体主色、核心 / 棱翼强调色）、核心 / 棱翼自发光呼吸、受击闪红时压暗轮廓光。特效：光环精灵、浮游晶片 3 → **5 枚**（轨道半径 / 高度异相位）、**地面光环**（贴地加色圆环，呼吸 + 随速度 / 滑铲变化）、**速度拖尾**（贴地前宽后窄加色飘带，透明度随移动 / 速度 / 腾空）、**落地冲击环**（固定落点扩散消散）。不参与任何判定。（动作驱动已在第五批重写。）
+- **卡帧根因（实测）**：集显（Intel UHD Graphics）+ 高分屏下原默认 **high 档**（全屏 MSAA 2x HalfFloat + UnrealBloomPass 5 级 mip 链 + 2048² 每帧阴影 + 5 采样径向拉伸 + 5 个 HUD `backdrop-filter: blur(4px)`）仅 **24.9 FPS（p50 38ms）**；且 `Renderer.setGradeState` 之前替换 `gradeUniforms` 对象而非 `.value`（ShaderPass 又克隆了一份 uniform），高速径向拉伸 / 受击红晕实际从未生效。
+- **自适应画质（新增 `src/render/QualityGovernor.ts`）**：三档预设 `low / medium / high`——high：像素比 ≤2、MSAA 2、1/2 分辨率泛光、2048² 每帧阴影、径向拉伸、像素预算 6M；medium：像素比 ≤1.25、无 MSAA、1/4 分辨率泛光、1024² 隔帧阴影、像素预算 2.1M；low：直接渲染到屏幕（无后期 / 无阴影更新、初始即低档时直接关投影避免空采样）、像素比 ≤1、像素预算 2.4M。`pickInitialTier(gpu)` 按 GPU 渲染器字符串选起点（软件渲染 low；Intel 集显 / Mali / Adreno / PowerVR medium；其余独显 high）；`QualityGovernor` 只降不升（预热 1.5s 后按 0.5s 窗口：平均帧 > 22ms 或 ≥2 帧 > 45ms 记慢窗口，连续 2 个慢窗口降一档；超大帧间隔 > 0.25s 丢弃并清窗；降档后冷却 0.8s），避免 60Hz 下反复升降 + 重建渲染目标造成新的卡顿。dev-only `?fx=high|medium|low|nobloom|nomsaa` 锁定档位 / 单项排查。
+- **`Renderer.ts` 重写**：去掉 `EffectComposer / UnrealBloomPass / ShaderPass / OutputPass`，改为手写后期链——场景 → 离屏 HalfFloat 目标（可选 MSAA）→ 亮部提取（4 点下采样 + 软阈值）→ 可分离高斯模糊 H/V（5 采样）→ **一次合成**（泛光叠加 + 纸雕调色 + Neutral 色调映射 + sRGB + 纸颗粒 / 暗角 / 3 采样径向拉伸 / 受击红晕），比原 5 级 mip 泛光链轻得多；`setGradeState` 改为直接写合成材质 uniform（修复失效的 uSpeed / uDamage）；尺寸 / 档位变化一次性重建离屏目标，像素预算兜底 4K / 超宽屏。
+- **阴影节奏**：`webgl.shadowMap.autoUpdate = false`，由 App 按档位调用 `requestShadowUpdate()` 触发（high 每帧 / medium 隔帧 / low 停更并将 `sun.shadow.intensity = 0`；初始即 low 时 `castShadow = false` + `shadowMap.enabled = false`）；high 2048²、medium 1024²（切换时释放旧贴图）；无运行时材质重编译。
+- **逐帧热点清理**：HUD 去掉 5 处 `backdrop-filter: blur(4px)`（改为更高不透明度纸面底色；WebGL 画布上每帧合成器模糊在集显上很贵）与文案 / 闪光 DOM 只在变化时写入（`Hud.ts`）；`PickupManager.sync(chunks, revision)` 版本未变直接跳过（原来每个逻辑步 `Set + flatMap` 重建列表）；`PickupView` 无拾取物时不重传实例矩阵；`ChunkView.setView2d` 只在切换时遍历槽位（原来每帧对所有障碍设可见性 / 复位动效）；`PickupManager` / `Hud` / `QualityGovernor` 均有对应单测。
+- **验证（第四批）**：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **28 文件 / 312 用例全绿**（新增 `tests/unit/render/qualityGovernor.test.ts` 9 例）；`pnpm build` 成功；`node scripts/check-assets.ts` 通过（`✓ prism.glb：高 1.86m | 脚底 y 0.000m | x 对称误差 0.000 | 前侧 z 0.152 | 后侧 z -0.177 | 三角面 2242`，三角面为 POSITION accessor 顶点数 / 3 口径，实际 3144）。冒烟（dev 5175）：`p7` 16/16、`p4` 17/17、`p6` 5/5、`p6b` 7/7、`p6c` 4/4、`p5` 5/5、`basic` 无异常、`smoke-throttle --rate 6` maxSteps 6，控制台异常 0；无头软件渲染自动落 `画质 low | 像素比 1`。真机实测（本机 Chrome headed，Intel UHD，1266×626 CSS / DPR 1.5）：改前默认 high **24.9 FPS（p50 38ms、p95 48.8ms）** → 改后 auto（Intel → medium）**80.9 FPS（p50 12.1ms、p95 18.6ms）**，强制 high 45.5 FPS、low **117 FPS**；ego lite（1377×751 / DPR 1.65）默认落到 medium，F1 面板 `画质 medium | 像素比 1.25`。未改任何玩法数值（速度 / 跳跃 / 碰撞 / 密度 / 计分）。
+- **已知**：Blender 预览 / 游戏内为实时阴影 + 泛光；`prism.glb` 三角面（v5 为 11778）为脚本 `loop_triangles` 统计，`check-assets` 打印的「三角面」为 POSITION accessor 顶点数 / 3（索引网格口径），两者口径不同。
+
+**2026-12-18 第三批：死代码清理 + 文档校正（已落码，未提交）**：
+- 清理 `appearances.json` / `appearanceCatalog.ts` 中仅供已删除外观卡使用的 `entrance` / `silhouette` / `tagline` / `trail` 字段（`APPEARANCE_FIELDS` 收窄为 `id / name / codename / model / palette`，配色 4 色 primary / secondary / accent / shadow）；同步修正 `appearanceParity.test.ts`。
+- 删除无引用的工具 / 类型：`Settings.volumePercent`、`core/math.remapClamped` / `isFiniteNumber`、`core/easing.easeOutCubic`、`layers` 的 `COLLISION_LAYERS` / `CollisionMask` / `layerMaskForDimension` / `CollisionLayerBox`、`ProceduralCharacter.Silhouette`、`Pillar.PillarVariant`（`PILLAR_VARIANTS` 改为模块内常量）、`Warning.warningRemaining`。
+- 移除 F1 中恒为 1 的「主题过渡进度」（`ThemeManager.blend` / `DebugStats.themeBlend`），主题行只显示 `主题 纸雕白昼`。
+- 校正全部文档中残留的三主题 / 三外观 / 外观选择界面 / 旧画质参数描述：`README.md`、`docs/PHASES.md`、`docs/TECH_DESIGN.md`、`docs/BALANCE.md`、`docs/CHUNK_FORMAT.md`、`docs/FILE_STRUCTURE.md`、`docs/ASSET_PIPELINE.md`（历史记录标注「已废弃」或改写为当前实现）。
+- 质量门：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **27 文件 / 303 用例全绿**；`pnpm build` 成功。
+
+**2026-12-18 第二批：外观只留棱镜 + 画质 2.0（已提交并推送 `094a7a5`，用户已审查）**：
+- **外观只保留「棱镜 · Prism」**：删除重锚 Anchor / 幽狐 Wisp —— `public/assets/models/anchor.glb` 与 `wisp.glb` 已删，`src/gameplay/appearances.json` 只剩 prism；`AppearanceId` 收窄为 `'prism'`（原 `AppearanceSilhouette` / `entrance` / `tagline` / `trail` 已在第三批一并删除），`resolveAppearanceId` 把旧存档里的 `anchor` / `wisp` / 中文名 / 未知值一律安全回退到 `prism`；`ProceduralCharacter.ts`、`Appearance.ts`（已删除）、`screens.css` 同步收敛；`build_characters.py` 只导出 prism（Blender 5.3 无头重导：高 1.85m / 126 三角面），`scripts/check-assets.ts` `EXPECTED = ['prism']`；单测 `appearanceParity.test.ts` 重写为单外观约束、`save.test.ts` 改为旧 id 回退断言；冒烟 `p7` 改为 `menuNoAppearanceEntry`（主菜单不含外观选择入口），16 项全过。
 - **渲染与后期 2.0**（`Renderer.ts`）：`toneMappingExposure` 1.0 → **1.05**；Bloom `(strength 0.26 / radius 0.62 / threshold 0.78)` → **`(0.30 / 0.68 / 0.74)`**；PaperGradeShader 扩为：饱和度 1.08 / 亮暖暗冷分级 / 暗角 0.58 / 纸纤维静态颗粒 0.022 / **高速边缘径向拉伸**（`uSpeed` 0..1，5 次径向采样，中心保持清晰）/ **受击红色边缘晕影**（`uDamage` 0..1）；新增 `setGradeState({ speed, damage })`，`App.render` 用 `speedRatioAt(cameraSpeed)` 与 `player.hurtFlash > 0` 做指数平滑后每帧下发（仅 playing 生效，重开清零 `damageFx`）。
 - **光照与阴影 2.0**（`SceneBuilder.ts`）：太阳阴影贴图 1024² → **2048²**（±26m 正交范围内每纹素约 2.5cm）；新增冷色补光 `fill`（`DirectionalLight 0xaecbff, 0.42`，从左前上方照、不投影）压低阴影面死黑，形成冷暖对比。
 - **场景 2.0**（纸雕白昼）：天空重写为 256² 四段竖向渐变（天蓝 → 软青 → 暖米白）+ 12 道放射光芒 + 太阳圆盘 + 5 朵带冷色投影的层叠剪纸云 + 3 只纸鸟（`createPaperSkyTexture`）；路侧 6 → **10 类**（新增樱花纸树 / 纸雕热气球 / 纸灯塔 / 彩旗架）；新增 **近景低矮层 `foreground`** 4 类（花丛 / 草丛 / 矮栅栏 / 蘑菇；`|offset| ∈ [6.2, 8.8]`、每 6m 一槽、32% 留空、缩放 0.78–1.2，随 2D 隐藏）；远景 3 → **5 层**（远山灰蓝 / 青灰山 / 树线剪影 / 中绿山 / 近绿山；offset 62 / 52 / 44 / 36 / 27m，视差 0.14 / 0.30 / 0.48 / 0.68 / 0.85）；速度带由横向条带改为 **V 形纸雕箭头**（`geometry.createChevronGeometry`，周期 6m、横跨赛道 86%、长 1.3m）；调色板更新（雾 `0xf2e7d2` 42–165、hemi 1.02、sun 2.55、band `0xd0b98f`、surface 拼贴贴图加纸纤维噪点与明暗差）。
 - **角色与氛围特效 2.0**：`PlayerView` 新增棱镜光环（加色柔光 Sprite 呼吸脉动 + 3 枚绕身浮游八面体晶片，不随身体压缩，颜色随外观 palette）；新增 `src/render/AmbientPaper.ts`（InstancedMesh 48 片小纸瓣，围绕相机锚点 z −10..+38m / x ±14m / y 0.35–6.6m 缓慢飘落、摇曳、自转；重开 / 瞬移自动重铺）。
-- **自测**：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **27 文件 / 303 用例全绿**；`pnpm build` 成功；`node scripts/check-assets.ts` 1 个 GLB（prism）通过；Blender 无头重导 prism.glb；冒烟 `p7`（16 项）/ `basic` / `p4` / `p5` / `p6` / `p6b` / `p6c` 全过、无异常；截图见 `.screenshots/p7-v2/`、`.screenshots/v2-*`。未改任何玩法数值。
+- **自测**：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **27 文件 / 303 用例全绿**；`pnpm build` 成功；`node scripts/check-assets.ts` 1 个 GLB（prism）通过；Blender 无头重导 prism.glb；冒烟 `p7`（16 项）/ `basic` / `p4` / `p5` / `p6` / `p6b` / `p6c` 全过、无异常；截图见 `.screenshots/p7-v4/`、`.screenshots/v2-*`。未改任何玩法数值。
 - **追加修复（用户实机反馈「开始界面这个外观选择UI，你忘记去掉了」）**：主菜单移除「外观选择」按钮，只保留 开始跑酷 / 操作说明 / 设置；随之删除 `src/ui/screens/Appearance.ts`、`appearance` 状态与流转、`onOpenAppearance / onSelectAppearance / onCloseAppearance` 动作、`TEXTS.appearance` 与 `TEXTS.menu.appearance`、`screens.css` 全部 `.appearance-*` 样式、`UIRoot` 的 show / update / hideAppearance；`stateMachine.test.ts` 改为无 appearance 流程并断言该状态不再合法；冒烟 `p7` 删除外观页步骤、新增 `menuNoAppearanceEntry`（主菜单文案 / 导航按钮不含「外观选择」），`stateCoverage` 改为 menu / settings / howto / playing / paused / results（16 项 checks 全过）。主菜单摘要仍展示「当前外观 棱镜 · Prism」。
 
-**2026-12-18 第一批：主题收敛 + 画质升级（已落码，未提交；部分细节已被同日第二批取代，见上）**：
+**2026-12-18 第一批：主题收敛 + 画质升级（已提交并推送 `094a7a5`；部分细节已被同日第二批取代，见上）**：
 - **主题只保留纸雕白昼**：删除霓虹折纸 / 水墨宣纸（`NeonOrigami.ts` / `InkWash.ts`）、`themeCycle.ts`（→ `themeVariant.ts`，只剩 `applyThemeVariant(definition)`）、`sky2d` 三主题表、`createCreaseTexture` / `createInkWashTexture` / `tintByHeight` / `createSteppedSilhouette`、`p5-theme` 冒烟场景与 `--startDistance` 参数；`CONFIG.theme.variant = { laserPeriod: 3.0, crumbleLength: 7.2 }`；`THEMES = [PAPER_DAYLIGHT]`；`ThemeManager` 简化为单主题静态调色板（无切换 / 无过渡）；`themeCycle.test.ts` → `themeVariant.test.ts`，`obstacleDimension.test.ts` 改为纸雕单主题。
 - **渲染与后期**（`Renderer.ts`）：MSAA 2x HalfFloat 合成器 → `RenderPass → UnrealBloomPass(0.26 / 0.62 / 0.78) → 纸雕色调分级 + 暗角 ShaderPass（饱和度 1.06 / 暖冷分级 / 暗角 0.55）→ OutputPass`；`NeutralToneMapping`；dev-only `?fx=low|nobloom|nomsaa|high`。
 - **实时阴影**：`PCFShadowMap` 1024² 太阳方向光（正交 ±26m，bias −0.0006 / normalBias 0.04），`App.render` 每帧跟随镜头锚点（光位锚点 +(16,30,−4)、目标锚点 +(0,0,14)）；路面 / 路侧 6 类 / 边柱 / 3D 障碍真实几何 / 角色 / 拾取物接入阴影；BlobShadow 改 64² 径向渐变软边贴图（opacity 0.06–0.30）。
@@ -28,15 +94,15 @@
 - **界面主题**：`base.css` / `hud.css` / `screens.css` 全面改纸雕白昼配色（米白纸面 / 墨色字 / 朱红 / 藏青），HUD 粒子改米白半透明纸片 + 墨字，并补全维度倒计时 / 速度行样式；主菜单 / 外观 / 说明 / 设置 / 暂停 / 结算改纸面卡片风。
 - **自测**：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **27 文件 / 304 用例全绿**；`pnpm build` 成功；`node scripts/check-assets.ts` 三个 GLB 通过；冒烟 `p7`（16 项）/ `p6b`（7 项）/ `p6c` / `p4`（17 项）/ `p6` / `p5` 全通过、无异常。未改任何玩法数值（`docs/BALANCE.md` §14）。
 
-**2026-12-17 P7（已提交 `ce88433`，本地，未推送；用户已确认提交）**：
-- **StateMachine**（`src/app/StateMachine.ts`，纯类）：`boot → menu → appearance → playing → paused → results` + 覆盖页 `settings` / `howto`（`overlayOrigin` 记来源，返回回到 menu / paused）；非法流转抛 `StateTransitionError`。`App` 的 `paused` / `resultsShown` 布尔收编；`App.onStateChange` 驱动界面显隐与主循环启停（`paused` 时 `loop.stop()`，距离 / 速度 / 计时冻结；非 playing 时 `fixedUpdate` 直接 return）。
-- **界面**（全部中文，唯一文案来源 `src/ui/texts.ts`；`src/ui/styles/screens.css`）：加载页 → 主菜单（开始跑酷 / 外观选择 / 操作说明 / 设置 + 历史最高分 / 最远距离 / 累计金币 / 当前外观）→ 外观选择（三张卡：SVG 剪影 + 配色 + 出场动画，**无数值条**，全部默认解锁）→ 操作说明 → 设置（主音量滑块 / 屏幕震动 / 减少动态效果）→ 完整暂停（继续 / 重新开始 / 设置 / 返回主菜单）→ 完整结算（本轮距离、总分、金币、星星、最高倍率 + 历史最高分、历史最远距离，破纪录显示「新纪录」；重试 / 主菜单）。`Enter` 主菜单开始、`R`/`Enter` 结算重试、`Esc` 暂停 / 继续 / 返回。
+**2026-12-17 P7（已提交 `ce88433`，随 `094a7a5` 推送；用户已确认提交；下方为当时记录，单外观化后的现状见顶部第三批）**：
+- **StateMachine**（`src/app/StateMachine.ts`，纯类）：~~`boot → menu → appearance → playing → paused → results`~~ **（2026-12-18 单外观后移除 `appearance` 状态，现为 `boot → menu → howto/settings → playing → paused → results`）** + 覆盖页 `settings` / `howto`（`overlayOrigin` 记来源，返回回到 menu / paused）；非法流转抛 `StateTransitionError`。`App` 的 `paused` / `resultsShown` 布尔收编；`App.onStateChange` 驱动界面显隐与主循环启停（`paused` 时 `loop.stop()`，距离 / 速度 / 计时冻结；非 playing 时 `fixedUpdate` 直接 return）。
+- **界面**（全部中文，唯一文案来源 `src/ui/texts.ts`；`src/ui/styles/screens.css`）：加载页 → 主菜单（开始跑酷 / 操作说明 / 设置 + 历史最高分 / 最远距离 / 累计金币 / 当前外观；~~外观选择入口~~ **2026-12-18 已删**）→ ~~外观选择（三张卡：SVG 剪影 + 配色 + 出场动画，无数值条）~~ **2026-12-18 已删** → 操作说明 → 设置（主音量滑块 / 屏幕震动 / 减少动态效果）→ 完整暂停（继续 / 重新开始 / 设置 / 返回主菜单）→ 完整结算（本轮距离、总分、金币、星星、最高倍率 + 历史最高分、历史最远距离，破纪录显示「新纪录」；重试 / 主菜单）。`Enter` 主菜单开始、`R`/`Enter` 结算重试、`Esc` 暂停 / 继续 / 返回。
 - **HUD 全字段**：顶部中央总分、左上距离、右上倍率 + 速度、左下金币 / 星星 + 车道指示、底部中央维度徽章 + `下次切换 X.Xs` 倒计时 + 速度、右下操作提示；非 playing 状态隐藏。
 - **SaveStore**（`src/app/SaveStore.ts`）：localStorage 键 `dimension-parkour.save.v1`，字段 `version / bestScore / bestDistance / totalCoins / appearance / settings`；损坏 JSON → 重置并写回；无版本（v0）→ 迁移；未知版本 → 安全重置；字段非法逐项回退；存储抛错（隐私模式 / 配额满）→ 忽略不崩溃；`recordRun` 取 max / 累加金币。
-- **外观**：`src/gameplay/appearances.json` → `appearanceCatalog.ts`（数据驱动，只含视觉：palette / entrance / silhouette / model）；棱镜 Prism / 重锚 Anchor / 幽狐 Wisp 共用同一套控制器与碰撞体（`CONFIG.player` 胶囊，`appearanceParity.test.ts` 用 180 步真实控制器轨迹断言逐位一致）；`AssetLoader`（`GLTFLoader` + `SkeletonUtils.clone`）+ `ProceduralCharacter` 程序化兜底（先程序化占位，GLB 加载完替换）；`PlayerView` 改按外观装配（受击闪红 / 滑铲压缩 / 阴影色调保留）。
-- **GLB**：`art-source/blender/build_characters.py`（Blender 5.3 无头执行）生成 `public/assets/models/{prism,anchor,wisp}.glb`（高 1.84 / 1.62 / 1.74m，脚底原点，**面朝 +Z**，无 animations / skins）；`scripts/check-assets.ts` 零依赖解析校验通过（朝向按材质名 `*_front_*` 在 +Z 侧、`*_back_*` 在 −Z 侧判定；规范见 `docs/ASSET_PIPELINE.md`）。
-- **单测**：新增 `tests/unit/gameplay/save.test.ts`、`tests/unit/gameplay/appearanceParity.test.ts`、`tests/unit/app/stateMachine.test.ts`；全量 **27 文件 / 307 用例全绿**。
-- **冒烟**：新增 `--scenario p7`（加载 → 主菜单 → 外观选择（切重锚）→ 设置（音量 42% / 关震动 / 开减少动态）→ 操作说明 → 开始 → Esc 暂停并等 0.5s 验证冻结 → 暂停内打开设置再返回 → Esc 继续 → dev-only 触发失败 → 结算 7 个字段 + 数据 → R 重试 → Esc → 返回主菜单 → 刷新恢复存档），16 项 checks 全 true、无异常；旧场景 `basic` / `p4`（17 项）/ `p6` / `p6b` / `p6c` 全通过（旧场景自动加 dev-only `?skipMenu=1` 直接开局）。
+- **外观**：`src/gameplay/appearances.json` → `appearanceCatalog.ts`（现只含 palette 4 色 / model；~~entrance / silhouette~~ 已随外观卡删除）；~~棱镜 Prism / 重锚 Anchor / 幽狐 Wisp~~ **2026-12-18 起只保留棱镜 Prism**（共用同一套控制器与碰撞体：`CONFIG.player` 胶囊，`appearanceParity.test.ts` 用 180 步真实控制器轨迹断言逐位一致）；`AssetLoader`（`GLTFLoader` + `SkeletonUtils.clone`）+ `ProceduralCharacter` 程序化兜底（先程序化占位，GLB 加载完替换）；`PlayerView` 改按外观装配（受击闪红 / 滑铲压缩 / 阴影色调保留）。
+- **GLB**：`art-source/blender/build_characters.py`（Blender 5.3 无头执行）现只生成 `public/assets/models/prism.glb`（高 1.85m / 126 三角面；~~原另两个尺寸 1.62 / 1.74m 与 anchor / wisp 已删~~），脚底原点，**面朝 +Z**，无 animations / skins；`scripts/check-assets.ts` 零依赖解析校验 `EXPECTED = ['prism']`（朝向按材质名 `*_front_*` 在 +Z 侧、`*_back_*` 在 −Z 侧判定；规范见 `docs/ASSET_PIPELINE.md`）。
+- **单测**：新增 `tests/unit/gameplay/save.test.ts`、`tests/unit/gameplay/appearanceParity.test.ts`、`tests/unit/app/stateMachine.test.ts`；当时全量 **27 文件 / 307 用例全绿**（现为 303：`themeCycle.test.ts` 由 `themeVariant.test.ts` 取代并删去三外观相关用例）。
+- **冒烟**：新增 `--scenario p7`（当时：加载 → 主菜单 → 外观选择（切重锚）→ 设置（音量 42% / 关震动 / 开减少动态）→ 操作说明 → 开始 → Esc 暂停并等 0.5s 验证冻结 → 暂停内打开设置再返回 → Esc 继续 → dev-only 触发失败 → 结算 7 个字段 + 数据 → R 重试 → Esc → 返回主菜单 → 刷新恢复存档），16 项 checks 全 true、无异常；**2026-12-18 起 p7 已去掉外观选择步骤、新增 `menuNoAppearanceEntry`**；旧场景 `basic` / `p4` / `p6` / `p6b` / `p6c` 全通过（旧场景自动加 dev-only `?skipMenu=1` 直接开局）。
 - **dev-only 新增**：`?skipMenu=1`（加载后直接进 playing，旧冒烟用）、`window.__app.uiState`（只读快照）、`window.__app.forceFailForSmoke()`（触发一次正常失败结算路径）；发布构建均剔除。
 - **已知问题 / 待办**：① 主音量 / 屏幕震动 / 减少动态效果本阶段只保存与展示，实际生效在 P8（`AudioManager` / `Effects`）；② GLB 为程序化基础几何拼装的占位精度模型，后续可替换更高精度模型（同规范即可）；③ 无头环境模拟 `?god=1` 仍不判定障碍；结算冒烟用 dev-only 强制坠落。
 **P1–P5（第一段与第二段）均已提交并推送；P6 分三段交付（用户 2026-12-13 确认）：第一段 10 类固定障碍 + 保留的 2 类轻障碍（已提交 `637e2d8`）→ 第二段 飞行物 + 金币 / 星星 + 计分 + HUD（已提交 `637e2d8`）→ 第三段 难度导演 + 主题变体 + 喘息段 + 删调试轨道 + 文档定稿（已提交，未推送；含 2026-12-16/17 追加调整，用户已审核通过）。**
@@ -74,7 +140,7 @@
 - **阶梯**（平均每 chunk）：3D 3.00 / 4.87 / 6.87 / 7.87，2D 3.00 / 3.88 / 4.50 / 4.63（用户选「3D 后段每 chunk 7–8 个」）。阶段 0 只简单类型（立柱 / 护栏杆 / 地刺 / 细铁架 / 低梁 / 断崖），阶段 1 放开激光门 / 移动块 / 相位墙 / 弹跳板 / 崩塌平台，阶段 2 放开摆锤锯并出现第一组合（留一格的两道墙），阶段 3 密度几乎不加、换成更多组合。速度全程不变。
 - **实测曲线**（固定种子 20261213，0–3500m）：4.2 / 6.7 / 7.7 / 8.7 组/100m（上限 6 / 9 / 12 / 13）；其他种子 4.0–4.6 / 5.7–6.7 / 7.7–8.0 / 8.1–9.2，逐阶段上升、都不超上限。实际密度仍低于上限是结构性的（约一半赛道按构造无障碍：换维净空 + 喘息段），详见 `docs/BALANCE.md` §12.3。
 - **喘息段**：35m 无障碍直线，排在 500m 整数倍之后最近的 chunk 边界（500、1000、1500m…），起点段算第 0 段（用户 2026-12-14 选定）。
-- **主题变体**（用户 2026-12-14 选定「外观 + 参数都做」）：`themeCycle.ts` 由 `render/themes/` 移到 `src/gameplay/`，新增 `applyThemeVariant`——周期激光 2.4s（霓虹）/ 3.0s（纸雕）/ 2.0s（水墨），崩塌平台 7.5m / 7.2m / 7.8m（等比缩放并钳制在 7.2–7.8m），在创建运行时实例前应用；障碍调色板扩成 3 主题 × 2 维度共 6 套（语义色不变，2D 代理仍深色填充 + 白色描边），3D 自发光按主题减弱。
+- **主题变体**（用户 2026-12-14 选定「外观 + 参数都做」；**2026-12-17 主题收敛后只保留纸雕白昼一套**）：~~`themeCycle.ts` 由 `render/themes/` 移到 `src/gameplay/`~~（现为 `themeVariant.ts`），新增 `applyThemeVariant`——周期激光 ~~2.4s（霓虹）/~~ **3.0s（纸雕）** ~~/ 2.0s（水墨）~~，崩塌平台 ~~7.5m /~~ **7.2m** ~~/ 7.8m~~（等比缩放并钳制在 7.2–7.8m），在创建运行时实例前应用；障碍调色板 ~~扩成 3 主题 × 2 维度共 6 套~~ **现只剩纸雕白昼 3D / 2D 两套**（语义色不变，2D 代理仍深色填充 + 白色描边），3D 自发光系数 0.3。
 - **删除调试轨道**：`src/app/debugTrack.ts`、`src/render/DebugTrackView.ts`、`?track=debug`、`ChunkSpawner` 空轨模式全部删除；冒烟场景 p3 / p3-pillar / p4-2d 删除，p4 按用户选择保留并改跑正式轨道（`?god=1&startDistance=240`）；新增 `--scenario p6c`（`?god=1&startDistance=440`：难度阶段在 500m 切换 / 喘息段 chunk）。
 - **验证**：`pnpm exec tsc --noEmit` 无报错；`pnpm lint` 无输出；`pnpm test` **23 文件 / 278 用例全绿**；`pnpm build` 成功。冒烟 `p6c` / `p4`（17 项）/ `p6` / `p6b` / `p5` / `basic` 全部通过，控制台异常 0；纸雕 / 水墨主题与阶段 2 的障碍外观截图已核对（`.screenshots/p6-paper/`、`.screenshots/p6-ink/`、`.screenshots/p6-stage2/`）。
 - **已知问题 / 待办**：① 换维落地窗剔除后，3D→2D 切点后的第一个 2D chunk 只剩末尾一两个障碍；② `basic` 冒烟要等页面加载完（默认 `--wait 3000`），`--wait 500` 下读不到画布；③ 用户的 dev 服务器（5173）需要重启才能看到本轮改动；④ 阶梯里「两道墙」类组合在真实控制器回放里暴露过两次「求解器能过、真实控制器会撞」的紧局面（3d-straight-slide、3d-drift-right），已改内容避开；以后加组合先跑 `chunkSolver.test.ts` 的回放。
@@ -98,7 +164,7 @@
 - **P6 第三段已定档**：原 `difficulty.densityStages`（1–2 → 2–3 → 3–5 → 封顶 5 组/100m）已删除，改为用户 2026-12-13 批准的密度上限（0–500m ≤6、500–1500m ≤9、1500–2500m ≤12、2500m 后封顶 13 组/100m），见 `docs/BALANCE.md` §12。
 
 **2026-12-13 用户反馈的 3 项修复（已提交并推送 `6f63431`，已审查通过）**：
-- **2D 画面偏暗**：`ThemePalette` 新增必填 `sky2d`（霓虹 `0x3350b0` / 纸雕 `0xf3ead8` / 水墨 `0xe6e1d6`），`ThemeManager` 按 2D 程度把背景从 3D 背景色 lerp 到 `sky2d`，远景层纵向缩放 `BACKDROP_SCALE_2D = 0.3`；`themeCycle.test.ts` 锁定「2D 天空色不比 3D 背景暗」。
+- **2D 画面偏暗**：`ThemePalette` 新增必填 `sky2d`（~~霓虹 `0x3350b0` /~~ 纸雕 `0xf3ead8` ~~/ 水墨 `0xe6e1d6`~~），`ThemeManager` 按 2D 程度把背景从 3D 背景色 lerp 到 `sky2d`，远景层纵向缩放 `BACKDROP_SCALE_2D = 0.3`；~~`themeCycle.test.ts`~~（现为 `themeVariant.test.ts`）锁定「2D 天空色不比 3D 背景暗」。（2026-12-17 单主题后背景恒为天空贴图，`sky2d` 仅保留给该亮度约束测试）。
 - **路侧贴脸**：`ChunkView` 路侧偏移从 5.2–12m 改为 **10–13m**（缩放 0.8–1.25），3D 下不再贴着镜头。
 - **2D 下没显示的障碍却撞上**：根因是 `CameraRig` 裁剪平面**保留侧写反**（three.js localClipping 保留 `normal·p + constant >= 0` 一侧、两平面取交集），2D 下保留了切片外、裁掉了切片内 → `low_bar` 代理、侧车道 `pillar` 代理、中道 `pillar` 真实盒都被裁掉，而近侧边柱反而可见。已把法线改为 `clipKeepMaxX = Plane((-1,0,0), centerX + limit)` / `clipKeepMinX = Plane((1,0,0), limit - centerX)`（只保留 `x ∈ [centerX − limit, centerX + limit]`），`cameraRig.test.ts` 断言同步并补保留侧语义用例。连带修复：轻障碍代理填充材质 `slowFill` 去掉 `depthWrite: false`（远景层 `transparent` 最后绘制会覆盖不写深度的面片，之前只剩白色描边）。修正后边柱在 2D 被裁掉（符合「只保留中央切片」的设计），2D 速度参照改为地面线上的车道虚线。
 **历史沿革（旧方案已并入现行设计，过期细节已清理）**：
@@ -144,12 +210,12 @@
    `p5-theme` 已于 2026-12-17 随主题收敛删除（只剩纸雕白昼，无主题切换；`--startDistance` 参数一并移除）。
    `p4` 自动加 `?startDistance=240`（仅 dev），在正式 chunk 轨道上等真实的下一次切换（60–90m 排期）：预警 → `换维 转镜 → 登场 → 无`（3D→2D 转镜 0.85s + 登场 1.30s）→ 2D 锁中道 / A/D 无效 → 切回 3D（无转镜 + 登场 1.10s）/ A/D 恢复。登场由 F1 `屏位` 校验（3D→2D 6% → 31%，2D→3D 切点 `--` → 50%）。注意：软件渲染下 canvas 与 DOM HUD 可能不是同一帧，截图里 HUD 徽章可能领先 canvas；正常 GPU 下两者同一帧更新。smoke 脚本已按 `换维 / 登场 / 屏位` 校验两种登场。
    `scripts/smoke-browser.ts` 在 F1 打开后立即执行场景脚本，`smoke-scene.png` 在场景结束后再截。
-   `p7`（P7 完整界面流程，**不加 `?god=1`、不跳过主菜单**）：`node scripts/smoke-browser.ts --scenario p7 --wait 1500 --out .screenshots/p7` —— 校验加载 → 主菜单 → 外观选择（切重锚并写存档）→ 设置（音量 42% / 关震动 / 开减少动态）→ 操作说明 → 开始 → Esc 暂停并等 0.5s 验证距离冻结 → 暂停内设置返回 → 继续 → dev-only 触发失败 → 结算 7 个字段 → R 重试 → 暂停 → 返回主菜单 → 刷新后存档恢复（16 项 checks）。旧场景（p4/p5/p6/p6b/p6c）由脚本自动加 dev-only `?skipMenu=1` 直接从开局起跑。
+   `p7`（P7 完整界面流程，**不加 `?god=1`、不跳过主菜单**）：`node scripts/smoke-browser.ts --scenario p7 --wait 1500 --out .screenshots/p7` —— 校验加载 → 主菜单（`menuNoAppearanceEntry`：不含外观选择入口）→ 设置（音量 42% / 关震动 / 开减少动态）→ 操作说明 → 开始 → Esc 暂停并等 0.5s 验证距离冻结 → 暂停内设置返回 → 继续 → dev-only 触发失败 → 结算 7 个字段 → R 重试 → 暂停 → 返回主菜单 → 刷新后存档恢复（16 项 checks；2026-12-18 单外观后已删除外观选择页步骤）。旧场景（p4/p5/p6/p6b/p6c）由脚本自动加 dev-only `?skipMenu=1` 直接从开局起跑。
 6. **Blender MCP**：Add-on 2.2.4（固定，不要升级 2.5.0）；P7 角色 GLB 已由 `art-source/blender/build_characters.py` 无头执行 Blender 5.3 生成（不依赖 MCP 常驻）；`scripts/check-assets.ts` 零依赖校验 `public/assets/models/*.glb`；规范见 `docs/ASSET_PIPELINE.md`。
 7. **坐标与车道**：`laneCenters` 按屏幕左→右为 `[+2.5, 0, -2.5]`，A = 屏幕左（x 增大）、D = 屏幕右（x 减小）。P2 浏览器实测发现原顺序会让 A 视觉上向右，已修正并由 `tests/unit/gameplay/laneSystem.test.ts` 锁定。P4 的 3D 追尾相机沿 +Z 看、屏幕右 = -X，因此该映射在 3D 继续成立；2D 正侧视下 A/D 锁定中道，不使用该映射。
 8. **P3 操作与失败镜头实现**：`RunManager` 维护速度钟（速度曲线）；`PlayerController` 推进玩家 z。**撞上横梁（`lethalHazards`）或立柱（同时是 world 实体 + hazard）立即失败**：横梁结算「撞上障碍」，立柱结算「被甩出画面」；失败后 `advanceDeathCamera` 让 `cameraLead` 按 Stumble 的减速曲线继续前移（35% / 下限 3 m/s / 保持 0.4s / 恢复 2.0s），走满 `death.maxLead = 7.5m` 后再停留 `resultsDelay` 才显示结算。跳跃：`y += v·dt − ½g·dt²`、土狼 0.12s、缓冲 0.15s；滑铲：一次性 0.6s、到时间自动站起、松开再按才会触发下一次、按住不延长；轻障碍受击由 `RunManager.applyStumble` 处理（同上曲线），**无无敌窗口**；同一个轻障碍只在进入时触发一次，速度未恢复时再次进入另一个轻障碍直接判「连续受击」失败。碰撞层与矩阵在 `src/core/collision/layers.ts`，扫掠检测在 `shapes.ts`。**P3 临时调试轨道（`debugTrack.ts` + `DebugTrackView.ts` + `?track=debug`）已在 P6 第三段删除**，正式内容一律走 chunk JSON。
-9. **F1 调试面板字段**：P3 起显示 `距离`（玩家实际 z）、`速度`（玩家前进速度；撞上实体或失败为 0）、`进度`（速度钟）、`落后`（cameraLead）、`拦截`、`世界速度`、`状态`、`脚底`、`碰撞高`、`受击`；P4 增加 `FOV`（追尾竖直 FOV）、`正交`（2D 半高）、`投影`（0 透视 / 1 正交）、`yaw / pitch`、`维度`（3D / 2D）、`混合`（视图混合，切点后直接 0 / 1）、`x`、`换维`（无 / 转镜 / 登场）、`登场`（0–100%）、`屏位`（角色屏幕横向百分比，不可见 `--`）、`切换 Xm 后 → 2D / 3D`、`预警`、`保护`；P5 增加 `chunk <id>`（当前 chunk 标识）与 `碰撞体 N`（当前碰撞体数量）；P5 第二段增加 `主题 <名称>` 与 `过渡 <0..1>`（主题过渡进度；2026-12-17 起只剩纸雕白昼，恒为 `主题 纸雕白昼 | 过渡 1.00`，字段保留以兼容脚本）；P6 第二段增加 `得分 / 金币 / 星星 / 拾取物` 与 `飞行物` 明细；P6 第三段增加 `难度 阶段 N | 上限 X 组/100m | 喘息 Ym`；P7 增加 `界面 <boot|menu|appearance|howto|settings|playing|paused|results> | 外观 <id>`。`scripts/smoke-browser.ts` 依赖这些标签解析，改动时需同步。
-10. **相机 / 速度感 / 暂停 / 键位实装顺序**：P4 起只有一台 **PerspectiveCamera**（projectionMatrix 在透视 ↔ 正交之间渐变）；3D 是角色后方 10m、高 4.2m 的追尾相机（FOV 58°，看前方 18m），2D 是 -X 方向、正交半高 6.2、角色约 31% 的侧视。换维分两段：`rotate` 转镜（3D→2D 0.85s / 2D→3D 无转镜，相机沿绕角色的圆弧转到目标姿态，投影同步过渡到终点；2D→3D 瞬时切机位，由切点闪光遮盖）+ `entrance` 登场（3D→2D 1.30s / 2D→3D 1.10s，投影已固定，只调整目标构图）。切片裁剪、3D 网格 / 2D 代理可见性与 HUD 徽章在切点原子切换（3D 关闭裁剪 ↔ 2m，裁剪中心跟随中心线），切点闪光前后 0.10s / 0.15s；风线在转镜内淡出。2D 切片用材质级 localClipping，只裁边柱与障碍（保留 `normal·p + constant >= 0` 一侧、两平面取交集）；路面顶面 / 地板侧壁 / 虚线 / 速度带 / 边轨不裁。相机不追角色横移、不做第三人称自由环绕。3D 近景风线 64 条随速度比例变化（2026-12-13 由 44 条加密；P2 最小版，P8 完整化），2D 侧视速度线 24 条（`SideSpeedLines`，随 2D 混合度淡入 / 淡出）。Esc 是最小暂停（停主循环、显示提示），P7 换成完整暂停菜单（继续 / 重新开始 / 设置 / 返回主菜单，由 StateMachine 接管）。W/S 跳跃 / 滑铲已在 P3 实装，R 在 P3 临时结算中可用（P7 换成完整结算重开）。
+9. **F1 调试面板字段**：P3 起显示 `距离`（玩家实际 z）、`速度`（玩家前进速度；撞上实体或失败为 0）、`进度`（速度钟）、`落后`（cameraLead）、`拦截`、`世界速度`、`状态`、`脚底`、`碰撞高`、`受击`；P4 增加 `FOV`（追尾竖直 FOV）、`正交`（2D 半高）、`投影`（0 透视 / 1 正交）、`yaw / pitch`、`维度`（3D / 2D）、`混合`（视图混合，切点后直接 0 / 1）、`x`、`换维`（无 / 转镜 / 登场）、`登场`（0–100%）、`屏位`（角色屏幕横向百分比，不可见 `--`）、`切换 Xm 后 → 2D / 3D`、`预警`、`保护`；P5 增加 `chunk <id>`（当前 chunk 标识）与 `碰撞体 N`（当前碰撞体数量）；P5 第二段增加 `主题 <名称>`（2026-12-17 起只剩纸雕白昼，恒为 `主题 纸雕白昼`；原 `过渡 <0..1>` 字段已于 2026-12-18 清理）；P6 第二段增加 `得分 / 金币 / 星星 / 拾取物` 与 `飞行物` 明细；P6 第三段增加 `难度 阶段 N | 上限 X 组/100m | 喘息 Ym`；P7 增加 `界面 <boot|menu|howto|settings|playing|paused|results> | 外观 <id>`（`appearance` 状态已删）。`scripts/smoke-browser.ts` 依赖这些标签解析，改动时需同步。
+10. **相机 / 速度感 / 暂停 / 键位实装顺序**：P4 起只有一台 **PerspectiveCamera**（projectionMatrix 在透视 ↔ 正交之间渐变）；3D 是角色后方 10m、高 4.2m 的追尾相机（FOV 58°，看前方 18m），2D 是 -X 方向、正交半高 6.2、角色约 31% 的侧视。换维分两段：`rotate` 转镜（3D→2D 0.85s / 2D→3D 无转镜，相机沿绕角色的圆弧转到目标姿态，投影同步过渡到终点；2D→3D 瞬时切机位，由切点闪光遮盖）+ `entrance` 登场（3D→2D 0.95s / 2D→3D 1.10s，投影已固定，只调整目标构图）。切片裁剪、3D 网格 / 2D 代理可见性与 HUD 徽章在切点原子切换（3D 关闭裁剪 ↔ 2m，裁剪中心跟随中心线），切点闪光前后 0.10s / 0.15s；风线在转镜内淡出。2D 切片用材质级 localClipping，只裁边柱与障碍（保留 `normal·p + constant >= 0` 一侧、两平面取交集）；路面顶面 / 地板侧壁 / 虚线 / 速度带 / 边轨不裁。相机不追角色横移、不做第三人称自由环绕。3D 近景风线 64 条随速度比例变化（2026-12-13 由 44 条加密；P2 最小版，P8 完整化），2D 侧视速度线 24 条（`SideSpeedLines`，随 2D 混合度淡入 / 淡出）。Esc 是最小暂停（停主循环、显示提示），P7 换成完整暂停菜单（继续 / 重新开始 / 设置 / 返回主菜单，由 StateMachine 接管）。W/S 跳跃 / 滑铲已在 P3 实装，R 在 P3 临时结算中可用（P7 换成完整结算重开）。
 
 ---
 
@@ -245,9 +311,9 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 | P2   | ✅ 已完成（已通过审查） | 自动前进、三车道、相机跟随、基础变道、Esc 暂停                                                       | 角色自动奔跑，三车道清晰，相机跟随，速度感反馈，Esc 暂停                                                       | 速度曲线、变道、相机                                             |
 | P3   | ✅ 已完成（已通过审查） | 跳跃/二段跳/一次性滑铲、低梁与立柱致命、失败慢镜头、轻障碍减速、连续受击、坠落/被甩出画面/撞障碍失败 | 能跳、滑、变道；撞低梁 / 立柱直接失败并慢镜头甩出画面、撞轻障碍掉速；掉下地面结算                              | 跳跃/二段跳、受击曲线、低梁/立柱致命、失败慢镜头、连续受击、失败 |
 | P4   | ✅ 已完成（已通过审查） | 自动维度切换、追尾 3D ↔ 正交侧视 2D、两段式换维、2D 锁中道、体素房间构图                            | 3D 追尾与 2D 正交侧视之间两段式换维（转镜 → 登场）+ 3D→2D 左边缘登场 / 2D→3D 下缘追上；体素墙 / 棋盘地板填满画面 | 维度导演、输入约束、速度连续、两段式换维阶段 / 相机         |
-| P5   | ✅ 已完成（已通过审查） | Chunk 系统、回收、直线/缓弯赛道、三种风格场景                                                        | 无尽赛道（直线+缓弯）+ 三主题循环，路侧不再空场                                                                | chunk 校验、拼接、曲线连续性、回收                               |
-| P6   | 🟡 已提交（`94a6bd4`，未推送），用户已审核通过 | 障碍、飞行物、金币、星星、计分、难度导演                                                             | 完整玩法循环                                                                                                   | 计分、飞行物预警、难度、障碍行为                                 |
-| P7   | 🟡 已落码（未提交），等用户审查 | 主菜单、外观选择、HUD、结算、设置、存档                                                              | 完整游戏流程与界面                                                                                             | 存档读写/迁移、外观参数一致性                                    |
+| P5   | ✅ 已完成（已通过审查） | Chunk 系统、回收、直线/缓弯赛道、纸雕白昼场景（原三主题已删）                                        | 无尽赛道（直线+缓弯）+ 纸雕白昼路侧 / 前景 / 5 层远景                                                            | chunk 校验、拼接、曲线连续性、回收                               |
+| P6   | ✅ 已完成（已提交并推送） | 障碍、飞行物、金币、星星、计分、难度导演                                                             | 完整玩法循环                                                                                                   | 计分、飞行物预警、难度、障碍行为                                 |
+| P7   | ✅ 已完成并推送（`ce88433`，随 `094a7a5` 推送） | 主菜单、HUD、结算、设置、暂停、存档、唯一外观棱镜（原外观选择已移除）                              | 完整游戏流程与界面                                                                                             | 存档读写/迁移、状态机、外观参数一致性                            |
 | P8   | ⬜ 未开始               | 音效、视觉润色、性能、完整自测与文档                                                                 | 可交付版本 + 全套文档                                                                                          | headless 3000m 模拟、性能断言                                    |
 
 ---
@@ -466,7 +532,7 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 **分两段交付与审查**（用户 2026-12-13 确认）：
 - **第一段（已提交并推送 `138f29b`）**：chunk 数据管线 + `ChunkSpawner`（含换维排期与安全扫描）+ 中心线缓弯 + 占位外观。
-- **第二段（已提交并推送 `6f63431`）**：`ThemeManager` 三主题、路侧元素、远景层、赛道表面细节、2D / 3D 障碍双风格。
+- **第二段（已提交并推送 `6f63431`）**：`ThemeManager` 三主题（现仅纸雕白昼）、路侧元素、远景层、赛道表面细节、2D / 3D 障碍双风格。
 - **换维安全 + 速度感一轮（已提交并推送 `6f63431`）**：换维安全改为构造保证（安全扫描删除）、提速 11 m/s、2D 视野放宽、速度感（新增 `SideSpeedLines` + 路面参照加密）；同批含用户反馈 3 项修复与「障碍密度提高」。
 
 **做（第一段，均已完成）**
@@ -485,10 +551,10 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 **做（第二段，均已完成）**
 
-- [x] `ThemeManager`：霓虹折纸（0–800m）→ 纸雕白昼（800–1600m）→ 水墨宣纸（1600–2400m）→ 循环；0.5s 色彩过渡；**材质语言与轮廓结构各不相同**（霓虹折纸 = 发光折面 / 阶梯楼群，纸雕白昼 = 受光纸雕 / 正弦纸山，水墨宣纸 = 顶点色墨石竹林 / 尖峰剪影）。
-- [x] **路侧场景与远景层**：每个主题 3 类程序化路侧元素，**沿 chunk 中心线 / 路径法向摆放**（绝对 z 每 10m 一槽、左右各一、偏移 10–13m），随 chunk 生成与回收；远景 2–3 层剪影按 `parallax` 系数制造视差与速度感。
+- [x] ~~`ThemeManager`：霓虹折纸（0–800m）→ 纸雕白昼（800–1600m）→ 水墨宣纸（1600–2400m）→ 循环；0.5s 色彩过渡；材质语言与轮廓结构各不相同~~ **【已废弃：2026-12-17 主题收敛为唯一「纸雕白昼」，主题切换 / 过渡 / 另两套主题全部删除】**
+- [x] **路侧场景与远景层**：每个主题 3 类程序化路侧元素，**沿 chunk 中心线 / 路径法向摆放**（绝对 z 每 10m 一槽、左右各一、偏移 10–13m），随 chunk 生成与回收；远景 2–3 层剪影按 `parallax` 系数制造视差与速度感。（现为纸雕白昼 10 类路侧 + 4 类前景 + 5 层远景，见顶部 2026-12-18 记录）
 - [x] **路侧元素只属于表现层**：不进入碰撞层、不挂裁剪平面；**2D 模式下整体隐藏**（比原计划「靠裁剪平面自然裁掉」更彻底：侧车道装饰完全不参与 2D 画面）；2D 相机在 -X 侧，只看得到 +X 侧远景。
-- [x] **赛道表面细节**：按主题做程序化 `DataTexture`（折纸折痕、纸雕拼贴接缝、水墨晕染），贴地 overlay ribbon；车道虚线 / 速度带的 `polygonOffset` 更靠前，保持最高对比度。
+- [x] **赛道表面细节**：按主题做程序化 `DataTexture`（折纸折痕、纸雕拼贴接缝、水墨晕染），贴地 overlay ribbon；车道虚线 / 速度带的 `polygonOffset` 更靠前，保持最高对比度。（现仅保留纸雕拼贴纸贴图）
 - [x] **障碍双风格**：3D 维度 = 体积感材质 + 自发光；2D 维度 = 扁平纸片 + 白色描边 + 另一套调色板。
 
 **不做**：全部障碍类型（P5 只放少量占位障碍验证管线）、飞行物、计分。
@@ -506,8 +572,8 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 **验收（自测）——第二段（已完成）**
 
-- [x] 三主题在 0 / 800 / 1600 / 2400m 切换并循环；材质与轮廓明显不同。（`themeCycle.test.ts`；smoke `p5-theme` 700m 霓虹折纸 → 纸雕白昼、1500m 纸雕白昼 → 水墨宣纸，过渡中间值与完成态均采到）
-- [x] 三个主题下画面都不再是纯色空场：有路侧元素 + 远景层 + 赛道表面细节；跑动时环境有变化（视差 / 回收），且不遮挡车道线与障碍。（smoke `p5-theme`：三角面 7.6k–11.5k；截图核对三个主题）
+- [x] ~~三主题在 0 / 800 / 1600 / 2400m 切换并循环；材质与轮廓明显不同。（`themeCycle.test.ts`；smoke `p5-theme` …）~~ **【已废弃：2026-12-17 单主题化，`themeCycle.test.ts` → `themeVariant.test.ts`，`p5-theme` 删除】**
+- [x] ~~三个主题下画面都不再是纯色空场…~~ **【已废弃：现仅纸雕白昼单主题（10 类路侧 + 4 类前景 + 5 层远景 + 拼贴路面）】**
 - [x] 2D chunk 与 3D chunk 使用不同的障碍调色板与布局逻辑（不是换皮）。（`obstacleDimension.test.ts`：调色板逐键不同；2D 扁平材质 + 描边、3D 体积感材质无描边；2D 池全部直线、3D 池含缓弯与车道选择式障碍）
 
 **验收（自测）——用户反馈 3 项修复（已完成）**
@@ -535,11 +601,11 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 - [x] 冒烟：`p5` / `p4` / `basic` / `p3` / `p3-pillar` 全部 checks 为 true、`exceptions: []`；`smoke-throttle --rate 6` 无异常；2D 连续截图 `.screenshots/density-2d/`（2D 视野内可见前方 2 个障碍）。
 - [x] 玩法规则未变：`clearanceAfterJump` / `clearanceAfterSlide` 未改（11 m/s 下腾空约 8.4m、滑铲约 6.6m，再压会连不上动作）。
 
-**单测**：`chunkValidator.test.ts`、`chunkSpawner.test.ts`（含曲线斜率连续性 / C1 衔接，原计划的 `chunkStitching.test.ts` 并入）、`centerline.test.ts`；`switchSafety.test.ts` 改为纯函数模块测试（窗长 / 进场段长度 / 区间相交 / 落地窗内障碍剔除，与生成器共用判定）；`cameraRig.test.ts` 新增中心线、3D 关闭裁剪与**裁剪保留侧**用例；第二段新增 `themeCycle.test.ts`（含 2D 天空亮度）与 `obstacleDimension.test.ts`（含轻障碍 2D 不依赖车道）。
+**单测**：`chunkValidator.test.ts`、`chunkSpawner.test.ts`（含曲线斜率连续性 / C1 衔接，原计划的 `chunkStitching.test.ts` 并入）、`centerline.test.ts`；`switchSafety.test.ts` 改为纯函数模块测试（窗长 / 进场段长度 / 区间相交 / 落地窗内障碍剔除，与生成器共用判定）；`cameraRig.test.ts` 新增中心线、3D 关闭裁剪与**裁剪保留侧**用例；第二段新增 `themeCycle.test.ts`（现为 `themeVariant.test.ts`，含 2D 天空亮度约束）与 `obstacleDimension.test.ts`（含轻障碍 2D 不依赖车道）。
 
 **审查要点（第一段）**：chunk JSON 是否易读易改、赛道连续性与弯道手感、占位外观是否足以验证管线、换维排期并入 `ChunkSpawner` 后的切点选择、调度视距约 190m 是否合适。
 
-**审查要点（第二段）**：三个主题的材质语言与轮廓是否一眼能分开；路侧偏移 10–13m 是否合适（3D 下不再贴脸）；2D 下路侧整体隐藏、只留 +X 侧远景是否合适；远景视差系数（0.15–0.5：越远的层越小）与 240m 周期是否够；路面细节与虚线 / 危险提示的对比度；2D 障碍描边是否够醒目。
+**审查要点（第二段，历史记录：原三主题方案已废弃，现仅纸雕白昼单主题）**：三个主题的材质语言与轮廓是否一眼能分开；路侧偏移 10–13m 是否合适（3D 下不再贴脸）；2D 下路侧整体隐藏、只留 +X 侧远景是否合适；远景视差系数（0.15–0.5：越远的层越小）与 240m 周期是否够；路面细节与虚线 / 危险提示的对比度；2D 障碍描边是否够醒目。
 
 **审查要点（3 项修复）**：2D 天空色与远景缩放后的观感；路侧 10–13m 后的疏密；2D 下障碍可见性（代理 + 描边）与边柱被裁掉后速度参照改为车道虚线是否可以接受。
 
@@ -568,7 +634,7 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 - [x] 拾取物：金币（+10 × 倍率，直线/弧线/车道引导线）、星星（+50 × 倍率；每 5 颗倍率 +0.5，最高 5.0×）。程序化生成（用户 2026-12-14 选择），不写进 chunk JSON。
 - [x] `ScoreManager`（纯类，可单测）：距离分 1 分/m × 倍率；总分只增不减。
 - [x] `DifficultyDirector`：按距离返回难度阶段与障碍密度上限（速度不变）；每 500m 至少一段喘息段。**密度按已批准密度重新定档**（用户 2026-12-13：0–500m ≤6、500–1500m ≤9、1500–2500m ≤12、2500m 后封顶 13 组/100m；原「1–2 → 2–3 → 3–5 → 封顶 5 组/100m」作废）。落地方式（用户 2026-12-14 重做后选定）：内容阶梯（chunk JSON 每个障碍标 `stage`，阶段 s 只放出 `stage ≤ s` 的障碍）+ 严格滑窗兜底。
-- [x] 主题专属变体：同一障碍类型在不同主题下的外观与参数变体（不新增判定类型）；范围 = 外观 + 少量参数（激光周期、崩塌平台长度）（用户 2026-12-13 确认；2026-12-14 选定「外观 + 参数都做」）。
+- [x] 主题专属变体：同一障碍类型在不同主题下的外观与参数变体（不新增判定类型）；范围 = 外观 + 少量参数（激光周期、崩塌平台长度）（用户 2026-12-13 确认；2026-12-14 选定「外观 + 参数都做」；**2026-12-17 起只有纸雕白昼一套：激光 3.0s / 崩塌 7.2m**）。
 - [x] 喘息段：35m 无障碍直线，排在 500m 整数倍之后最近的 chunk 边界（500、1000、1500m…）；起点段算第 0 段。
 - [x] 删除 P3 临时调试轨道（`debugTrack.ts` / `DebugTrackView.ts` / `?track=debug` / `ChunkSpawner` 空轨模式）与冒烟场景 p3 / p3-pillar / p4-2d；p4 改跑正式轨道；新增冒烟场景 p6c。
 - [x] 障碍参数分两类，避免以后放错地方：**可变参数**作为 chunk JSON 字段（数据驱动），默认值以附录 A 为准——`saw`（`pivotHeight` 4.2 / `armLength` 3.2 / **`amplitudeDeg` 45** / `period` 2.4 / `bladeRadius` 0.35）、`moving_block`（`variant: low | high`，`high` 为下沿 1.1m 的悬空块，**不新增类型**）；**需求写死的固定值**放 `config.ts`——`jump_pad` 弹射高度 4m（附录 A17）、`crumble` 0.6s 坠落 / 3s 恢复（附录 A17）。
@@ -584,7 +650,7 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 - [x] 同一障碍只触发一次（含摆锤锯等动态障碍）；速度未恢复时再次命中轻障碍 → 连续受击失败（P3 已实装，P6 第一段补上动态障碍的按 id 判定）。
 - [x] 金币 / 星星 / 距离计分正确；每 5 星倍率 +0.5，最高 5.0×；撞击不扣分、不清倍率。
 - [x] 障碍密度不超过重新定档的上限，2500m 后不再增加；后期靠组合复杂度提升（`difficulty.test.ts`：多种子 0–3500m 上任意 100m 窗口不超上限、曲线逐阶段上升且至少用上上限的六成；实测曲线 4.2 / 6.7 / 7.7 / 8.7 与「实际密度低于上限的结构性原因」见 `docs/BALANCE.md` §12.3）。
-- [x] 任何 chunk 都不存在必死组合（规则校验 + 无头求解 / 真实控制器回放双重验证；抽稀后的 chunk 与三套主题变体也逐个求解）。
+- [x] 任何 chunk 都不存在必死组合（规则校验 + 无头求解 / 真实控制器回放双重验证；抽稀后的 chunk 与纸雕白昼主题变体也逐个求解）。
 
 **单测**：`obstacles.test.ts`、`chunkSolver.test.ts`（第一段）；`score.test.ts`、`projectiles.test.ts`、`pickups.test.ts`、`projectileView.test.ts`（第二段）；`difficulty.test.ts`（第三段）；`chunkView.test.ts`（2026-12-17 槽位复用修复）。
 
@@ -592,41 +658,41 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 **审查要点（第二段）**：飞行物预警是否一眼能看懂（3D 与弹体同高的红色激光射线 + 红点 / 落点圈；2D 切片内侧面的红色条带 + 独立红线 + 红点，射到角色身上）、1.4s 预警够不够反应、三种躲法是否顺手、飞行物与固定障碍的间距是否合理、金币 / 星星的排法是否在引导正确的动作（弧线引导起跳、滑铲线引导滑铲、变道线引导变道）、HUD 总分 / 倍率 / 计数的位置与可读性。
 
-**审查要点（第三段）**：前 500m 是否明显更简单（只出立柱 / 护栏杆 / 地刺 / 细铁架 / 低梁 / 断崖，3 个一组）、500m 之后新类型（激光 / 移动块 / 相位墙 / 弹跳板 / 崩塌）和 1500m 之后摆锤锯的出现节奏、阶段 2 / 3 的「留一格的两道墙」是否看得清留的是哪一格、连续变道是否来得及、喘息段（35m 无障碍）出现的位置是否自然、三个主题的障碍配色是否都读得出来（纸雕 / 水墨的 2D 代理是否仍是深色填充 + 白描边）、纸雕 3.0s / 水墨 2.0s 的激光与 7.2m / 7.8m 的崩塌平台手感差异、**实测密度 4.2 / 6.7 / 7.7 / 8.7（上限 6 / 9 / 12 / 13）是否可接受**（要更密就得加到每 chunk 10–12 个或拉长换维间隔）。
+**审查要点（第三段，历史记录）**：前 500m 是否明显更简单（只出立柱 / 护栏杆 / 地刺 / 细铁架 / 低梁 / 断崖，3 个一组）、500m 之后新类型（激光 / 移动块 / 相位墙 / 弹跳板 / 崩塌）和 1500m 之后摆锤锯的出现节奏、阶段 2 / 3 的「留一格的两道墙」是否看得清留的是哪一格、连续变道是否来得及、喘息段（35m 无障碍）出现的位置是否自然、~~三个主题的障碍配色是否都读得出来（纸雕 / 水墨的 2D 代理是否仍是深色填充 + 白描边）、纸雕 3.0s / 水墨 2.0s 的激光与 7.2m / 7.8m 的崩塌平台手感差异~~（现仅纸雕白昼单主题：激光 3.0s / 崩塌 7.2m，2D 代理深色填充 + 白描边）、**实测密度 4.2 / 6.7 / 7.7 / 8.7（上限 6 / 9 / 12 / 13）是否可接受**（要更密就得加到每 chunk 10–12 个或拉长换维间隔）。
 
 ---
 
-### P7 主菜单、外观选择、HUD、结算、设置、存档
+### P7 主菜单、HUD、结算、设置、存档（原「外观选择」已随单外观移除）
 
 **目标**：完整游戏流程与界面。
 
 **做**
 
-- `StateMachine`：Boot → Menu → Appearance → Playing → Paused → Results。
-- 界面：加载页、主菜单（开始跑 / 外观选择 / 操作说明 / 设置）、外观选择（三张皮肤卡，展示外形、配色、出场动画，**不显示数值条**）、操作说明、设置（主音量 / 屏幕震动 / 减少动态效果）、暂停（P2 已有 Esc 最小暂停，P7 接入 StateMachine 并补齐 继续 / 重开 / 设置 / 返回主菜单）、结算（本轮距离、金币、星星、最高倍率、总分、历史最高分、历史最远距离；重试 / 主菜单）。
+- `StateMachine`：Boot → Menu → HowTo / Settings → Playing → Paused → Results（2026-12-18 单外观后移除 `Appearance` 状态）。
+- 界面：加载页、主菜单（开始跑 / 操作说明 / 设置）、操作说明、设置（主音量 / 屏幕震动 / 减少动态效果）、暂停（P2 已有 Esc 最小暂停，P7 接入 StateMachine 并补齐 继续 / 重开 / 设置 / 返回主菜单）、结算（本轮距离、金币、星星、最高倍率、总分、历史最高分、历史最远距离；重试 / 主菜单）。~~外观选择（三张皮肤卡，展示外形、配色、出场动画，不显示数值条）~~ **已于 2026-12-18 删除**。
 - HUD 全字段：顶部中央总分、左上距离、右上倍率、左下金币/星星、底部中央维度徽章 + 下次切换倒计时 + 速度。
-- `SaveStore`：localStorage `dimension-parkour.save.v1`（历史最高分、历史最远距离、累计金币、外观选择、设置）；版本不匹配时安全迁移或重置，绝不崩溃。
-- 三个外观：棱镜（Prism）/ 重锚（Anchor）/ 幽狐（Wisp），共用同一套控制器与碰撞体；GLB 走 `AssetLoader`（GLTFLoader + `SkeletonUtils.clone`），加载失败用程序化角色兜底。
-- `appearances.json` 数据驱动外观。
-- 外观**全部默认解锁**，累计金币仅用于展示（附录 A8）；外观选择界面不显示任何数值条。
+- `SaveStore`：localStorage `dimension-parkour.save.v1`（历史最高分、历史最远距离、累计金币、外观、设置）；版本不匹配时安全迁移或重置，绝不崩溃。
+- 外观：2026-12-18 起只保留棱镜（Prism）；原重锚（Anchor）/ 幽狐（Wisp）已删除，GLB 走 `AssetLoader`（GLTFLoader + `SkeletonUtils.clone`），加载失败用程序化角色兜底。
+- `appearances.json` 数据驱动外观（现只含配色与模型路径）。
+- 累计金币仅用于展示（附录 A8）；唯一外观棱镜默认解锁，主菜单摘要展示「当前外观 棱镜 · Prism」。
 - `docs/ASSET_PIPELINE.md` 初稿：Blender 建模 / 绑定 / 导出流程、`.glb` 入包规范（1 unit = 1m、原点在脚底、面朝 +Z、不导出 root motion）、素材来源与许可登记表。
 
 **不做**：音效、后期特效、性能优化。
 
-**验收（自测）——2026-12-17 已全部自测通过，等待用户审查**
+**验收（自测）——2026-12-17 已全部自测通过，等待用户审查（2026-12-18 已按单外观更新）**
 
-- [x] 加载页 → 主菜单 → 开始跑 → 暂停 → 结算 → 重开 / 主菜单，流程闭环无卡死。（冒烟 `--scenario p7`：`stateCoverage` = menu / appearance / settings / howto / playing / paused / results 全经过，16 项 checks 全 true，控制台异常 0）
+- [x] 加载页 → 主菜单 → 开始跑 → 暂停 → 结算 → 重开 / 主菜单，流程闭环无卡死。（冒烟 `--scenario p7`：`stateCoverage` = menu / settings / howto / playing / paused / results 全经过，16 项 checks 全 true（含 `menuNoAppearanceEntry`）、控制台异常 0）
 - [x] 暂停时速度与计时停止；Esc 继续。（`pauseFreezesWorld`：暂停后等 0.5s 距离差 < 0.05m；`pauseVisible`；暂停内打开设置显示「返回暂停菜单」）
 - [x] 结算字段齐全；R 在结算界面重开本轮。（`resultsFieldsComplete`：本轮距离 / 总分 / 金币 / 星星 / 最高倍率 / 历史最高分 / 历史最远距离；`retryResetsDistance`）
-- [x] 刷新后历史最高分 / 最远距离 / 累计金币 / 外观 / 设置全部恢复。（`saveHasAllKeys` + `reloadRestores`：外观 anchor、音量 0.42、震动关、减少动态开）
+- [x] 刷新后历史最高分 / 最远距离 / 累计金币 / 外观 / 设置全部恢复。（`saveHasAllKeys` + `reloadRestores`：外观 prism、音量 0.42、震动关、减少动态开）
 - [x] 存档版本不匹配时安全迁移或重置，不崩溃。（`save.test.ts` 10 用例：损坏 JSON / 字段非法 / v0 迁移 / 未知版本重置 / 存储抛错 / null storage）
-- [x] 三个角色碰撞体、速度、跳跃、二段跳、滑铲、变道完全一致（单测断言共用同一份 config）。（`appearanceParity.test.ts` 7 用例：CONFIG 共用 + 180 步真实控制器轨迹逐位一致）
+- [x] 唯一外观棱镜的碰撞体、速度、跳跃、二段跳、滑铲、变道与其他表现严格分离（单测断言共用同一份 config）。（`appearanceParity.test.ts` 6 用例：字段固定 / 旧 id 回退 / 单外观目录 / 程序化模型 / 180 步真实控制器轨迹逐位一致）
 - [x] 全部界面文案为中文。（唯一来源 `src/ui/texts.ts`；外观中文名 / 英文代号来自 `appearances.json`）
-- 质量门：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **27 文件 / 307 用例全绿**；`pnpm build` 成功；`node scripts/check-assets.ts` 三个 GLB 全通过；冒烟 `p7` / `basic` / `p4`（17 项）/ `p6` / `p6b` / `p6c` 全部通过、无异常。
+- 质量门：`pnpm typecheck` / `pnpm lint` 干净；`pnpm test` **27 文件 / 303 用例全绿**；`pnpm build` 成功；`node scripts/check-assets.ts` 1 个 GLB（prism）通过；冒烟 `p7` / `basic` / `p4` / `p5` / `p6` / `p6b` / `p6c` 全部通过、无异常。
 
 **单测**：`save.test.ts`（读写、损坏数据、版本迁移）、`appearanceParity.test.ts`、`stateMachine.test.ts`。
 
-**审查要点**：界面布局与文案、外观选择展示效果、存档行为。
+**审查要点**：界面布局与文案、存档行为。
 
 **补充（2026-12-17 落码）**：
 - 状态机与界面显隐规则见 `docs/TECH_DESIGN.md` §3.3–§3.5，存档字段见 `docs/BALANCE.md` §13，资产规范与流程见 `docs/ASSET_PIPELINE.md`。
@@ -641,7 +707,7 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 
 **做**
 
-- `AudioManager`：WebAudio 合成 15 种音效（按钮、跳跃、二段跳、落地、滑铲、变道、切换 2D/3D、金币、星星、受击、速度恢复、导弹预警、陨石预警、失败、主题切换）；首次用户交互后初始化 AudioContext；受击与速度恢复音效区分；暂停 / 切后台时挂起或静音，恢复后继续。
+- `AudioManager`：WebAudio 合成 15 种音效（按钮、跳跃、二段跳、落地、滑铲、变道、切换 2D/3D、金币、星星、受击、速度恢复、导弹预警、陨石预警、失败、主题切换——注：主题已单主题化，末项可改为换维 / 喘息提示音）；首次用户交互后初始化 AudioContext；受击与速度恢复音效区分；暂停 / 切后台时挂起或静音，恢复后继续。
 - 程序化动画：跳跃拉伸 1.08、落地压缩 0.88、跑动左右摆动 3°、滑铲前倾压低。
 - 受击反馈：闪白 / 红色轮廓闪烁 0.25s、镜头轻震、HUD 速度条下降后回弹。
 - 速度感完整化：在近景风线基础上，增加风线密度 / 长度、动态模糊与速度音效，让恒定 11 m/s（2026-12-13 起；此前为 10 m/s）的速度感在听感与画面同时可辨。
@@ -674,12 +740,12 @@ pnpm -v        # 11.20.0（最新为 12.26.0，可选升级）
 | A4   | 飞行物 1.2s 预警与 35–45m / 20–28 m/s 冲突 | 预警先行 + 弹速自适应：生成距离 = `clamp((弹速 + 玩家速度) × 1.2, 35, 45)`，超出 45m 时把弹速压回 20–23.5 m/s（仍在 20–28 区间内），保证 ≥1.2s 预警                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | **已确认**           |
 | A5   | `saw` / `moving_block` 具体几何            | **saw**：摆动平面为**沿前进方向的 Z-Y 平面**（2D 侧视里表现为屏幕左右摆动），支点高 4.2m、臂长 3.2m、**摆幅 ±45°**、周期 2.4s、**锯片半径 0.35m**（以上全部作为 chunk JSON 字段写入 `docs/CHUNK_FORMAT.md`；锯片最低点 0.65m，不扫地面）；2D 解法 = **等锯片摆到左右高点时滑铲通过**（站姿无法通过）；3D 解法 = 变道离开中道避开摆动平面，或看节奏滑铲。**moving_block**：默认 1.1m 实体块（可跳）；`moving_block_high` 为**下沿 1.1m 的悬空块**（只能滑铲），作为 `moving_block` 的 `variant`，**不新增第 11 种类型**。**2026-12-13 定案：摆幅 ±50° → ±45°**（用户确认）——±50° 时锯片在高点下沿 1.793m，只比站立高度 1.8m 低 7mm，等于站立也能过，与「站姿无法通过」矛盾；±45° 时高点下沿 1.587m（站立余量 0.21m、滑铲余量 0.69m），最低点 0.65m，最高点 2.287m（二段跳 3.80m 可越过，作为与相位无关的兜底解法）；判定盒取圆盘内接正方形；数值与校验规则记录在 `docs/BALANCE.md` §9 | **已确认**           |
 | A6   | `low_bar` / `laser_gate` 高度              | low_bar 梁下沿 `y = 1.0m`（净高 1.0m）；laser_gate 光束位于 `y ∈ [1.0, 1.2]`，滑铲（0.9m）可通过                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | 默认                 |
-| A7   | 「主题专属障碍」                           | 同一障碍类型在不同主题下的外观与参数变体（如激光周期、崩塌平台长度），**不新增判定类型**，以免与第 7 节类型表冲突                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | 默认                 |
-| A8   | 外观是否需要解锁                           | 三个外观**默认全部解锁**，累计金币仅用于展示                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | **已确认**           |
+| A7   | 「主题专属障碍」                           | 同一障碍类型的外观与参数变体，**不新增判定类型**；2026-12-17 起只有「纸雕白昼」一套参数（周期激光 3.0s / 崩塌平台 7.2m）                                                                                                                                                                                                                                                                                                                                                                                               | 默认（现单主题）     |
+| A8   | 外观是否需要解锁                           | 2026-12-18 起只保留唯一外观「棱镜 · Prism」（默认解锁，原重锚 / 幽狐已删），累计金币仅用于展示                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | **已确认**           |
 | A9   | 单 HTML 兜底                               | **不产出单 HTML**；按 **Vite 静态站点**交付，部署到你自己的云服务器（`base: './'`，可直接放到任意子路径）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | **已确认**           |
 | A10  | `game-asset-forge`                         | 该工具是**其他工作区的 skill**，本项目**不使用**；`docs/ASSET_PIPELINE.md` 只覆盖 Blender 与外部素材，不留占位                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | **已关闭**           |
 | A11  | 依赖版本                                   | 见附录 C：**Node v26.14.0 LTS** + 全最新依赖，TypeScript 固定 `~6.0.3`（TS 7 与 typescript-eslint 不兼容）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | **已确认**           |
-| A12  | 2D 投影 / 切片                             | 2D 下 A/B/C 三车道的横向障碍都投影到中央道：`DebugTrack.setProjected2d` 把 x 归中、宽度取车道宽，碰撞与显示共用；路面装饰用材质级 localClipping 保留 `x ∈ [-2, 2]`，体素墙 / 棋盘地面 / 低栏不裁                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | 默认                 |
+| A12  | 2D 投影 / 切片                             | 2D 下 A/B/C 三车道的横向障碍都投影到中央道（碰撞与显示共用）；路面装饰用材质级 localClipping 保留 `x ∈ [-2, 2]`（体素墙 / 棋盘地面 / 低栏已被 P5 `ChunkView` + 纸雕白昼场景取代）                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | 默认                 |
 | A13  | 2D 正交视野大小                            | 需求只给了相机位置与朝向，未给视野；P4 第三次复审取 3D 追尾 `FOV 52° / 后方 10m / 高 4.2m`、2D `ortho 5.3 / 距离 16 / lookAhead 3.6`（角色约 32%、地面约 22%）；**2026-12-13 放宽为 3D 追尾 `FOV 58°`、2D `ortho 6.2 / 距离 16 / lookAhead 4.2`**（角色约 31%、屏高约 14.5%、地面约 26%，16:9 下前方可视约 15.2m），记录到 `docs/BALANCE.md` §4 | P4 取值，2026-12-13 放宽（已随 `6f63431` 审查通过） |
 | A14  | 「每 350–500m」的基准                      | 已被用户 2026-12-09 改为 **每 60–90m**（20m 边界下实际 60/80/100m）；指距上一次切换的距离，切换点吸附到下一个 chunk 边界                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | 已改                 |
 | A15  | 失败判定阈值                               | 脚下无地面且 `y < -1.5m` 判定坠落失败，随后 1 秒内进入结算                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 默认                 |

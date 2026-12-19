@@ -331,6 +331,8 @@ export function generatePickups(chunk: ChunkRuntime): Pickup[] {
 export class PickupManager {
   private readonly byChunk = new Map<number, readonly Pickup[]>();
   private list: readonly Pickup[] = [];
+  /** 上次同步时的 chunk 集合版本（App 每个逻辑步都会调 sync；版本未变则直接跳过，避免逐帧分配） */
+  private syncedRevision: number | null = null;
 
   constructor(private readonly callbacks: PickupCallbacks = {}) {}
 
@@ -339,8 +341,15 @@ export class PickupManager {
     return this.list;
   }
 
-  /** chunk 集合变化时调用：为新 chunk 生成拾取物，丢弃已回收 chunk 的 */
-  sync(chunks: readonly ChunkRuntime[]): void {
+  /**
+   * chunk 集合变化时调用：为新 chunk 生成拾取物，丢弃已回收 chunk 的。
+   * 传入 `revision`（ChunkSpawner.revision）后，版本未变直接返回。
+   */
+  sync(chunks: readonly ChunkRuntime[], revision?: number): void {
+    if (revision !== undefined) {
+      if (revision === this.syncedRevision) return;
+      this.syncedRevision = revision;
+    }
     const alive = new Set<number>();
     for (const chunk of chunks) {
       alive.add(chunk.index);
@@ -368,5 +377,6 @@ export class PickupManager {
   reset(): void {
     this.byChunk.clear();
     this.list = [];
+    this.syncedRevision = null;
   }
 }

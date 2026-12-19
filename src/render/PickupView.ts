@@ -111,8 +111,9 @@ export class PickupView {
       }
     }
     this.coins.count = coins;
-    this.coins.instanceMatrix.needsUpdate = true;
     this.stars.count = stars;
-    this.stars.instanceMatrix.needsUpdate = true;
+    // 没有拾取物时不重传实例矩阵（每帧上传 512 × 16 float 会白白占用带宽）
+    if (coins > 0) this.coins.instanceMatrix.needsUpdate = true;
+    if (stars > 0) this.stars.instanceMatrix.needsUpdate = true;
   }
 }

@@ -81,11 +81,6 @@ export class ThemeManager {
     return this.theme.label;
   }
 
-  /** 主题过渡进度：单主题恒为 1（调试面板字段保持兼容） */
-  get blend(): number {
-    return 1;
-  }
-
   /** 重开 / 起步：调色板与天空是静态的，这里只需重新应用一次（保留参数以兼容调用方） */
   reset(_distance = 0): void {
     this.applyStatic();

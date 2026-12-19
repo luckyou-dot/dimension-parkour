@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CONFIG } from '../app/config';
-import { clamp } from '../core/math';
+import { clamp, clamp01 } from '../core/math';
 import type { AppearanceDefinition } from '../gameplay/appearanceCatalog';
 import { BlobShadow } from './BlobShadow';
 
@@ -17,10 +17,239 @@ export interface PlayerViewState {
   readonly hurtFlashRemaining: number;
 }
 
+type MaterialRole = 'primary' | 'secondary' | 'core' | 'wing' | 'other';
+
 interface TrackedMaterial {
   readonly material: THREE.MeshStandardMaterial;
+  readonly role: MaterialRole;
   readonly baseEmissive: THREE.Color;
   readonly baseIntensity: number;
+  /** 菲涅尔轮廓光强度（每帧按呼吸 / 受击状态改写） */
+  readonly rimStrength: { value: number };
+  readonly baseRim: number;
+}
+
+/** 角色关节节点（GLB / 程序化模型同名；setCharacter 时按节点名重新挂成骨骼层级） */
+interface CharacterRig {
+  torso: THREE.Object3D | null;
+  head: THREE.Object3D | null;
+  armL: THREE.Object3D | null;
+  armR: THREE.Object3D | null;
+  forearmL: THREE.Object3D | null;
+  forearmR: THREE.Object3D | null;
+  legL: THREE.Object3D | null;
+  legR: THREE.Object3D | null;
+  shinL: THREE.Object3D | null;
+  shinR: THREE.Object3D | null;
+  footL: THREE.Object3D | null;
+  footR: THREE.Object3D | null;
+}
+
+/** 每帧的关节目标角（弧度）：x 为主摆动轴、y 为扭转、z 为侧倾 / 外展 */
+interface Pose {
+  torsoX: number;
+  torsoY: number;
+  torsoZ: number;
+  headX: number;
+  headY: number;
+  headZ: number;
+  armLX: number;
+  armLZ: number;
+  armRX: number;
+  armRZ: number;
+  foreLX: number;
+  foreRX: number;
+  thighLX: number;
+  thighLZ: number;
+  thighRX: number;
+  thighRZ: number;
+  shinLX: number;
+  shinRX: number;
+  footLX: number;
+  footRX: number;
+}
+
+function emptyPose(): Pose {
+  return {
+    torsoX: 0,
+    torsoY: 0,
+    torsoZ: 0,
+    headX: 0,
+    headY: 0,
+    headZ: 0,
+    armLX: 0,
+    armLZ: 0,
+    armRX: 0,
+    armRZ: 0,
+    foreLX: 0,
+    foreRX: 0,
+    thighLX: 0,
+    thighLZ: 0,
+    thighRX: 0,
+    thighRZ: 0,
+    shinLX: 0,
+    shinRX: 0,
+    footLX: 0,
+    footRX: 0,
+  };
+}
+
+/** 把累积步态相位折算到单腿周期 u ∈ [0,1) */
+function runCyclePhase(runPhase: number): number {
+  const u = runPhase / (Math.PI * 2);
+  return u - Math.floor(u);
+}
+
+/** 周期关键帧：`[周期相位 u, 值]`（u 递增，首尾自动环绕） */
+type CycleKey = readonly [number, number];
+
+/**
+ * 周期三次 Hermite 采样：按相位排序的关键帧在 u ∈ [0,1) 上做 C1 连续的周期插值。
+ * 切线用相邻关键帧的有限差分（按实际相位间距），因此可以精确摆出「落地 → 支撑 → 蹬离 → 折腿回收 → 前伸」
+ * 各段节奏，而不被简谐函数的对称性绑死。
+ */
+function sampleCycle(keys: readonly CycleKey[], u: number): number {
+  const n = keys.length;
+  const uu = u - Math.floor(u);
+  let i = n - 1;
+  for (let k = 0; k < n; k += 1) {
+    const key = keys[k];
+    if (key !== undefined && key[0] <= uu) i = k;
+    else break;
+  }
+  const idx = (j: number): number => ((j % n) + n) % n;
+  const keyAt = (j: number): CycleKey => keys[idx(j)] ?? [0, 0];
+  // 把关键帧相位展开到离 uu 最近的等价值（处理 0/1 环绕）
+  const unwrap = (j: number): number => {
+    let diff = keyAt(j)[0] - uu;
+    diff -= Math.round(diff);
+    return uu + diff;
+  };
+  const u0 = unwrap(i);
+  const u1 = unwrap(i + 1);
+  const up = unwrap(i - 1);
+  const u2 = unwrap(i + 2);
+  const h = Math.max(1e-5, u1 - u0);
+  const t = Math.min(1, Math.max(0, (uu - u0) / h));
+  const vPrev = keyAt(i - 1)[1];
+  const v0 = keyAt(i)[1];
+  const v1 = keyAt(i + 1)[1];
+  const vNext = keyAt(i + 2)[1];
+  const m0 = ((v1 - vPrev) / Math.max(1e-5, u1 - up)) * h;
+  const m1 = ((vNext - v0) / Math.max(1e-5, u2 - u0)) * h;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    (2 * t3 - 3 * t2 + 1) * v0 +
+    (t3 - 2 * t2 + t) * m0 +
+    (-2 * t3 + 3 * t2) * v1 +
+    (t3 - t2) * m1
+  );
+}
+
+/** 步态分段（单腿周期 u ∈ [0,1)）：u = 0 脚跟着地，[0, STANCE_FRACTION] 为支撑相，其余为腾空 / 摆动相 */
+const STANCE_FRACTION = 0.21;
+/** 髋高（站立）、大腿 / 小腿长、踝到鞋底高（与 prism.glb 枢轴一致）：用于支撑时反推骨盆高度 */
+const LEG_HIP_HEIGHT = 0.94;
+const THIGH_LENGTH = 0.42;
+const SHIN_LENGTH = 0.39;
+const ANKLE_HEIGHT = 0.135;
+/** 腾空段骨盆相对两端的抬升量（m） */
+const FLIGHT_LIFT = 0.07;
+
+/** 髋关节角度（负 = 前摆抬向 +Z，正 = 后蹬）：触地约 -0.66 → 蹬离 +0.72 → 摆动前摆驱动（高抬腿）→ 前伸落地 */
+const HIP_KEYS: readonly CycleKey[] = [
+  [0.0, -0.66],
+  [0.06, -0.44],
+  [0.11, -0.14],
+  [0.16, 0.22],
+  [0.21, 0.64],
+  [0.3, 0.72],
+  [0.46, 0.36],
+  [0.6, -0.1],
+  [0.72, -0.46],
+  [0.8, -0.66],
+  [0.92, -0.62],
+];
+/** 膝盖屈曲（正 = 小腿向后折）：触地 25° → 支撑中期 38° → 蹬离伸直 → 后摆折叠 103° → 提膝前摆 72°（膝领先）→ 前伸落地 */
+const KNEE_KEYS: readonly CycleKey[] = [
+  [0.0, 0.44],
+  [0.06, 0.6],
+  [0.12, 0.66],
+  [0.21, 0.2],
+  [0.26, 0.58],
+  [0.38, 1.5],
+  [0.5, 1.8],
+  [0.62, 1.56],
+  [0.72, 1.26],
+  [0.8, 1.02],
+  [0.9, 0.6],
+];
+/** 脚掌世界俯仰角（+ = 压脚背 / 脚尖向下）：脚跟着地勾脚 → 放平 → 蹬地压脚背 → 摆动放松 → 落地前再勾脚 */
+const FOOT_KEYS: readonly CycleKey[] = [
+  [0.0, -0.26],
+  [0.045, -0.08],
+  [0.08, 0.0],
+  [0.14, 0.08],
+  [0.21, 0.68],
+  [0.3, 0.55],
+  [0.46, 0.2],
+  [0.62, -0.02],
+  [0.78, -0.16],
+  [0.92, -0.24],
+];
+
+interface LegGait {
+  /** 大腿：负 = 前摆（抬向 +Z），正 = 后蹬 */
+  hip: number;
+  /** 膝盖屈曲（正 = 小腿向后折） */
+  knee: number;
+  /** 脚掌相对地面的世界俯仰角（设计用） */
+  footWorld: number;
+  /** 脚踝相对小腿的角度 = 世界脚掌角 −（大腿 + 小腿累计转角） */
+  foot: number;
+}
+
+/** 单腿跑步周期姿态（u = 0 为脚跟着地瞬间） */
+function legGait(u: number): LegGait {
+  const hip = sampleCycle(HIP_KEYS, u);
+  const knee = Math.max(0.06, sampleCycle(KNEE_KEYS, u));
+  const footWorld = sampleCycle(FOOT_KEYS, u);
+  return { hip, knee, footWorld, foot: footWorld - (hip + knee) };
+}
+
+/** 脚掌在某世界俯仰角下、踝到鞋底最低点的垂直距离（脚跟 / 前掌取更低的一侧；鞋底半长 0.04 / 0.16） */
+function footReach(footWorld: number): number {
+  const cos = Math.cos(footWorld);
+  const sin = Math.sin(footWorld);
+  return Math.max(ANKLE_HEIGHT * cos - 0.04 * sin, ANKLE_HEIGHT * cos + 0.16 * sin);
+}
+
+/** 支撑腿在相位 u 下让鞋底贴地所需的骨盆纵向偏移（m，负 = 下沉） */
+function stancePelvisOffset(u: number): number {
+  const g = legGait(u);
+  const reach =
+    THIGH_LENGTH * Math.cos(g.hip) +
+    SHIN_LENGTH * Math.cos(g.hip + g.knee) +
+    footReach(g.footWorld);
+  return reach - LEG_HIP_HEIGHT;
+}
+
+/**
+ * 跑步骨盆纵向偏移（m）：支撑相直接由支撑腿长度反推（鞋底始终贴地，不再悬空滑行）；
+ * 腾空段在蹬离 / 下次触地两个端点之间平滑缓动并叠加半正弦抬升，形成自然起伏。
+ */
+function gaitVerticalOffset(u: number): number {
+  const uu = u - Math.floor(u);
+  const v = uu < 0.5 ? uu : uu - 0.5;
+  if (v <= STANCE_FRACTION) return stancePelvisOffset(v);
+  const t = (v - STANCE_FRACTION) / (0.5 - STANCE_FRACTION);
+  const ease = t * t * (3 - 2 * t);
+  return (
+    stancePelvisOffset(STANCE_FRACTION) * (1 - ease) +
+    stancePelvisOffset(0) * ease +
+    FLIGHT_LIFT * Math.sin(Math.PI * t)
+  );
 }
 
 /** 柔和光晕贴图（径向平方衰减）：64×64 RGBA，中心亮、边缘透明 */
@@ -47,56 +276,145 @@ function createGlowTexture(): THREE.DataTexture {
   return texture;
 }
 
-/** 浮游棱晶：绕身旋转的三枚小八面体（半径 m 与轨道相位） */
-const SHARD_COUNT = 3;
-const SHARD_RADIUS = 0.085;
-const SHARD_ORBIT_RADIUS = 0.62;
-const SHARD_HEIGHT = 0.95;
+/** 速度拖尾贴图：近端（v = 0）亮、远端（v = 1）渐隐 */
+function createTrailTexture(): THREE.DataTexture {
+  const width = 4;
+  const height = 64;
+  const data = new Uint8Array(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    const v = (y + 0.5) / height;
+    const u = (x: number): number => 1 - Math.abs(((x + 0.5) / width) * 2 - 1);
+    const alpha = Math.pow(1 - v, 1.8) * 0.85;
+    for (let x = 0; x < width; x += 1) {
+      const index = (y * width + x) * 4;
+      const edgeFade = 0.55 + 0.45 * u(x);
+      data[index] = 255;
+      data[index + 1] = 255;
+      data[index + 2] = 255;
+      data[index + 3] = Math.round(clamp01(alpha * edgeFade) * 255);
+    }
+  }
+  // DataTexture 第 0 行对应 v = 0（不翻转），alpha 在 v = 0 处最亮、向 v = 1 渐隐
+  const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
 
-/** 落地压缩的回弹时长（s）与强度 */
+/** 速度拖尾几何：前宽后窄的贴地飘带（+Z 端为近端 / v = 0） */
+function createTrailGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(
+      [-0.24, 0, 0.5, 0.24, 0, 0.5, 0.04, 0, -0.5, -0.04, 0, -0.5],
+      3,
+    ),
+  );
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** 浮游棱晶：绕身旋转的五枚小八面体 */
+const SHARD_COUNT = 5;
+const SHARD_RADIUS = 0.068;
+const SHARD_ORBIT_RADIUS = 0.56;
+const SHARD_HEIGHT = 0.98;
+
+/** 落地压缩的回弹时长（s）与强度、整身下沉量（m） */
 const LAND_SQUASH_TIME = 0.2;
-const LAND_SQUASH_AMOUNT = 0.16;
-/** 跑动起伏：频率（rad/s）与幅度（m） */
-const RUN_CADENCE = 15;
-const RUN_BOB = 0.055;
-/** 滑铲前倾角（rad）与变道侧倾上限（rad） */
-const SLIDE_LEAN = 0.34;
-const TURN_LEAN_MAX = 0.22;
+const LAND_SQUASH_AMOUNT = 0.11;
+const LAND_DROP = 0.09;
+/** 落地冲击环时长（s） */
+const SHOCK_TIME = 0.34;
+/** 跑动步频：满速时相位角速度（rad/s）；一个步态周期 2π = 两步（11 m/s 约 5.1 步/秒，支撑约 82ms） */
+const RUN_CADENCE = 16;
+/** 跑动左右重心摆动幅度（m）：支撑腿过身下时重心压向支撑侧 */
+const RUN_SWAY = 0.022;
+/** 变道侧倾上限（rad）与转向偏航上限（rad） */
+const TURN_LEAN_MAX = 0.24;
+const TURN_YAW_MAX = 0.14;
+/** 滑铲整身下沉量（m）：姿态折出的低姿由下沉配合（不再整身纵向压扁） */
+const SLIDE_DROP = 0.46;
+/** 滑铲混合速率（进入 / 退出，1/s） */
+const SLIDE_BLEND_IN = 18;
+const SLIDE_BLEND_OUT = 10;
 
 /**
- * 角色视图（P7 改为按外观装配；画质升级加入程序化动画与实时阴影）：
- * - `setCharacter(root)` 接收 AssetLoader 加载的 GLB 或 ProceduralCharacter 程序化模型；
- * - 碰撞始终是代码里的胶囊（参见 FILE_STRUCTURE 硬规则 7），外观只影响表现（当前只保留棱镜）；
- * - 程序化动画（仅表现，不参与判定）：跑动起伏、跳跃拉伸、落地压缩、滑铲前倾、变道侧倾；
- * - 受击 0.25s 闪红保留；glb / 程序化网格都投射并接收实时阴影。
+ * 角色视图（2026-12-19 第六版：v6 折面硬甲 + 内嵌 PBR 贴图 + 16 关节链含踝关节 + 自然跑姿）：
+ * - `setCharacter(root)` 接收 AssetLoader 加载的 prism.glb（16 个关节节点，材质带 baseColor / emissive / ORM / normal 贴图）
+ *   或 ProceduralCharacter 程序化纯色兜底模型，按节点名重新挂成骨骼层级：躯干 →（头 / 上臂 → 前臂 / 披帛 1 → 2），腿 → 小腿 → 脚踝；
+ *   材质只注入菲涅尔轮廓光（不动贴图）；核心 / 棱翼自发光呼吸与受击闪红通过 emissive 颜色 / 强度驱动（与 emissiveTexture 相乘兼容）；
+ * - 碰撞始终是代码里的胶囊（参见 FILE_STRUCTURE 硬规则 7），外观只影响表现；
+ * - 自然动作（仅表现）：单腿周期步态（关键帧三次 Hermite：脚跟着地 → 支撑吸收蹬伸 → 蹬离 → 折腿提膝回收 →
+ *   前伸落地；支撑相 21%，11 m/s 约 5.1 步/秒；**支撑期骨盆高度由支撑腿长度反推**，鞋底始终贴地不悬空，
+ *   腾空段平滑抬升；脚踝按「世界脚掌角度」做滚动：勾脚落地 → 放平 → 蹬地压脚背 → 摆动放松 → 落地前再勾脚）、
+ *   对侧摆臂（摆臂 / 前臂逐级相位滞后，前摆屈肘加深 / 后摆略打开）、肩髋反向扭转 + 头部反向补偿稳视线、
+ *   重心左右摆动，相位在腾空 / 滑铲中缓慢延续，落地不冻结；起跳提膝 / 下落伸腿、落地屈膝 + 整身缓冲下沉（脚掌保持贴地）、
+ *   滑铲低姿折腿（前腿前伸脚跟着地、后腿折叠、躯干后仰、后手撑地，视觉高度约 1.05m）、待机呼吸与缓慢转头、
+ *   变道按横向速度侧倾 + 轻微转向（与帧率无关）、受击轻微后仰；
+ * - 披帛二级运动：随速度后飘，两段相位滞后波动 + 跑步起伏 + 变道 / 腾空 / 滑铲扰动；
+ * - 材质增强：菲涅尔轮廓光（onBeforeCompile 注入）、核心 / 棱翼自发光呼吸、受击闪红；
+ * - 棱镜特效：光环精灵、5 枚浮游晶片、地面光环、速度拖尾、落地冲击环；glb / 程序化网格都投射并接收实时阴影。
  */
 export class PlayerView {
   public readonly group: THREE.Group;
   public readonly shadow: BlobShadow;
   private readonly standHeight: number;
   private readonly hurtColor = new THREE.Color(0xff3b30);
-  /** 角色光环（不随身体压缩变形）：光晕精灵 + 浮游棱晶 */
+  /** 角色光环（不随身体压缩变形）：光晕精灵 + 浮游晶片 */
   private readonly aura = new THREE.Group();
   private readonly halo: THREE.Sprite;
   private readonly haloMaterial: THREE.SpriteMaterial;
   private readonly shardMaterial: THREE.MeshStandardMaterial;
   private readonly shards: THREE.Mesh[] = [];
+  /** 地面光环（贴在脚下地面） */
+  private readonly groundRing: THREE.Mesh;
+  private readonly groundRingMaterial: THREE.MeshBasicMaterial;
+  /** 速度拖尾飘带（贴地，跟随玩家） */
+  private readonly trail: THREE.Mesh;
+  private readonly trailMaterial: THREE.MeshBasicMaterial;
+  /** 落地冲击环（固定在落地点扩散消散） */
+  private readonly shockRing: THREE.Mesh;
+  private readonly shockMaterial: THREE.MeshBasicMaterial;
+  private shockTime = SHOCK_TIME;
+  private readonly shockOrigin = new THREE.Vector3();
   private tracked: TrackedMaterial[] = [];
+  private rig: CharacterRig | null = null;
+  private pose = emptyPose();
   private elapsed = 0;
   private character: THREE.Object3D | null = null;
   private appearanceId: string | null = null;
   private source: 'procedural' | 'glb' = 'procedural';
-  /** 跑动相位（累积） */
+  /** 跑动步态相位（累积，rad） */
   private runPhase = 0;
   /** 落地压缩计时（0 = 无；> 0 = 剩余时间） */
   private landTimer = 0;
   private wasGrounded = true;
-  /** 平滑后的侧倾 / 前倾 / 缩放 */
+  /** 平滑后的侧倾 / 转向偏航 / 压缩拉伸 */
   private leanZ = 0;
-  private leanX = 0;
+  private steerYaw = 0;
   private stretchY = 1;
   private squashXZ = 1;
+  /** 平滑后的动作混合权重：跑动 / 腾空 / 滑铲 / 移动 / 受击 */
+  private runBlend = 0;
+  private airBlend = 0;
+  private slideBlend = 0;
+  private moveBlend = 0;
+  private hurtBlend = 0;
+  /** 垂直速度（m/s，平滑后，用于起跳 / 下落姿态过渡） */
+  private smoothVy = 0;
+  /** 横向速度（m/s，平滑后，用于变道侧倾 / 转向） */
+  private lateralVelocity = 0;
   private previousX: number | null = null;
+  private previousY: number | null = null;
+  private previousZ: number | null = null;
+  private smoothedSpeed = 0;
 
   constructor(scene: THREE.Scene) {
     this.standHeight = CONFIG.player.standHeight;
@@ -106,7 +424,7 @@ export class PlayerView {
     this.shadow = new BlobShadow(CONFIG.player.radius * 1.5);
     scene.add(this.shadow.mesh);
 
-    // 棱镜光环：柔光精灵（加色混合、随身体被遮挡形成轮廓光）+ 三枚绕身浮游晶片
+    // 棱镜光环：柔光精灵（加色混合、随身体被遮挡形成轮廓光）+ 五枚绕身浮游晶片
     this.haloMaterial = new THREE.SpriteMaterial({
       map: createGlowTexture(),
       color: 0x37f5d4,
@@ -124,20 +442,68 @@ export class PlayerView {
     this.shardMaterial = new THREE.MeshStandardMaterial({
       color: 0xe8fffb,
       emissive: 0x37f5d4,
-      emissiveIntensity: 1.25,
+      emissiveIntensity: 1.2,
       roughness: 0.25,
       metalness: 0.35,
     });
     const shardGeometry = new THREE.OctahedronGeometry(SHARD_RADIUS, 0);
     for (let i = 0; i < SHARD_COUNT; i += 1) {
       const shard = new THREE.Mesh(shardGeometry, this.shardMaterial);
-      const scale = 0.8 + (i % 2) * 0.35;
+      const scale = 0.62 + ((i * 37) % 5) * 0.1;
       shard.scale.setScalar(scale);
       this.shards.push(shard);
       this.aura.add(shard);
     }
     this.aura.position.set(0, 0, 0);
     scene.add(this.aura);
+
+    // 地面光环：柔和的棱镜投影圈
+    this.groundRingMaterial = new THREE.MeshBasicMaterial({
+      color: 0x37f5d4,
+      transparent: true,
+      opacity: 0.32,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.groundRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.46, 0.68, 40).rotateX(-Math.PI / 2),
+      this.groundRingMaterial,
+    );
+    this.groundRing.renderOrder = 2;
+    scene.add(this.groundRing);
+
+    // 速度拖尾：贴地飘带（前宽后窄，近端亮）
+    this.trailMaterial = new THREE.MeshBasicMaterial({
+      map: createTrailTexture(),
+      color: 0xe8fffb,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.trail = new THREE.Mesh(createTrailGeometry(), this.trailMaterial);
+    this.trail.renderOrder = 2;
+    this.trail.visible = false;
+    scene.add(this.trail);
+
+    // 落地冲击环：扩散消散
+    this.shockMaterial = new THREE.MeshBasicMaterial({
+      color: 0xe8fffb,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.shockRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.56, 36).rotateX(-Math.PI / 2),
+      this.shockMaterial,
+    );
+    this.shockRing.renderOrder = 2;
+    this.shockRing.visible = false;
+    scene.add(this.shockRing);
   }
 
   /** 切换 / 装配外观模型（可反复调用；旧模型会被移除） */
@@ -153,27 +519,73 @@ export class PlayerView {
     this.source = source;
     this.character = root;
     this.group.add(root);
+    this.rig = setupRig(root);
+    // 重置姿态与运动状态，避免旧模型的关节残留 / 异步换模型时速度尖峰
+    this.pose = emptyPose();
     this.tracked = [];
+    this.runPhase = 0;
+    this.landTimer = 0;
+    this.leanZ = 0;
+    this.steerYaw = 0;
+    this.stretchY = 1;
+    this.squashXZ = 1;
+    this.runBlend = 0;
+    this.airBlend = 0;
+    this.slideBlend = 0;
+    this.moveBlend = 0;
+    this.hurtBlend = 0;
+    this.smoothVy = 0;
+    this.lateralVelocity = 0;
+    this.smoothedSpeed = 0;
+    this.previousX = null;
+    this.previousY = null;
+    this.previousZ = null;
+    const seen = new Set<THREE.Material>();
+    const rimTeal = new THREE.Color(appearance.palette.primary);
+    const rimAccent = new THREE.Color(appearance.palette.accent);
     root.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
       // 实时阴影（P7 画质升级）：角色投射并接收阴影
       object.castShadow = true;
       object.receiveShadow = true;
       const rawMaterial: unknown = object.material;
-      const material = Array.isArray(rawMaterial) ? (rawMaterial[0] as unknown) : rawMaterial;
-      if (material instanceof THREE.MeshStandardMaterial) {
-        this.tracked.push({
-          material,
-          baseEmissive: material.emissive.clone(),
-          baseIntensity: material.emissiveIntensity,
-        });
-      }
+      const material = Array.isArray(rawMaterial)
+        ? (rawMaterial[0] as unknown)
+        : rawMaterial;
+      if (!(material instanceof THREE.MeshStandardMaterial)) return;
+      if (seen.has(material)) return;
+      seen.add(material);
+      const role = materialRole(material.name);
+      // 主体用主色细描边、核心 / 棱翼用强调色，避免全身泛白、保留青蓝主色
+      const rimColor = role === 'core' || role === 'wing' ? rimAccent : rimTeal;
+      // v12 画风统一：整体压低轮廓光，避免全身泛青 / 塑料高光；skin / hair / eye（other）最低
+      const baseRim =
+        role === 'core'
+          ? 0.42
+          : role === 'wing'
+            ? 0.40
+            : role === 'primary'
+              ? 0.20
+              : role === 'secondary'
+                ? 0.16
+                : 0.08;
+      const rimStrength = injectRimLight(material, rimColor, baseRim);
+      this.tracked.push({
+        material,
+        role,
+        baseEmissive: material.emissive.clone(),
+        baseIntensity: material.emissiveIntensity,
+        rimStrength,
+        baseRim,
+      });
     });
-    // 阴影色调跟随外观（贴合地面、只作氛围提示）；光环配色同样跟随外观
+    // 阴影色调跟随外观（贴合地面、只作氛围提示）；光环 / 拖尾 / 地面圈配色同样跟随外观
     this.shadow.setTone(appearance.palette.shadow);
     this.haloMaterial.color.set(appearance.palette.primary);
     this.shardMaterial.color.set(appearance.palette.accent);
     this.shardMaterial.emissive.set(appearance.palette.primary);
+    this.groundRingMaterial.color.set(appearance.palette.primary);
+    this.trailMaterial.color.set(appearance.palette.accent);
   }
 
   /** 当前显示的外观 id（调试面板与冒烟用） */
@@ -191,59 +603,90 @@ export class PlayerView {
     this.elapsed += dt;
 
     const grounded = state.groundY !== null && state.y - state.groundY < 0.04;
-    // 落地瞬间触发压缩回弹
+    // 落地瞬间触发压缩回弹 + 冲击环
     if (grounded && !this.wasGrounded) {
       this.landTimer = LAND_SQUASH_TIME;
+      this.shockTime = 0;
+      this.shockOrigin.set(state.x, (state.groundY ?? 0) + 0.045, state.z);
     }
     this.wasGrounded = grounded;
 
-    // 跑动相位：只在地面奔跑时推进
-    const sliding = state.height < this.standHeight * 0.85;
-    if (grounded && !sliding) this.runPhase += dt * RUN_CADENCE;
-
-    // 横向移动速度（用于变道侧倾）
+    // 前进 / 垂直 / 横向速度（表现层推断：步态节奏、起跳 / 下落姿态、变道侧倾、飘带与拖尾）
+    const dz = this.previousZ === null ? 0 : state.z - this.previousZ;
+    const dy = this.previousY === null ? 0 : state.y - this.previousY;
     const dx = this.previousX === null ? 0 : state.x - this.previousX;
+    this.previousZ = state.z;
+    this.previousY = state.y;
     this.previousX = state.x;
-    const targetLeanZ = clamp(-dx * 2.2, -TURN_LEAN_MAX, TURN_LEAN_MAX);
-    const targetLeanX = sliding ? SLIDE_LEAN : 0;
-    const smooth = 1 - Math.exp(-12 * dt);
-    this.leanZ += (targetLeanZ - this.leanZ) * smooth;
-    this.leanX += (targetLeanX - this.leanX) * smooth;
+    const instantSpeed = dt > 0 ? dz / dt : 0;
+    const instantVy = dt > 0 ? dy / dt : 0;
+    const instantVx = dt > 0 ? clamp(dx / dt, -45, 45) : 0;
+    this.smoothedSpeed += (Math.max(0, instantSpeed) - this.smoothedSpeed) * (1 - Math.exp(-8 * dt));
+    this.smoothVy += (instantVy - this.smoothVy) * (1 - Math.exp(-14 * dt));
+    this.lateralVelocity += (instantVx - this.lateralVelocity) * (1 - Math.exp(-20 * dt));
+    const speedRatio = clamp01(this.smoothedSpeed / CONFIG.run.speed);
+    const moving = speedRatio > 0.12;
+    const sliding = state.height < this.standHeight * 0.85;
+
+    // 动作混合权重（滑铲进入快、退出稍缓，其余统一 11/s）
+    const blend = 1 - Math.exp(-11 * dt);
+    const slideRate = 1 - Math.exp(-(sliding ? SLIDE_BLEND_IN : SLIDE_BLEND_OUT) * dt);
+    this.runBlend += ((moving && grounded && !sliding ? 1 : 0) - this.runBlend) * blend;
+    this.airBlend += ((grounded ? 0 : 1) - this.airBlend) * blend;
+    this.slideBlend += ((sliding ? 1 : 0) - this.slideBlend) * slideRate;
+    this.moveBlend += ((moving ? 1 : 0) - this.moveBlend) * blend;
+    this.hurtBlend +=
+      ((state.hurtFlashRemaining > 0 ? 1 : 0) - this.hurtBlend) * (1 - Math.exp(-18 * dt));
+
+    // 步态相位：地面奔跑 1×、腾空 0.6×（落地自然衔接）、滑铲 0.35×；速度越快步频越高
+    if (moving) {
+      const cadenceScale = grounded ? (sliding ? 0.35 : 1) : 0.6;
+      this.runPhase += dt * RUN_CADENCE * (0.55 + 0.45 * speedRatio) * cadenceScale;
+    }
+
+    // 变道侧倾 / 转向：用横向速度（m/s，与帧率无关），平滑趋近
+    const targetLeanZ = clamp(-this.lateralVelocity * 0.01, -TURN_LEAN_MAX, TURN_LEAN_MAX);
+    const targetYaw = clamp(this.lateralVelocity * 0.006, -TURN_YAW_MAX, TURN_YAW_MAX);
+    const kLean = 1 - Math.exp(-12 * dt);
+    this.leanZ += (targetLeanZ - this.leanZ) * kLean;
+    this.steerYaw += (targetYaw - this.steerYaw) * kLean;
 
     // 落地压缩 → 回弹；空中轻微拉伸
     this.landTimer = Math.max(0, this.landTimer - dt);
     const landFactor = this.landTimer > 0 ? Math.sin((this.landTimer / LAND_SQUASH_TIME) * Math.PI) : 0;
     const airHeight = state.groundY === null ? 0 : Math.max(0, state.y - state.groundY);
-    const targetStretch = grounded ? 1 : 1 + clamp(airHeight * 0.02, 0, 0.07);
+    const targetStretch = grounded ? 1 : 1 + clamp(airHeight * 0.014, 0, 0.045);
     const targetSquash = 1 + landFactor * LAND_SQUASH_AMOUNT;
-    this.stretchY += (targetStretch - this.stretchY) * (1 - Math.exp(-10 * dt));
-    this.squashXZ += (targetSquash - this.squashXZ) * (1 - Math.exp(-16 * dt));
+    this.stretchY += (targetStretch - this.stretchY) * (1 - Math.exp(-12 * dt));
+    this.squashXZ += (targetSquash - this.squashXZ) * (1 - Math.exp(-18 * dt));
 
-    // 滑铲时按碰撞高度纵向压缩；底部始终贴合脚底 y
-    const slideCompress = clamp(state.height / this.standHeight, 0.1, 1.2);
-    const bob = grounded && !sliding ? Math.abs(Math.sin(this.runPhase)) * RUN_BOB : 0;
+    // 跑动起伏：由支撑腿运动学反推骨盆高度（鞋底始终贴地），腾空段平滑抬升
+    const uL = runCyclePhase(this.runPhase);
+    const gaitDrop =
+      gaitVerticalOffset(uL) * this.runBlend * this.moveBlend * (1 - this.slideBlend);
+    const idleBob = (Math.sin(this.elapsed * 1.9) * 0.004 + 0.004) * (1 - this.moveBlend);
+    const bob = grounded && !sliding ? gaitDrop + idleBob : 0;
+    // 跑动重心左右摆动：支撑中期（u ≈ 0.12）压向支撑侧（左腿支撑 → -X）
+    const runSway =
+      -RUN_SWAY * Math.cos(Math.PI * 2 * (uL - 0.12)) * this.runBlend * (0.5 + 0.5 * speedRatio);
+    const swayX = grounded && !sliding ? runSway : 0;
+    // 滑铲：整身下沉配合折腿低姿（不再把整身纵向压扁）；落地缓冲另有少量下压
+    const slideDrop = SLIDE_DROP * this.slideBlend;
+    const landDrop = landFactor * LAND_DROP * (1 - this.slideBlend);
     this.group.scale.set(
       this.squashXZ * (2 - this.stretchY),
-      slideCompress * this.stretchY * (2 - this.squashXZ),
+      this.stretchY * (2 - this.squashXZ),
       this.squashXZ * (2 - this.stretchY),
     );
-    this.group.position.set(state.x, state.y + bob, state.z);
-    this.group.rotation.set(this.leanX, 0, this.leanZ);
+    this.group.position.set(state.x + swayX, state.y + bob - slideDrop - landDrop, state.z);
+    this.group.rotation.set(0, this.steerYaw, this.leanZ);
 
-    // 棱镜光环：光晕随呼吸脉动，晶片绕身浮动（跟脚底位置、不随身体压缩）
-    this.aura.position.set(state.x, state.y, state.z);
-    this.haloMaterial.opacity = 0.22 + 0.1 * (0.5 + 0.5 * Math.sin(this.elapsed * 3.4));
-    this.halo.scale.setScalar(1.95 + 0.18 * Math.sin(this.elapsed * 2.6));
-    const orbit = this.elapsed * 2.3;
-    for (let i = 0; i < this.shards.length; i += 1) {
-      const shard = this.shards[i];
-      if (shard === undefined) continue;
-      const angle = orbit + (i * Math.PI * 2) / SHARD_COUNT;
-      const radius = SHARD_ORBIT_RADIUS + 0.07 * Math.sin(this.elapsed * 1.8 + i * 1.3);
-      const height = SHARD_HEIGHT + 0.3 * Math.sin(this.elapsed * 2.2 + i * 1.9);
-      shard.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
-      shard.rotation.set(this.elapsed * 1.9 + i * 0.7, this.elapsed * 2.8 + i, this.elapsed * 1.3);
-    }
+    // 骨骼姿态：自然步态 / 起跳 / 下落 / 落地缓冲 / 滑铲 / 待机 / 受击
+    this.applyRigPose(landFactor);
+    // 飘带：速度后飘 + 波动 + 变道 / 腾空 / 滑铲影响
+
+    // 棱镜特效：光晕呼吸、晶片绕身浮动、地面光环、速度拖尾、落地冲击环
+    this.updateAura(state, dt, grounded, speedRatio);
 
     if (state.groundY === null) {
       this.shadow.mesh.visible = false;
@@ -255,17 +698,370 @@ export class PlayerView {
       this.shadow.setOpacity(clamp(0.3 - heightAboveGround * 0.1, 0.06, 0.3));
     }
 
-    // 受击反馈：命中后 0.25s 闪红（完整闪白 / 轮廓 / 镜头震动在 P8）
+    // 材质：核心 / 棱翼自发光呼吸 + 菲涅尔轮廓光；受击 0.25s 闪红（完整闪白 / 镜头震动在 P8）
     const flashing = state.hurtFlashRemaining > 0;
     const pulse = flashing ? (Math.sin(this.elapsed * 45) * 0.5 + 0.5) * 0.7 : 0;
+    const breathe = 0.5 + 0.5 * Math.sin(this.elapsed * 2.6);
     for (const entry of this.tracked) {
       if (flashing) {
         entry.material.emissive.copy(this.hurtColor);
         entry.material.emissiveIntensity = pulse;
+        entry.rimStrength.value = entry.baseRim * 0.15;
       } else {
         entry.material.emissive.copy(entry.baseEmissive);
-        entry.material.emissiveIntensity = entry.baseIntensity;
+        const strength =
+          entry.role === 'core'
+            ? 1 + 0.32 * breathe
+            : entry.role === 'wing'
+              ? 0.9 + 0.28 * breathe
+              : 1 + 0.08 * breathe;
+        entry.material.emissiveIntensity = entry.baseIntensity * strength;
+        entry.rimStrength.value = entry.baseRim * (0.82 + 0.18 * breathe);
       }
     }
   }
+
+  /**
+   * 自然姿态合成（所有关节目标角先按「跑 / 腾空 / 滑铲 / 待机」权重加权混合，
+   * 再叠加落地屈膝缓冲、受击后仰与变道配平；全部为连续三角函数 / 平滑钟形窗，无跳变）。
+   */
+  private applyRigPose(landFactor: number): void {
+    const rig = this.rig;
+    if (rig === null) return;
+    const p = this.pose;
+
+    const wRunRaw = this.runBlend * this.moveBlend;
+    const wSlideRaw = this.slideBlend;
+    const wAirRaw = this.airBlend * (1 - wSlideRaw);
+    const wIdleRaw = Math.max(0, 1 - (wRunRaw + wAirRaw + wSlideRaw));
+    const total = Math.max(1e-5, wRunRaw + wAirRaw + wSlideRaw + wIdleRaw);
+    const wRun = wRunRaw / total;
+    const wIdle = wIdleRaw / total;
+    const aWeight = wAirRaw / total;
+    const sWeight = wSlideRaw / total;
+
+    // ---- 跑动步态：左右腿相差半个周期（u = 0 为脚跟着地瞬间）----
+    const uL = runCyclePhase(this.runPhase);
+    const uR = runCyclePhase(this.runPhase + Math.PI);
+    const gaitL = legGait(uL);
+    const gaitR = legGait(uR);
+    const phaseArm = uL * Math.PI * 2;
+    const cosArm = Math.cos(phaseArm - 0.2); // 摆臂略滞后于同侧腿
+    const sinArm = Math.sin(phaseArm - 0.2);
+    const cosFore = Math.cos(phaseArm - 0.55); // 前臂再滞后一点，甩出鞭打感
+    // 手臂与同侧腿反相：腿在前时同侧臂后摆（v18 强化冲刺摆臂：后摆上臂约 +63° 并打开后肘，
+    // 手明确甩到臀后外侧约 0.26m；前摆上臂约 -25° 肘收约 111° 手抬到胸前 / 下巴高度）。
+    // 左右镜像对称，肩外展：前摆约 0.10、后摆约 0.18（rad），双臂在身体两侧摆开不贴躯干。
+    const armRunL = 0.18 + 0.62 * cosArm;
+    const armRunR = 0.18 - 0.62 * cosArm;
+    const foreRunL = -(1.08 - 0.7 * cosArm - 0.06 * cosFore);
+    const foreRunR = -(1.08 + 0.7 * cosArm - 0.06 * cosFore);
+    // 肩外展随摆臂（v19/v21）：左臂负 Z / 右臂正 Z = 外展，肘始终离开躯干侧面约 7.5~13°，
+    // 前后摆时手臂在身体两侧自然「钟摆」而不是贴着衣服滑；后摆略外展更多。
+    const armRunLZ = -(0.18 + 0.05 * cosArm);
+    const armRunRZ = 0.18 - 0.05 * cosArm;
+    // 躯干：前倾更有冲刺感 + 肩髋反向扭转（与腿反相，v20 略收扭转避免前摆手横穿胸口）+
+    // 随步态起伏的俯仰 / 侧滚；头部反向补偿稳住视线
+    const bobPhase = Math.PI * 4 * (uL - 0.12);
+    const torsoRunX = 0.28 + 0.025 * Math.cos(bobPhase + 0.5);
+    const torsoRunY = -0.2 * cosArm;
+    const torsoRunZ = 0.05 * sinArm;
+    const headRunX = -0.2 - 0.014 * Math.cos(bobPhase);
+    const headRunY = 0.16 * cosArm;
+    const headRunZ = -0.038 * sinArm;
+
+    // ---- 腾空（按垂直速度在「起跳提膝」与「下落伸腿」之间插值）----
+    const ascend = clamp01((this.smoothVy + 1.5) / 7.5);
+    const airThighL = lerp(-0.52, -1.05, ascend);
+    const airKneeL = lerp(0.34, 1.3, ascend);
+    const airFootL = lerp(-0.14, 0.22, ascend);
+    const airThighR = lerp(0.24, 0.42, ascend);
+    const airKneeR = lerp(0.46, 0.72, ascend);
+    const airFootR = lerp(0.26, 0.48, ascend);
+    const airArmL = lerp(0.18, 0.52, ascend);
+    const airArmR = lerp(-0.28, -0.64, ascend);
+    const airArmLZ = -0.12;
+    const airArmRZ = 0.12;
+    const airForeL = lerp(-0.78, -0.95, ascend);
+    const airForeR = lerp(-0.92, -1.2, ascend);
+    const airTorsoX = lerp(0.08, 0.16, ascend);
+    const airTorsoY = 0.1 * ascend;
+    const airTorsoZ = 0.03 * ascend;
+    const airHeadX = -0.08;
+    const airHeadY = -0.07 * ascend;
+
+    // ---- 滑铲（低姿折腿：前腿前伸脚跟着地、后腿折叠膝贴地、躯干后仰、后手撑地前手配平）----
+    const slideThighL = -1.25;
+    const slideKneeL = 0.25;
+    const slideFootL = 0.62; // 叠加小腿后世界角度约 -0.38（脚尖微翘）
+    const slideThighR = -0.35;
+    const slideKneeR = 2.05;
+    const slideFootR = 0.6; // 世界角度约 +2.3（脚尖向后）
+    const slideArmL = 0.85;
+    const slideArmR = -0.18;
+    const slideArmLZ = -0.4;
+    const slideArmRZ = 0.35;
+    const slideForeL = -0.25;
+    const slideForeR = -0.78;
+    const slideTorsoX = -0.92;
+    const slideTorsoY = 0.1;
+    const slideTorsoZ = -0.05;
+    const slideHeadX = 0.55;
+    const slideHeadY = -0.08;
+
+    // ---- 待机（重心轻摆 + 呼吸 + 缓慢环顾；手臂自然下垂略屈肘，脚掌贴地）----
+    const breath = Math.sin(this.elapsed * 1.8);
+    const sway = Math.sin(this.elapsed * 0.75 + 0.4);
+    const look = Math.sin(this.elapsed * 0.45 + 1.2);
+    const idleThighL = -0.05 + sway * 0.012;
+    const idleThighR = 0.025 - sway * 0.012;
+    const idleKneeL = 0.06 - sway * 0.01;
+    const idleKneeR = 0.05 + sway * 0.01;
+    const idleFootL = -(idleThighL + idleKneeL);
+    const idleFootR = -(idleThighR + idleKneeR);
+    const idleArmL = 0.04 + breath * 0.02 + sway * 0.015;
+    const idleArmR = 0.03 - breath * 0.018 - sway * 0.015;
+    const idleArmLZ = -(0.07 + breath * 0.01);
+    const idleArmRZ = 0.07 + breath * 0.01;
+    const idleForeL = -0.26 + breath * 0.03;
+    const idleForeR = -0.22 - breath * 0.03;
+    const idleTorsoX = 0.03 + breath * 0.008;
+    const idleTorsoY = look * 0.07;
+    const idleTorsoZ = sway * 0.02;
+    const idleHeadX = -0.02 + breath * 0.01;
+    const idleHeadY = -look * 0.18 + sway * 0.03;
+    const idleHeadZ = -sway * 0.02;
+
+    // ---- 加权混合 ----
+    p.torsoX = wRun * torsoRunX + aWeight * airTorsoX + sWeight * slideTorsoX + wIdle * idleTorsoX;
+    p.torsoY = wRun * torsoRunY + aWeight * airTorsoY + sWeight * slideTorsoY + wIdle * idleTorsoY;
+    p.torsoZ = wRun * torsoRunZ + aWeight * airTorsoZ + sWeight * slideTorsoZ + wIdle * idleTorsoZ;
+    p.headX = wRun * headRunX + aWeight * airHeadX + sWeight * slideHeadX + wIdle * idleHeadX;
+    p.headY = wRun * headRunY + aWeight * airHeadY + sWeight * slideHeadY + wIdle * idleHeadY;
+    p.headZ = wRun * headRunZ + wIdle * idleHeadZ;
+    p.armLX = wRun * armRunL + aWeight * airArmL + sWeight * slideArmL + wIdle * idleArmL;
+    p.armRX = wRun * armRunR + aWeight * airArmR + sWeight * slideArmR + wIdle * idleArmR;
+    p.armLZ = wRun * armRunLZ + aWeight * airArmLZ + sWeight * slideArmLZ + wIdle * idleArmLZ;
+    p.armRZ = wRun * armRunRZ + aWeight * airArmRZ + sWeight * slideArmRZ + wIdle * idleArmRZ;
+    p.foreLX = wRun * foreRunL + aWeight * airForeL + sWeight * slideForeL + wIdle * idleForeL;
+    p.foreRX = wRun * foreRunR + aWeight * airForeR + sWeight * slideForeR + wIdle * idleForeR;
+    p.thighLX = wRun * gaitL.hip + aWeight * airThighL + sWeight * slideThighL + wIdle * idleThighL;
+    p.thighRX = wRun * gaitR.hip + aWeight * airThighR + sWeight * slideThighR + wIdle * idleThighR;
+    // 大腿内外展：跑动 / 待机微微内收（膝盖朝前）、腾空略开、滑铲外展
+    const thighInward = wRun * 0.03 + aWeight * 0.04 + wIdle * 0.02 - sWeight * 0.12;
+    p.thighLZ = thighInward;
+    p.thighRZ = -thighInward;
+    p.shinLX = wRun * gaitL.knee + aWeight * airKneeL + sWeight * slideKneeL + wIdle * idleKneeL;
+    p.shinRX = wRun * gaitR.knee + aWeight * airKneeR + sWeight * slideKneeR + wIdle * idleKneeR;
+    p.footLX = wRun * gaitL.foot + aWeight * airFootL + sWeight * slideFootL + wIdle * idleFootL;
+    p.footRX = wRun * gaitR.foot + aWeight * airFootR + sWeight * slideFootR + wIdle * idleFootR;
+
+    // 落地缓冲：屈膝 + 髋部下沉（group 同步下压 LAND_DROP）+ 躯干前倾 + 手臂前收平衡；
+    // 脚踝反向抵消大腿 + 小腿的累计屈曲，落地的瞬间脚掌保持贴地
+    const land = landFactor * (1 - sWeight);
+    if (land > 0.001) {
+      p.thighLX -= 0.42 * land;
+      p.thighRX -= 0.42 * land;
+      p.shinLX += 0.85 * land;
+      p.shinRX += 0.85 * land;
+      p.footLX -= 0.43 * land;
+      p.footRX -= 0.43 * land;
+      p.torsoX += 0.14 * land;
+      p.headX -= 0.08 * land;
+      p.armLX -= 0.2 * land;
+      p.armRX -= 0.2 * land;
+      p.foreLX -= 0.15 * land;
+      p.foreRX -= 0.15 * land;
+    }
+    // 受击：轻微后仰 + 手臂外展
+    if (this.hurtBlend > 0.001) {
+      const hurt = this.hurtBlend;
+      p.torsoX -= 0.12 * hurt;
+      p.headX -= 0.08 * hurt;
+      p.armLZ -= 0.16 * hurt;
+      p.armRZ += 0.16 * hurt;
+    }
+    // 变道时手臂外展配平、躯干反向侧倾
+    const laneBalance = this.leanZ;
+    p.armLZ += laneBalance * 0.55;
+    p.armRZ -= laneBalance * 0.55;
+    p.torsoZ -= laneBalance * 0.35;
+
+    const set = (node: THREE.Object3D | null, x: number, y = 0, z = 0): void => {
+      if (node !== null) node.rotation.set(x, y, z);
+    };
+    set(rig.torso, p.torsoX, p.torsoY, p.torsoZ);
+    set(rig.head, p.headX, p.headY, p.headZ);
+    set(rig.armL, p.armLX, 0, p.armLZ);
+    set(rig.armR, p.armRX, 0, p.armRZ);
+    set(rig.forearmL, p.foreLX);
+    set(rig.forearmR, p.foreRX);
+    set(rig.legL, p.thighLX, 0, p.thighLZ);
+    set(rig.legR, p.thighRX, 0, p.thighRZ);
+    set(rig.shinL, p.shinLX);
+    set(rig.shinR, p.shinRX);
+    set(rig.footL, p.footLX);
+    set(rig.footR, p.footRX);
+  }
+
+  /** 光环 / 晶片 / 地面圈 / 拖尾 / 冲击环（纯表现） */
+  private updateAura(
+    state: PlayerViewState,
+    dt: number,
+    grounded: boolean,
+    speedRatio: number,
+  ): void {
+    // 棱镜光环：光晕随呼吸脉动，晶片绕身浮动（跟脚底位置、不随身体压缩）
+    this.aura.position.set(state.x, state.y, state.z);
+    this.haloMaterial.opacity = 0.22 + 0.1 * (0.5 + 0.5 * Math.sin(this.elapsed * 3.4));
+    this.halo.scale.setScalar(1.95 + 0.18 * Math.sin(this.elapsed * 2.6));
+    const orbit = this.elapsed * 2.1;
+    for (let i = 0; i < this.shards.length; i += 1) {
+      const shard = this.shards[i];
+      if (shard === undefined) continue;
+      const angle = orbit + (i * Math.PI * 2) / SHARD_COUNT;
+      const radius = SHARD_ORBIT_RADIUS + 0.08 * Math.sin(this.elapsed * 1.8 + i * 1.3) + (i % 2) * 0.06;
+      const height = SHARD_HEIGHT + 0.34 * Math.sin(this.elapsed * 2.2 + i * 1.9);
+      shard.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
+      shard.rotation.set(this.elapsed * 1.9 + i * 0.7, this.elapsed * 2.8 + i, this.elapsed * 1.3);
+    }
+
+    // 地面光环：贴地呼吸 + 速度 / 滑铲时稍亮
+    const groundY = state.groundY;
+    if (groundY === null) {
+      this.groundRing.visible = false;
+    } else {
+      this.groundRing.visible = true;
+      this.groundRing.position.set(state.x, groundY + 0.03, state.z);
+      const scale = 0.82 + 0.1 * Math.sin(this.elapsed * 2.4) + 0.08 * speedRatio - 0.1 * this.slideBlend;
+      this.groundRing.scale.setScalar(scale);
+      this.groundRingMaterial.opacity =
+        (0.2 + 0.12 * speedRatio) * (grounded ? 1 : 0.45);
+    }
+
+    // 速度拖尾：贴地飘带，移动 / 高速时显现，腾空时减弱
+    if (groundY === null || this.moveBlend < 0.02) {
+      this.trail.visible = false;
+    } else {
+      this.trail.visible = true;
+      const length = 1.1 + speedRatio * 2.3;
+      this.trail.position.set(state.x, groundY + 0.04, state.z - length / 2 + 0.12);
+      this.trail.scale.set(0.85 + 0.25 * speedRatio, 1, length);
+      this.trailMaterial.opacity = this.moveBlend * (0.3 + 0.3 * speedRatio) * (grounded ? 1 : 0.35);
+    }
+
+    // 落地冲击环：固定在落地点扩散消散
+    if (this.shockTime < SHOCK_TIME) {
+      this.shockTime += dt;
+      const t = clamp01(this.shockTime / SHOCK_TIME);
+      this.shockRing.visible = true;
+      this.shockRing.position.copy(this.shockOrigin);
+      this.shockRing.scale.setScalar(0.7 + t * 1.7);
+      this.shockMaterial.opacity = (1 - t) * 0.55;
+    } else if (this.shockRing.visible) {
+      this.shockRing.visible = false;
+    }
+  }
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+/** 材质角色：按材质名（prism_front_accent / prism_back_accent / primary / secondary）识别 */
+function materialRole(name: string): MaterialRole {
+  const lower = name.toLowerCase();
+  if (lower.includes('front') || lower.includes('core')) return 'core';
+  if (lower.includes('back') || lower.includes('wing')) return 'wing';
+  if (lower.includes('secondary')) return 'secondary';
+  if (lower.includes('primary')) return 'primary';
+  return 'other';
+}
+
+/**
+ * 按节点名把平铺的关节部件重新挂成骨骼层级（GLB 与程序化模型同构）：
+ * 躯干 →（头 / 上臂 → 前臂 / 披帛 1 → 2）；腿 → 小腿 → 脚踝。节点枢轴在关节处，旋转即绕关节摆动。
+ * 节点缺失时对应关节为 null，其余动画与特效照常工作。
+ */
+function setupRig(root: THREE.Object3D): CharacterRig | null {
+  const find = (name: string): THREE.Object3D | null => root.getObjectByName(name) ?? null;
+  const rig: CharacterRig = {
+    torso: find('prism_torso'),
+    head: find('prism_head'),
+    armL: find('prism_arm_l'),
+    armR: find('prism_arm_r'),
+    forearmL: find('prism_forearm_l'),
+    forearmR: find('prism_forearm_r'),
+    legL: find('prism_leg_l'),
+    legR: find('prism_leg_r'),
+    shinL: find('prism_shin_l'),
+    shinR: find('prism_shin_r'),
+    footL: find('prism_foot_l'),
+    footR: find('prism_foot_r'),
+  };
+  const nodes = Object.values(rig).filter((n): n is THREE.Object3D => n !== null);
+  if (nodes.length === 0) return null;
+  const rest = new Map<THREE.Object3D, THREE.Vector3>();
+  for (const node of nodes) rest.set(node, node.position.clone());
+  const reparent = (child: THREE.Object3D | null, parent: THREE.Object3D | null): void => {
+    if (child === null || parent === null || child === parent) return;
+    const childRest = rest.get(child);
+    const parentRest = rest.get(parent);
+    if (childRest === undefined || parentRest === undefined) return;
+    const local = childRest.clone().sub(parentRest);
+    parent.add(child);
+    child.position.copy(local);
+  };
+  reparent(rig.head, rig.torso);
+  reparent(rig.armL, rig.torso);
+  reparent(rig.armR, rig.torso);
+  reparent(rig.forearmL, rig.armL);
+  reparent(rig.forearmR, rig.armR);
+  reparent(rig.shinL, rig.legL);
+  reparent(rig.shinR, rig.legR);
+  reparent(rig.footL, rig.shinL);
+  reparent(rig.footR, rig.shinR);
+  return rig;
+}
+
+/**
+ * 给 MeshStandardMaterial 注入菲涅尔轮廓光：在 <opaque_fragment> 之前把
+ * `rimColor * pow(1 − max(dot(normal, viewDir), 0), 2.6) * rimStrength` 加到 outgoingLight。
+ * 只改片元着色器的一个注入点；找不到注入点或编译环境异常时保持原材质不变（返回强度占位）。
+ */
+function injectRimLight(
+  material: THREE.MeshStandardMaterial,
+  color: THREE.Color,
+  strength: number,
+): { value: number } {
+  const rimStrength = { value: strength };
+  const anchor = '#include <opaque_fragment>';
+  try {
+    const rimColor = { value: color.clone() };
+    material.onBeforeCompile = (shader) => {
+      if (!shader.fragmentShader.includes(anchor)) return;
+      shader.uniforms.uRimColor = rimColor;
+      shader.uniforms.uRimStrength = rimStrength;
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;',
+        )
+        .replace(
+          anchor,
+          `{
+            vec3 rimView = normalize( vViewPosition );
+            float rimFacing = clamp( dot( normalize( normal ), rimView ), 0.0, 1.0 );
+            float rimFresnel = pow( 1.0 - rimFacing, 2.6 );
+            outgoingLight += uRimColor * ( rimFresnel * uRimStrength );
+          }
+          ${anchor}`,
+        );
+    };
+    material.customProgramCacheKey = () => 'prism-rim';
+    material.needsUpdate = true;
+  } catch {
+    // 保持原材质
+  }
+  return rimStrength;
 }

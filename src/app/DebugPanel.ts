@@ -77,10 +77,8 @@ export interface DebugStats {
   grounded?: boolean;
   /** Stumble 阶段：none / hold / recover */
   stumblePhase?: string;
-  /** 当前主题标签（P5 第二段） */
+  /** 当前主题标签（纸雕白昼） */
   theme?: string;
-  /** 主题过渡进度 0..1（1 = 已完全落到当前主题） */
-  themeBlend?: number;
   /** 难度阶段序号（P6 第三段：0 起，按距离分段） */
   difficultyStage?: number;
   /** 当前阶段的障碍密度上限（组 / 100m） */
@@ -91,6 +89,8 @@ export interface DebugStats {
   appState?: string;
   /** 当前外观 id（P7） */
   appearance?: string;
+  /** 自适应画质档位摘要（2026-12-18）：tier | 像素比上限 */
+  quality?: string;
 }
 
 /** 文本刷新节流：10Hz，既够看清跳动，也能在 1.1s 维度过渡中采到多个中间值 */
@@ -172,9 +172,10 @@ export class DebugPanel {
       `换维 ${text(stats.transitionPhase)} | 登场 ${stats.entranceProgress === undefined ? '-' : (stats.entranceProgress * 100).toFixed(0) + '%'} | 屏位 ${stats.screenX === null || stats.screenX === undefined ? '--' : (stats.screenX * 100).toFixed(0) + '%'}`,
       `切换 ${number(stats.nextDimensionDistance)}m 后 → ${text(stats.nextDimensionMode)} | 预警 ${stats.dimensionWarning === undefined ? '-' : stats.dimensionWarning ? '是' : '否'} | 保护 ${stats.protection === undefined ? '-' : stats.protection ? '是' : '否'}`,
       `chunk ${text(stats.chunk)} | 飞行物 ${number(stats.projectiles)} | 碰撞体 ${number(stats.colliders)}${stats.projectileInfo ? ` | ${stats.projectileInfo}` : ''}`,
-      `主题 ${text(stats.theme)} | 过渡 ${number(stats.themeBlend, 2)}`,
+      `主题 ${text(stats.theme)}`,
       `难度 阶段 ${number(stats.difficultyStage)} | 上限 ${number(stats.densityCap)} 组/100m | 喘息 ${number(stats.nextBreatherAt)}m`,
       `界面 ${text(stats.appState)} | 外观 ${text(stats.appearance)}`,
+      `画质 ${text(stats.quality)}`,
     ].join('\n');
   }
 }

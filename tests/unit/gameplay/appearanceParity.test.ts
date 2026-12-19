@@ -46,16 +46,14 @@ describe('外观数据（appearances.json）', () => {
     expect(DEFAULT_APPEARANCE_ID).toBe('prism');
   });
 
-  it('棱镜卡包含外形 / 配色 / 出场动画，字段固定且不含任何数值属性', () => {
+  it('棱镜条目包含配色与模型路径，字段固定且不含任何数值属性', () => {
     for (const appearance of APPEARANCES) {
       expect(Object.keys(appearance).sort()).toEqual([...APPEARANCE_FIELDS].sort());
-      expect(appearance.tagline.length).toBeGreaterThan(0);
       expect(appearance.model).toMatch(/^\.\/assets\/models\/[a-z]+\.glb$/);
+      expect(Object.keys(appearance.palette).sort()).toEqual(['accent', 'primary', 'secondary', 'shadow']);
       for (const color of Object.values(appearance.palette)) {
         expect(color).toMatch(/^#[0-9a-f]{6}$/i);
       }
-      expect(appearance.entrance.durationMs).toBeGreaterThan(0);
-      expect(appearance.entrance.cubicBezier).toHaveLength(4);
       const text = JSON.stringify(appearance);
       expect(text).not.toMatch(/speed|gravity|radius|jump|slide|coin|score/i);
     }

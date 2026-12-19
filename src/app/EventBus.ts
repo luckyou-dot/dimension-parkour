@@ -13,7 +13,7 @@ export interface GameEventMap {
   'player.death': { readonly distance: number; readonly reason: PlayerDeathReason };
   /** 维度切换预警（提前 1.5s）：mode 为即将切换到的模式 */
   'dimension.warn': { readonly mode: '2d' | '3d' };
-  /** 维度过渡开始（0.35s 换维动画） */
+  /** 维度过渡开始（两段式：转镜 + 登场） */
   'dimension.switch': { readonly mode: '2d' | '3d' };
   /** 拾取金币 / 星星：score 为拾取后的总分，multiplier 为拾取后的倍率 */
   'pickup.collected': {

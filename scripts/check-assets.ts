@@ -10,6 +10,9 @@
  *      前侧材质（*_front_* / eye / face / visor / chest / core / nose / shard）的平均 z > 0，
  *      后侧材质（*_back_* / tail / trail / ring）的平均 z < 0。
  *   4) 无 root motion：不包含 animations / skins 字段（动画在游戏里程序化生成）。
+ *   5) 贴图（2026-12-19 v6 起，v7 起 7 个材质）：所有 primitive 带 TEXCOORD_0；全部材质都带内嵌贴图
+ *      （baseColorTexture / emissiveTexture / metallicRoughnessTexture / normalTexture），
+ *      且图片全部打包在 GLB 的 BIN 里（image.bufferView，无外部 uri —— 运行时零外链）。
  *
  * 用法：node scripts/check-assets.ts
  * 退出码：全部通过为 0，有问题为 1。
@@ -36,7 +39,17 @@ interface GltfJson {
   meshes?: Array<{
     primitives: Array<{ attributes: Record<string, number>; material?: number; mode?: number }>;
   }>;
-  materials?: Array<{ name?: string }>;
+  materials?: Array<{
+    name?: string;
+    pbrMetallicRoughness?: {
+      baseColorTexture?: { index: number };
+      metallicRoughnessTexture?: { index: number };
+    };
+    emissiveTexture?: { index: number };
+    normalTexture?: { index: number };
+  }>;
+  textures?: Array<{ source?: number }>;
+  images?: Array<{ bufferView?: number; mimeType?: string; uri?: string }>;
   accessors?: Array<{
     componentType: number;
     count: number;
@@ -167,6 +180,40 @@ interface AssetReport {
   zByMaterial: Record<string, number>;
 }
 
+/** 贴图校验：所有 primitive 带 UV；材质四类贴图齐全；图片全部内嵌（无外部 uri） */
+function analyzeTextures(glb: Glb): { allPrimitivesHaveUv: boolean; allMaterialsTextured: boolean; imagesEmbedded: boolean; imageCount: number } {
+  const { json } = glb;
+  let primitives = 0;
+  let withUv = 0;
+  for (const mesh of json.meshes ?? []) {
+    for (const primitive of mesh.primitives) {
+      primitives += 1;
+      if (primitive.attributes.TEXCOORD_0 !== undefined) withUv += 1;
+    }
+  }
+  const materials = json.materials ?? [];
+  const textures = json.textures ?? [];
+  const images = json.images ?? [];
+  const allMaterialsTextured =
+    materials.length > 0 &&
+    materials.every((m) => {
+      const pbr = m.pbrMetallicRoughness;
+      const slots = [pbr?.baseColorTexture, pbr?.metallicRoughnessTexture, m.emissiveTexture, m.normalTexture];
+      return slots.every((slot) => {
+        if (slot === undefined) return false;
+        const tex = textures[slot.index];
+        return tex !== undefined && tex.source !== undefined && images[tex.source] !== undefined;
+      });
+    });
+  const imagesEmbedded = images.length > 0 && images.every((img) => img.bufferView !== undefined && img.uri === undefined);
+  return {
+    allPrimitivesHaveUv: primitives > 0 && withUv === primitives,
+    allMaterialsTextured,
+    imagesEmbedded,
+    imageCount: images.length,
+  };
+}
+
 function checkGlb(file: string): AssetReport {
   const path = join(MODELS_DIR, file);
   const errors: string[] = [];
@@ -217,6 +264,7 @@ function checkGlb(file: string): AssetReport {
     }
   }
 
+  const tex = analyzeTextures(glb);
   const checks: Record<string, boolean> = {
     unitMeter: height >= HEIGHT_MIN && height <= HEIGHT_MAX,
     originAtFeet: Math.abs(minY) <= GROUND_EPS && Math.abs(minZ + maxZ) <= 0.05,
@@ -226,7 +274,14 @@ function checkGlb(file: string): AssetReport {
     backGeometryOnMinusZ: backZ === null || backZ < -0.05,
     noRootMotion: (glb.json.animations ?? []).length === 0 && (glb.json.skins ?? []).length === 0,
     hasMesh: positions.length > 0 && triangles > 0,
+    // v6/v7 贴图：全部 primitive 带 UV、全部材质四类贴图齐全（v7 共 7 材质 × 4 = 28 张）、图片内嵌无外链
+    uvOnAllPrimitives: tex.allPrimitivesHaveUv,
+    texturedMaterials: tex.allMaterialsTextured && tex.imageCount >= 28,
+    texturesEmbedded: tex.imagesEmbedded,
   };
+  if (process.env.CHECK_ASSETS_VERBOSE === '1') {
+    console.log(`    textures: images=${tex.imageCount} embedded=${tex.imagesEmbedded} primitivesUV=${tex.allPrimitivesHaveUv}`);
+  }
   const ok = Object.values(checks).every(Boolean);
   for (const [name, pass] of Object.entries(checks)) {
     if (!pass) errors.push(`校验失败：${name}`);
@@ -322,7 +377,7 @@ function main(): void {
       reports.push(report);
       const mark = report.ok ? '✓' : '✗';
       console.log(
-        `${mark} ${file}：高 ${report.height.toFixed(2)}m | 脚底 y ${report.minY.toFixed(3)}m | x 对称误差 ${report.symmetricX.toFixed(3)} | 前侧 z ${report.frontBiasZ.toFixed(3)} | 后侧 z ${report.backBiasZ.toFixed(3)} | 三角面 ${report.triangles}`,
+        `${mark} ${file}：高 ${report.height.toFixed(2)}m | 脚底 y ${report.minY.toFixed(3)}m | x 对称误差 ${report.symmetricX.toFixed(3)} | 前侧 z ${report.frontBiasZ.toFixed(3)} | 后侧 z ${report.backBiasZ.toFixed(3)} | 三角面 ${report.triangles} | UV + 28 贴图内嵌`,
       );
       if (!report.ok || process.env.CHECK_ASSETS_VERBOSE === '1') {
         console.log(`    zByMaterial: ${JSON.stringify(report.zByMaterial)}`);

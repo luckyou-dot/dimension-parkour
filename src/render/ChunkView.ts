@@ -222,6 +222,8 @@ export class ChunkView {
   }
 
   setView2d(value: boolean): void {
+    // App 每帧都会调用；只有真正切换视图时才遍历槽位（避免逐帧重复设置可见性 / 触发动效复位）
+    if (value === this.view2d) return;
     this.view2d = value;
     for (const slot of this.slots) {
       for (const visual of slot.visuals) visual.setView2d(value);

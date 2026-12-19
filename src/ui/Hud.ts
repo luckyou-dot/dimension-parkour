@@ -61,6 +61,12 @@ export class Hud {
   private readonly dimensionFlash: HTMLDivElement;
   private readonly dimensionFlashText: HTMLSpanElement;
   private elapsed = REFRESH_INTERVAL;
+  /** 上一次已写入 DOM 的值（只在变化时写，避免每帧无谓的样式 / 文本失效） */
+  private lastIs2d: boolean | null = null;
+  private lastFlashOpacity: string | null = null;
+  private lastFlashText: string | null = null;
+  private lastLane: number | null = null;
+  private lastWarning: string | null = null;
 
   constructor(parent: HTMLElement) {
     this.element = document.createElement('div');
@@ -174,63 +180,91 @@ export class Hud {
 
   update(state: HudState, frameDelta: number): void {
     const is2d = state.dimensionBlend >= 0.5;
-    this.dimensionText3d.style.opacity = is2d ? '0' : '1';
-    this.dimensionText2d.style.opacity = is2d ? '1' : '0';
-    this.dimensionPill.classList.toggle('is-2d', is2d);
+    if (is2d !== this.lastIs2d) {
+      this.lastIs2d = is2d;
+      this.dimensionText3d.style.opacity = is2d ? '0' : '1';
+      this.dimensionText2d.style.opacity = is2d ? '1' : '0';
+      this.dimensionPill.classList.toggle('is-2d', is2d);
+    }
 
-    // 换维闪光每帧更新
+    // 换维闪光：闪光结束时（0）不再每帧写 DOM；动画期间按帧更新（toFixed(3) 自动收敛到 0.000）
     const flash = clamp01(state.dimensionFlash);
-    this.dimensionFlash.style.opacity = (flash * 0.55).toFixed(3);
-    this.dimensionFlashText.style.opacity = flash.toFixed(3);
-    this.dimensionFlashText.style.transform = `translate(-50%, -50%) scale(${(0.9 + flash * 0.12).toFixed(3)})`;
-    this.dimensionFlashText.textContent =
-      state.dimensionTarget === '2d' ? TEXTS.hud.dimension.downgrade : TEXTS.hud.dimension.upgrade;
+    const flashOpacity = (flash * 0.55).toFixed(3);
+    const flashText =
+      state.dimensionTarget === '2d'
+        ? TEXTS.hud.dimension.downgrade
+        : TEXTS.hud.dimension.upgrade;
+    if (flashOpacity !== this.lastFlashOpacity || flashText !== this.lastFlashText) {
+      this.lastFlashOpacity = flashOpacity;
+      this.lastFlashText = flashText;
+      this.dimensionFlash.style.opacity = flashOpacity;
+      this.dimensionFlashText.style.opacity = flash.toFixed(3);
+      this.dimensionFlashText.style.transform = `translate(-50%, -50%) scale(${(0.9 + flash * 0.12).toFixed(3)})`;
+      this.dimensionFlashText.textContent = flashText;
+    }
 
     this.elapsed += frameDelta;
     if (this.elapsed < REFRESH_INTERVAL) return;
     this.elapsed = 0;
 
-    this.distanceValue.textContent = Math.floor(state.distance).toString();
-    this.speedValue.textContent = state.speed.toFixed(1);
+    this.setText(this.distanceValue, Math.floor(state.distance).toString());
+    this.setText(this.speedValue, state.speed.toFixed(1));
     this.speedValue.classList.toggle('is-blocked', state.blocked);
     this.speedValue.classList.toggle('is-stumbling', state.stumbling && !state.blocked);
-    this.speedValueBottom.textContent = state.speed.toFixed(1);
+    this.setText(this.speedValueBottom, state.speed.toFixed(1));
 
-    this.scoreValue.textContent = Math.floor(state.score).toString();
-    this.multiplierValue.textContent = state.multiplier.toFixed(1);
-    this.coinValue.textContent = state.coins.toString();
-    this.starValue.textContent = state.stars.toString();
+    this.setText(this.scoreValue, Math.floor(state.score).toString());
+    this.setText(this.multiplierValue, state.multiplier.toFixed(1));
+    this.setText(this.coinValue, state.coins.toString());
+    this.setText(this.starValue, state.stars.toString());
 
     // 下次切换倒计时：无排期显示「--」
     if (Number.isFinite(state.secondsToSwitch)) {
       const seconds = Math.max(0, state.secondsToSwitch).toFixed(1);
-      this.dimensionCountdown.textContent = `${TEXTS.hud.nextSwitch} ${seconds}${TEXTS.hud.seconds}`;
+      this.setText(
+        this.dimensionCountdown,
+        `${TEXTS.hud.nextSwitch} ${seconds}${TEXTS.hud.seconds}`,
+      );
     } else {
-      this.dimensionCountdown.textContent = `${TEXTS.hud.nextSwitch} --`;
+      this.setText(this.dimensionCountdown, `${TEXTS.hud.nextSwitch} --`);
     }
 
-    for (let i = 0; i < this.lanePills.length; i += 1) {
-      this.lanePills[i]?.classList.toggle('is-active', i === state.lane);
-    }
-    this.laneName.textContent = TEXTS.hud.lanes[state.lane] ?? '';
-
-    if (state.dimensionWarning === null) {
-      this.dimensionWarning.hidden = true;
-    } else {
-      this.dimensionWarning.hidden = false;
-      const target2d = state.dimensionWarning === '2d';
-      const adjustment = state.dimensionWarningAdjustment;
-      if (adjustment === 'deferred') {
-        this.dimensionWarning.textContent = target2d
-          ? TEXTS.hud.dimension.warnDeferred2d
-          : TEXTS.hud.dimension.warnDeferred3d;
-      } else {
-        this.dimensionWarning.textContent = target2d
-          ? TEXTS.hud.dimension.warn2d
-          : TEXTS.hud.dimension.warn3d;
+    if (state.lane !== this.lastLane) {
+      this.lastLane = state.lane;
+      for (let i = 0; i < this.lanePills.length; i += 1) {
+        this.lanePills[i]?.classList.toggle('is-active', i === state.lane);
       }
-      this.dimensionWarning.classList.toggle('is-deferred', adjustment === 'deferred');
+      this.setText(this.laneName, TEXTS.hud.lanes[state.lane] ?? '');
     }
+
+    const warningKey =
+      state.dimensionWarning === null
+        ? null
+        : `${state.dimensionWarning}:${state.dimensionWarningAdjustment}`;
+    if (warningKey !== this.lastWarning) {
+      this.lastWarning = warningKey;
+      if (state.dimensionWarning === null) {
+        this.dimensionWarning.hidden = true;
+      } else {
+        const target2d = state.dimensionWarning === '2d';
+        const adjustment = state.dimensionWarningAdjustment;
+        this.dimensionWarning.hidden = false;
+        this.dimensionWarning.textContent =
+          adjustment === 'deferred'
+            ? target2d
+              ? TEXTS.hud.dimension.warnDeferred2d
+              : TEXTS.hud.dimension.warnDeferred3d
+            : target2d
+              ? TEXTS.hud.dimension.warn2d
+              : TEXTS.hud.dimension.warn3d;
+        this.dimensionWarning.classList.toggle('is-deferred', adjustment === 'deferred');
+      }
+    }
+  }
+
+  /** 只在文本变化时写 DOM */
+  private setText(element: HTMLElement, text: string): void {
+    if (element.textContent !== text) element.textContent = text;
   }
 
   private createBlock(

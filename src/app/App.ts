@@ -25,6 +25,7 @@ import { ParticleFx } from '../render/ParticleFx';
 import { PickupView } from '../render/PickupView';
 import { PlayerView } from '../render/PlayerView';
 import { ProjectileView } from '../render/ProjectileView';
+import type { QualityPreset } from '../render/QualityGovernor';
 import { Renderer } from '../render/Renderer';
 import { GameScene } from '../render/SceneBuilder';
 import { SideSpeedLines } from '../render/SideSpeedLines';
@@ -178,6 +179,9 @@ export class App {
   /** 色调分级动态参数（平滑后）：速度感 0..1 / 受击 0..1 */
   private speedFx = 0;
   private damageFx = 0;
+  /** 阴影更新节奏：每 N 帧刷新一次阴影贴图（0 = 不更新）；由画质档位决定 */
+  private shadowCadence = 1;
+  private shadowFrame = 0;
   /** 上一逻辑步是否在地面（落地瞬间触发灰尘纸屑） */
   private wasGrounded = true;
   private readonly loop: GameLoop;
@@ -232,6 +236,9 @@ export class App {
     this.ui = new UIRoot(uiRoot, this.createActions());
     this.renderer = new Renderer(appRoot);
     this.scene = new GameScene();
+    // 自适应画质：档位变化时由 App 调整太阳阴影贴图尺寸与更新节奏
+    this.renderer.onQualityChange = (preset) => this.applyShadowQuality(preset);
+    this.applyShadowQuality(this.renderer.qualityPreset);
     this.cameraRig = new CameraRig(this.renderer.aspect);
     // 主题：背景 / 雾 / 灯光 / 共享赛道材质的调色板 + 远景视差层（P5 第二段）
     this.theme = new ThemeManager(this.scene, this.cameraRig.clippingPlanes);
@@ -595,7 +602,7 @@ export class App {
 
     // 拾取与计分：失败后不再收集、也不再得分
     if (!this.player.isDead) {
-      this.pickups.sync(this.spawner.chunks);
+      this.pickups.sync(this.spawner.chunks, this.spawner.revision);
       this.pickups.update(
         {
           x: laneX,
@@ -682,7 +689,7 @@ export class App {
   private render(alpha: number, frameDelta: number, logicSteps: number): void {
     if (this.stateMachine.current === 'boot') {
       // 加载页：先渲染首帧证明 WebGL 可用，再进主菜单
-      this.renderer.render(this.scene.scene, this.cameraRig.camera);
+      this.renderer.render(this.scene.scene, this.cameraRig.camera, frameDelta);
       this.debug?.update(frameDelta, logicSteps, alpha);
       if (!this.firstFrameRendered) {
         this.firstFrameRendered = true;
@@ -757,12 +764,16 @@ export class App {
     });
     this.pickupView.update(this.pickups.pickups, this.centerline, this.viewTime);
     this.theme.update(cameraZ, this.centerline, blend2d);
-    // 实时阴影：方向光跟随镜头锚点（阴影贴图只覆盖玩家周围一块区域）
-    const shadowX = this.centerline(cameraZ);
-    const sun = this.scene.sun;
-    sun.position.set(shadowX + 16, 30, cameraZ - 4);
-    sun.target.position.set(shadowX, 0, cameraZ + 14);
-    sun.target.updateMatrixWorld();
+    // 实时阴影：方向光跟随镜头锚点（阴影贴图只覆盖玩家周围一块区域）；按画质档位控制更新节奏
+    if (this.shadowCadence > 0) {
+      const shadowX = this.centerline(cameraZ);
+      const sun = this.scene.sun;
+      sun.position.set(shadowX + 16, 30, cameraZ - 4);
+      sun.target.position.set(shadowX, 0, cameraZ + 14);
+      sun.target.updateMatrixWorld();
+      if (this.shadowFrame === 0) this.renderer.requestShadowUpdate();
+      this.shadowFrame = (this.shadowFrame + 1) % this.shadowCadence;
+    }
     this.cameraRig.update(
       cameraZ,
       { phase, rotateProgress, target2d, clipHalfWidth },
@@ -808,8 +819,38 @@ export class App {
     this.speedFx = damp(this.speedFx, targetSpeed, 6, frameDelta);
     this.damageFx = damp(this.damageFx, targetDamage, 16, frameDelta);
     this.renderer.setGradeState({ speed: this.speedFx, damage: this.damageFx });
-    this.renderer.render(this.scene.scene, this.cameraRig.camera);
+    this.renderer.render(this.scene.scene, this.cameraRig.camera, frameDelta);
     this.debug?.update(frameDelta, logicSteps, alpha);
+  }
+
+  /**
+   * 应用画质档位的阴影设置（Renderer 档位变化时回调）：
+   * - full：2048² 阴影贴图、每帧更新；
+   * - half：1024²、隔帧更新；
+   * - off：不更新阴影；若开局就是低档（还没有分配过阴影贴图）则直接关闭投影，避免空采样与材质重编译。
+   */
+  private applyShadowQuality(preset: QualityPreset): void {
+    const sun = this.scene.sun;
+    this.shadowCadence = preset.shadows === 'full' ? 1 : preset.shadows === 'half' ? 2 : 0;
+    this.shadowFrame = 0;
+    if (preset.shadows === 'off') {
+      if (sun.shadow.map === null) {
+        sun.castShadow = false;
+        this.renderer.webgl.shadowMap.enabled = false;
+      }
+      sun.shadow.intensity = 0;
+      return;
+    }
+    sun.castShadow = true;
+    this.renderer.webgl.shadowMap.enabled = true;
+    sun.shadow.intensity = 1;
+    const size = preset.shadows === 'full' ? 2048 : 1024;
+    if (sun.shadow.mapSize.x !== size) {
+      sun.shadow.mapSize.set(size, size);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    this.renderer.requestShadowUpdate();
   }
 
   // ======================================================================
@@ -977,7 +1018,6 @@ export class App {
       ),
       chunk: chunk?.definition.id,
       theme: this.theme.label,
-      themeBlend: this.theme.blend,
       difficultyStage: stage.index,
       densityCap: stage.maxGroups,
       nextBreatherAt: this.difficulty.nextBreatherAt(this.player.z),
@@ -990,6 +1030,7 @@ export class App {
       stumblePhase: this.run.stumblePhase,
       appState: this.stateMachine.current,
       appearance: this.playerView.currentAppearance,
+      quality: `${this.renderer.qualityPreset.tier} | 像素比 ${this.renderer.qualityPreset.pixelRatioCap}`,
     };
   }
 

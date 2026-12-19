@@ -35,11 +35,6 @@ export function withSetting<K extends SettingsKey>(settings: Settings, key: K, v
   return sanitizeSettings({ ...settings, [key]: value });
 }
 
-/** 展示用：0..1 → 0..100 的整数百分比 */
-export function volumePercent(settings: Settings): number {
-  return Math.round(settings.masterVolume * 100);
-}
-
 function clamp01(value: number): number {
   return Math.min(1, Math.max(0, value));
 }

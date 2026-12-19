@@ -1,26 +1,18 @@
 {
-  "$comment": "P7 外观数据（数据驱动）。只放视觉表现：配色、比例、出场动画；不含任何玩法数值（速度 / 碰撞 / 跳跃在 app/config.ts）。2026-12-18 用户决定：只保留棱镜 · Prism，重锚 / 幽狐已删除。",
+  "$comment": "P7 外观数据（数据驱动）。只放视觉表现：模型路径与配色；不含任何玩法数值（速度 / 碰撞 / 跳跃在 app/config.ts）。2026-12-18 用户决定：只保留棱镜 · Prism，重锚 / 幽狐已删除，外观选择界面已移除。",
   "defaultAppearance": "prism",
   "appearances": [
     {
       "id": "prism",
       "name": "棱镜",
       "codename": "Prism",
-      "tagline": "折光成刃，一往无前",
       "model": "./assets/models/prism.glb",
       "palette": {
         "primary": "#37f5d4",
         "secondary": "#2f7dff",
         "accent": "#e8fffb",
-        "trail": "#5ff5e0",
         "shadow": "#062a2a"
-      },
-      "entrance": {
-        "style": "slice",
-        "durationMs": 900,
-        "cubicBezier": [0.2, 0.8, 0.2, 1]
-      },
-      "silhouette": "prism"
+      }
     }
   ]
 }

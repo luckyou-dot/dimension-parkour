@@ -25,8 +25,3 @@ export function warningProgress(warning: ProjectileWarning): number {
   if (warning.leadTime <= 0) return 1;
   return Math.min(1, Math.max(0, warning.elapsed / warning.leadTime));
 }
-
-/** 距离命中还剩多久（s） */
-export function warningRemaining(warning: ProjectileWarning): number {
-  return Math.max(0, warning.leadTime - warning.elapsed);
-}

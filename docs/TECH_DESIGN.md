@@ -113,13 +113,13 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 
 ### 3.5 外观（P7；2026-12-18 起只保留棱镜）
 
-- 数据：`src/gameplay/appearances.json` → `src/gameplay/appearanceCatalog.ts`（`APPEARANCES`、`appearanceById`、`resolveAppearanceId`、`APPEARANCE_FIELDS`）。只含视觉（`palette` 5 色 / `entrance` 风格 + 时长 + 贝塞尔 / `silhouette` / `model` 路径），**不含任何玩法数值**。
+- 数据：`src/gameplay/appearances.json` → `src/gameplay/appearanceCatalog.ts`（`APPEARANCES`、`appearanceById`、`resolveAppearanceId`、`APPEARANCE_FIELDS`）。只含视觉（`palette` 4 色 primary / secondary / accent / shadow + `model` 路径），**不含任何玩法数值**；2026-12-18 起已移除不再使用的 `entrance` / `silhouette` / `tagline` / `trail` 字段。
 - **2026-12-18 用户决定只保留「棱镜 · Prism」**：重锚 Anchor / 幽狐 Wisp 已删除（`anchor.glb` / `wisp.glb` 删除），`AppearanceId = 'prism'`、`APPEARANCES` 单条；`resolveAppearanceId` 把旧存档里的 `anchor` / `wisp` / 中文名 / 未知值一律安全回退到 `prism`。
 - 外观只影响表现：碰撞体与操作共用同一套控制器与碰撞胶囊（`CONFIG.player`）；`tests/unit/gameplay/appearanceParity.test.ts` 锁定单外观目录、旧 id 回退与空世界 180 步轨迹逐位一致。
-- 模型：`src/assets/AssetLoader.ts`（`GLTFLoader` 加载 `public/assets/models/prism.glb` + `SkeletonUtils.clone` 克隆；失败 / 缺失返回 `procedural`）→ `src/assets/ProceduralCharacter.ts`（只保留棱镜程序化几何，由基础体拼装并同色合并）。
-- `PlayerView`：`group` 挂外观模型，`setCharacter(root, appearance, source)` 替换并收集 `MeshStandardMaterial`（受击闪红沿用）；滑铲纵向压缩、blob 阴影色调随外观；画质 2.0 起另持 `aura`（加色柔光 Sprite + 3 枚绕身浮游八面体晶片，不随身体压缩，颜色取 `palette.primary` / `accent`）。
+- 模型：`src/assets/AssetLoader.ts`（`GLTFLoader` 加载 `public/assets/models/prism.glb` + `SkeletonUtils.clone` 克隆；失败 / 缺失返回 `procedural`）→ `src/assets/ProceduralCharacter.ts`（与 GLB 同名的 6 个关节部件 `prism_torso / prism_head / prism_arm_l / prism_arm_r / prism_leg_l / prism_leg_r`，原点在关节枢轴、同 4 材质、同色合并，仅作占位 / 兜底）。GLB 自 2026-12-18 第四批起为分部件可动人形（6 节点 / 3144 三角面 / 高 1.86m），详见 `docs/ASSET_PIPELINE.md`。
+- `PlayerView`：`group` 挂外观模型，`setCharacter(root, appearance, source)` 替换、按节点名找 6 个部件、给每个唯一 `MeshStandardMaterial` 注入菲涅尔轮廓光并记录基础自发光（受击闪红沿用）；滑铲纵向压缩、blob 阴影色调随外观；`aura`（加色柔光 Sprite + 5 枚绕身浮游八面体晶片，不随身体压缩，颜色取 `palette.primary` / `accent`）+ 地面光环 / 速度拖尾 / 落地冲击环；程序化骨骼动画（摆腿摆臂 / 躯干头扭转 / 腾空分腿 / 滑铲前伸 / 待机呼吸）只读 `PlayerViewState`。
 - **2026-12-18 单外观后移除外观选择入口与界面**：主菜单只保留「开始跑酷 / 操作说明 / 设置」；`AppearanceScreen`（`src/ui/screens/Appearance.ts`）、`appearance` 状态、对应 `TEXTS.appearance` / CSS（`.appearance-*`）与 UI 动作回调（`onOpenAppearance` / `onSelectAppearance` / `onCloseAppearance`）已删除；主菜单仅展示「当前外观 棱镜 · Prism」。
-- 资产校验：`scripts/check-assets.ts`（零依赖解析 GLB：1 unit = 1m / 原点在脚底 / **面朝 +Z** / 无 animations & skins / 有网格；`EXPECTED = ['prism']`）。规范与流程见 `docs/ASSET_PIPELINE.md`。
+- 资产校验：`scripts/check-assets.ts`（零依赖解析 GLB：1 unit = 1m / 原点在脚底 / **面朝 +Z** / 无 animations & skins / 有网格 / 全部 primitive 带 UV / 7 材质 28 张 PBR 贴图齐全且内嵌无外链；`EXPECTED = ['prism']`）。规范与流程见 `docs/ASSET_PIPELINE.md`。
 
 ---
 
@@ -545,10 +545,10 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 | 预警计算             | 距离 ÷ 当前速度，不维护独立计时器                                                                      | 速度连续变化时误差 < 1 帧；少一份状态，易单测                                                          |
 | 2D 前视距离          | 2D `ortho 6.2`、距离 16、lookAhead 4.2                                                                 | 角色约 14.5% 屏高、地面在底部 26%、横向约 31%；16:9 下前方可视约 15.2m                    |
 | 换维安全             | 构造保证：切点前追加 6.6m 无障碍进场段，切点后剔除落地窗内障碍（不区分车道）；不再扫描、不再兜底硬切 | 扫描选点会留下 best-effort 兜底风险；剔除相交障碍是唯一距离判断，生成器与测试共用           |
-| 2D 速度感            | 新增 `SideSpeedLines`（24 条、高度带 y ∈ [6, 8.6]、不挂裁剪平面、不参与判定）+ 虚线 3m / 速度带 4m 加密 | 2D 下原速度参照偏弱；光条高于障碍与二段跳头顶，不遮挡角色与障碍                           |
+| 2D 速度感            | 新增 `SideSpeedLines`（24 条、高度带 y ∈ [6, 8.6]、不挂裁剪平面、不参与判定）+ 虚线 3m / 速度带 6m V 形箭头 | 2D 下原速度参照偏弱；光条高于障碍与二段跳头顶，不遮挡角色与障碍                           |
 | 失败前移             | 相机层 `deathLeadScale = 1.2`                                                                          | 2D 身后约 6m、3D 追尾在角色后 10m；玩法 lead 7.5m 仍不变                                               |
 | 调试起跑             | dev-only `?startDistance=240`                                                                          | 正式游玩从 0 开始；用于跳过前段直接看下一次切换（P5 起默认轨道是 chunk 内容，不再需要先躲 22 个调试障碍） |
-| 主题归属             | 共享调色板按玩家所在 chunk 过渡；路侧 / 路面细节按绝对 z；远景按透明度交叉淡入                  | 主题边界吸附 chunk 边界；新主题提前出现在前方，过渡时画面不闪                                               |
+| 主题归属             | 单一主题「纸雕白昼」调色板静态应用（`ThemeManager.applyStatic`）；路侧 / 前景 / 路面细节按绝对 z 摆放；远景 5 层按视差循环平移 | 2026-12-17 起删除主题切换与过渡，不再有跨 chunk 的主题边界                                    |
 | 远景视差             | `z0 = cameraZ − L/2 − ((parallax·cameraZ) mod L)`，每层两份副本首尾相接                         | 任意相机位置下前方始终有剪影覆盖；视差系数越大后退越慢                                 |
 | 2D 下的路侧与远景   | 路侧整体隐藏（不挂裁剪平面）；远景只看得到 +X 侧                                              | 2D 相机在 -X 侧，侧车道装饰不应占中央切片；远景仍提供速度参照                                          |
 | 路面细节贴图         | 纯代码 `DataTexture`，不用 canvas / DOM                                                          | 无头 / 无 DOM 环境也能构建与测试；`v` 取绝对 z 保证跨 chunk 无缝                         |
@@ -559,11 +559,11 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 
 | 入口                        | 说明                                                                                               |
 | --------------------------- | -------------------------------------------------------------------------------------------------- |
-| F1                          | 调试面板：FPS、绘制调用、FOV、yaw / pitch、距离 / 速度 / 车道、x、维度 / 混合、切换点、预警 / 保护、当前 `chunk <id>` / 碰撞体数、当前主题 / 主题过渡进度、得分 / 金币 / 星星 / 拾取物数、飞行物数量与明细（类型@车道、距玩家多远、会合点距玩家多远）、难度阶段 / 密度上限 / 下一次喘息段排期点 |
+| F1                          | 调试面板：FPS、绘制调用、FOV、yaw / pitch、距离 / 速度 / 车道、x、维度 / 混合、切换点、预警 / 保护、当前 `chunk <id>` / 碰撞体数、当前主题、得分 / 金币 / 星星 / 拾取物数、飞行物数量与明细（类型@车道、距玩家多远、会合点距玩家多远）、难度阶段 / 密度上限 / 下一次喘息段排期点、界面状态 / 当前外观 |
 | `?startDistance=240`        | **仅 dev**：从指定距离起跑，用于验证下一次维度切换；发布构建忽略                                 |
 | `?god=1`                    | 仅 dev：不判定障碍（空碰撞世界），用于在浏览器里跑完整条 chunk 轨道                           |
 | `?forceNoWebGL2=1`          | 仅 dev：WebGL2 兜底页                                                                              |
-| `scripts/smoke-browser.ts`  | `--scenario p4`（自动加 `?god=1&startDistance=240`）逐项校验两段式换维 / 登场屏位 / 2D 锁中道 / 速度连续；`--scenario p5`（自动加 `?god=1`）校验 chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`--scenario p5-theme`（自动加 `?god=1&startDistance=700`，可用 `--startDistance` 覆盖）校验主题切换 / 过渡中间值 / 三角面数 / 无异常；`--scenario p6`（自动加 `?god=1`）每进入一个新 chunk 截一张图，供人工核对 12 类障碍的外观；`--scenario p6b`（自动加 `?god=1`）校验计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图；`--scenario p6c`（自动加 `?god=1&startDistance=440`）校验难度阶段在 500m 切换与喘息段 chunk |
+| `scripts/smoke-browser.ts`  | `basic` 页面状态 / F1 / 控制台 / 截图；`p4`（自动加 `?god=1&startDistance=240`）两段式换维 / 登场屏位 / 2D 锁中道 / 速度连续；`p5`（`?god=1`）chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`p6`（`?god=1`）每进入一个新 chunk 截一张图，供人工核对 12 类障碍外观；`p6b`（`?god=1`）计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图；`p6c`（`?god=1&startDistance=440`）难度阶段在 500m 切换与喘息段 chunk；`p7` 完整界面流程（主菜单 → 设置 / 说明 → 开始 → 暂停冻结 → 结算字段 → R 重试 → 主菜单 → 刷新恢复存档，含 `menuNoAppearanceEntry`，16 项 checks）。`p5-theme` 已随主题收敛删除 |
 | `scripts/smoke-throttle.ts` | CPU 降速 6×，验证固定步长钳制                                                                      |
 
 浏览器冒烟测试用无头 Chrome + DevTools 协议（零依赖）；无头环境是软件渲染，FPS 不具参考性。
@@ -574,21 +574,25 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 
 用户 2026-12-18 决定：**主题只保留「纸雕白昼」**（删除霓虹折纸 / 水墨宣纸及主题切换）；**角色外观只保留「棱镜 · Prism」**（删除重锚 / 幽狐）；并做**全方位画质提升**（渲染与后期、材质贴图与光照、场景与对象造型、动态特效与界面）；用户同意启用实时阴影与 three 自带后期 addons（不新增 npm 依赖）。
 
-### 渲染管线（`src/render/Renderer.ts`）
+### 渲染管线（`src/render/Renderer.ts`；2026-12-18 第四批改为自适应手写后期链）
 
-- 抗锯齿：合成器 HalfFloat 渲染目标 `samples: 2`（MSAA 2x）+ 像素比上限 2。
-- 色调映射：`NeutralToneMapping`（保色相 PBR 中性映射），`toneMappingExposure = 1.05`，`OutputPass` 输出 sRGB。
-- 后期链：`RenderPass → UnrealBloomPass(strength 0.30, radius 0.68, threshold 0.74) → 纸雕色调分级 ShaderPass → OutputPass`；
-  `EffectComposer` 首次 `render()` 时创建，构造失败自动退回直接渲染；`webgl.info.autoReset = false`，F1 的绘制调用 / 三角面为整帧累计（含各 pass）。
-- 纸雕色调分级 Shader（`PaperGradeShader`，线性空间）：饱和度 1.08 / 亮部暖调 +3.5%、暗部微冷 / 暗角 0.58 / 纸纤维静态颗粒 0.022；
-  **高速边缘径向拉伸**（`uSpeed` 0..1，5 次径向采样 `0.008·uSpeed·(0.3+edge)`，中心保持清晰）；
-  **受击红色边缘晕影**（`uDamage` 0..1，只染画面边缘）。
-  `Renderer.setGradeState({ speed, damage })` 由 `App.render` 每帧调用：`speed = speedRatioAt(cameraSpeed)`（仅 playing；受击掉速回落）、`damage = player.hurtFlash > 0 ? 1 : 0`，两者用 `damp` 指数平滑；重开时 `damageFx` 清零。
-- 实时阴影：`shadowMap.enabled = true`、`PCFShadowMap`（three r187 已移除 PCFSoftShadowMap，用 PCF 避免告警）；太阳方向光 **2048²** 阴影贴图、正交 ±26m（每纹素约 2.5cm）、near 1 / far 120、bias −0.0006 / normalBias 0.04；`App.render` 每帧把光位设为「锚点 + (16, 30, −4)」、目标设为「锚点 + (0, 0, 14)」（锚点 = `centerline(cameraZ)`，z = `cameraZ − 4` / `+14`）。
+- 画质档位（`src/render/QualityGovernor.ts`）：`high / medium / low` 三档；**降档只降不升**（60Hz 下 rAF 看不出余量，避免反复升降重建渲染目标造成卡顿）。初始档位 `pickInitialTier(gpu)` 按 GPU 渲染器字符串（软件渲染 → low；Intel 集显 / Mali / Adreno / PowerVR → medium；其余独显 / Intel Arc / 未知 → high）。`QualityGovernor` 预热 1.5s 后按 0.5s 窗口统计（平均帧 > 22ms 或窗口内 ≥2 帧 > 45ms = 慢窗口），连续 2 个慢窗口降一档；> 0.25s 的超大帧间隔（切后台 / 暂停恢复）丢弃并清窗；`lock(tier)` 给 dev-only `?fx=`。
+- 档位预设（`QUALITY_PRESETS`）：
+
+  | 档位   | 像素比上限 | MSAA | 后期链 | 泛光分辨率 | 径向拉伸 | 阴影               | 像素预算 |
+  | ------ | ---------- | ---- | ------ | ---------- | -------- | ------------------ | -------- |
+  | high   | 2（≤ DPR） | 2x   | 有     | 1/2 分辨率 | 有（3 采样） | 2048²、每帧    | 6.0M     |
+  | medium | 1.25       | 0    | 有     | 1/4 分辨率 | 关       | 1024²、隔帧        | 2.1M     |
+  | low    | 1          | 0    | 无（直接渲染到屏幕） | — | — | 不更新（初始即低档时关投影 / shadowMap） | 2.4M |
+
+- 后期链（取代原 `EffectComposer → RenderPass → UnrealBloomPass(5 级 mip) → ShaderPass → OutputPass`，不再依赖 `UnrealBloomPass`）：场景 → 离屏 HalfFloat 目标（high 带 MSAA 2x）→ 亮部提取（4 点下采样 + `smoothstep(0.78, 1.06, luma)` 软阈值，1/2 或 1/4 分辨率）→ 可分离高斯模糊 H / V（5 次采样线性近似 9 抽头）→ **单次合成**（泛光 ×0.36 叠加 + 饱和度 1.08 + 亮暖暗冷 + 纸纤维颗粒 0.022 + 暗角 0.58 + 高速径向拉伸 3 采样（仅 high）+ 受击红晕 + 手写 `NeutralToneMapping`（exposure 1.05，与 three 公式一致）+ sRGB）。`webgl.info.autoReset = false`，每帧 `info.reset()`，F1 的绘制调用 / 三角面为整帧累计。
+- `setGradeState({ speed, damage })`（2026-12-18 第四批修复）：原实现写的是 `UniformsUtils.clone` 出来的对象且被 `ShaderPass` 再克隆一次（值从未生效）；现在直接写合成材质的 `uSpeed` / `uDamage` uniform。`App.render` 用 `speedRatioAt(cameraSpeed)`（仅 playing）与 `player.hurtFlash > 0` 做 `damp` 指数平滑后每帧下发，重开 `damageFx` 清零。
+- 实时阴影：`PCFShadowMap`（three r187 已移除 PCFSoftShadowMap）；**`shadowMap.autoUpdate = false`**，由 `App` 按档位节奏调用 `Renderer.requestShadowUpdate()`（high 每帧 2048² / medium 隔帧 1024² / low 不更新且 `sun.shadow.intensity = 0`；若开局即 low 则 `sun.castShadow = false` + `shadowMap.enabled = false`，避免空采样）；`App.applyShadowQuality(preset)` 处理贴图尺寸切换（释放旧贴图）与回调；太阳方向光正交 ±26m（2048² 每纹素约 2.5cm）、near 1 / far 120、bias −0.0006 / normalBias 0.04；`App.render` 把光位设为「锚点 + (16, 30, −4)」、目标「锚点 + (0, 0, 14)」（锚点 = `centerline(cameraZ)`，z = `cameraZ − 4` / `+14`）。
 - 补光（画质 2.0）：`SceneBuilder` 新增 `fill` 冷色方向光（`0xaecbff`、强度 0.42，从左前上方照、不投影），压低阴影面死黑，形成冷暖对比。
 - 接收 / 投射阴影：路面顶面 `receiveShadow`；路侧 10 类 + 前景 4 类 `castShadow + receiveShadow`；边柱 `castShadow`；3D 障碍真实几何 `castShadow + receiveShadow`（贴地洞面与 2D 代理除外）；角色（GLB / 程序化）`castShadow + receiveShadow`；金币 / 星星 `castShadow`。
 - blob 接触阴影（`BlobShadow`）：64×64 径向渐变软边 `DataTexture`，角色脚下不透明度 0.06–0.30 随离地高度衰减，色调跟随外观。
-- dev-only `?fx=low|nobloom|nomsaa|high`（发布构建恒为 high）：仅供无头冒烟 / 性能排查切换档位（low = 不启用合成器与阴影）。
+- dev-only `?fx=high|medium|low|nobloom|nomsaa`（发布构建恒为 auto）：前三者锁定档位，`nobloom` / `nomsaa` 在 high 基础上关泛光 / MSAA，用于冒烟与排查；无头 SwiftShader 自动落 low。
+- 像素预算：`applyCanvasScale` 取 `min(devicePixelRatio, pixelRatioCap)`，若内部像素超预算则按 `sqrt(budget / (w·h))` 收敛（下限 0.5），避免 4K / 超宽屏在高分屏上像素爆炸。
 
 ### 主题与场景（纸雕白昼）
 
@@ -597,13 +601,22 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 - 拼贴路面贴图：纸纤维噪点 + 每张纸片明暗差 + 加宽接缝，opacity 0.75。
 - 路侧 10 类多色纸雕元素 + 近景前景 4 类（花丛 / 草丛 / 矮栅栏 / 蘑菇）；远景 5 层（offset 62 / 52 / 44 / 36 / 27m，视差 0.14 / 0.30 / 0.48 / 0.68 / 0.85，含树线剪影层）；速度带为 V 形纸雕箭头（周期 6m、横跨赛道 86%）。
 - 障碍、拾取物、飞行物材质沿用调色板语义色；拾取物升级为车削圆边硬币与带倒角立体五角星（MeshStandard 自发光，泛光下有高光）。
-- 角色 GLB：`art-source/blender/build_characters.py` **只导出棱镜**（六棱下身 / 倒锥上身 / 肩部八面体 / 双臂 / 背后浮游棱片；高 1.85m / 126 三角面），仍满足 1 unit = 1m、脚底原点、面朝 +Z、无 root motion。
+- 角色 GLB：`art-source/blender/build_characters.py` **只导出棱镜**（2026-12-19 第八批 v8 美术升级：象牙白折纸机能开襟短夹克（`open_loft` 壳面 / 门襟折边 / 低立领 / 垂帽 / 双燕尾 / 肩育克）+ 深靛蓝拼袖与束脚长裤 + 动漫风脸型（杏眼 / 弧眉 / 微笑唇 / 腮红面片）+ 深靛蓝层次长发（8 片偏分刘海 / 鬓发 / 羽状层次发束 / 高马尾 / 呆毛）+ 露指手套与半握四指 / 拇指 + 象牙白 / 靛蓝拼色运动鞋 + 2 层棱晶翼饰 / 2 段式披帛，16 节点 `prism_torso / prism_head / prism_arm_l,r / prism_forearm_l,r / prism_leg_l,r / prism_shin_l,r / prism_foot_l,r / prism_ribbon_l1,l2,r1,r2`，节点原点在关节枢轴；全部带 UV 并由 `prism_textures.py` 程序化生成 7 材质（primary / secondary / front_accent / back_accent / skin / hair / eye）× baseColor / emissive / ORM / normal 共 28 张内嵌 JPEG 贴图；高 1.88m / 13336 三角面 / 7 材质 / 1.73MB），仍满足 1 unit = 1m、脚底原点、面朝 +Z、无 root motion、贴图零外链。
 
 ### 动态表现与界面
 
-- `PlayerView` 程序化动画（仅表现，不参与判定）：跑动起伏、空中拉伸、落地压缩回弹、滑铲前倾、变道侧倾；受击 0.25s 闪红保留；
-  **棱镜光环（画质 2.0）**：加色柔光 Sprite（64² 径向平方衰减贴图，呼吸脉动 opacity 0.22–0.32）+ 3 枚绕身浮游八面体晶片（`OctahedronGeometry(0.085)`，轨道半径 0.62m、高度约 0.95m 上下浮动并自转，`emissive 1.25`），`aura` 组只跟随脚底位置、不随身体压缩变形，颜色取外观 `palette.primary / accent`。
+- `PlayerView` 程序化动画与材质增强（2026-12-19 第五批重写步态，仅表现、不参与判定）：
+  - **骨骼姿态**：按节点名重挂 16 节点层级（躯干 → 头 / 上臂 → 前臂 / 披帛 1 → 2；腿 → 小腿 → 脚踝），平滑混合权重（`runBlend / airBlend / slideBlend / moveBlend`）摆出：单腿周期步态 `legGait(u)` 用关键帧三次 Hermite 周期采样 `sampleCycle`（u=0 脚跟着地；支撑相 21%：髋 -0.64→+0.62、膝 0.42→0.64→0.18、脚掌世界角 -0.22→0→+0.66；摆动相提膝峰值 1.76；`RUN_CADENCE = 16` ≈ 5.1 步/秒）、**支撑期骨盆高度由支撑腿长度反推** `gaitVerticalOffset(u)`（鞋底支撑相贴地，腾空段缓动 + 0.055m 抬升）、脚踝按「世界脚掌角度」滚动、对侧摆臂（摆臂 / 前臂逐级相位滞后；v7 修正：上臂 `-0.04 ± 0.48·cos`、屈肘 `1.42 ∓ 0.34·cos - 0.05·cosFore`，前摆手到胸高、后摆手落髋侧、肩内收 `±(0.035+0.02·cos)`，腾空手臂收敛至外展 0.12 / 肘 -0.95 ~ -1.2）、躯干前倾 0.24 + 肩髋反向扭转 0.19 + 头部反向补偿、重心左右摆动 0.022m、腾空分腿配平、落地屈膝 + 脚踝抵消保持脚掌贴地、低姿滑铲（前腿前伸脚跟着地 / 后腿折叠 / 躯干后仰 -0.92 / 后手撑地，下沉 0.46m）、待机垂臂呼吸环顾、变道侧倾（原有 `leanZ`）、受击后仰；披帛加长后加大后飘基角与两段相位滞后波动。
+  - **材质**：`injectRimLight` 用 `onBeforeCompile` 在 `<opaque_fragment>` 前把 `uRimColor · pow(1 − max(dot(normal, viewDir), 0), 2.6) · uRimStrength` 加到 `outgoingLight`（主体用 `palette.primary`、核心 / 棱翼用 `palette.accent`；受击闪红时压到 0.15×）；核心 / 棱翼自发光呼吸（`baseIntensity × (1 + 0.32 / 0.28 · breathe)`）。
+  - **棱镜特效**：加色柔光 Sprite（64² 径向平方衰减，呼吸脉动 opacity 0.22–0.32）+ **5 枚**绕身浮游八面体晶片（`OctahedronGeometry(0.085)`，轨道半径 0.6m 上下 ±0.08、高度约 0.98m 上下 0.34m 浮动并自转，样式各异）；**地面光环**（`RingGeometry(0.46, 0.68)` 贴地加色，呼吸 + 随速度增强、滑铲略收）；**速度拖尾**（贴地前宽后窄飘带：自定义 4 顶点几何 + 64 行 `DataTexture` 渐隐，随移动 / 速度显现、腾空减弱）；**落地冲击环**（`RingGeometry(0.42, 0.56)` 固定落地点 0.34s 放大 0.7→2.4 倍并淡出）。`aura` 组只跟随脚底位置、不随身体压缩变形。
 - `ParticleFx`（`src/render/ParticleFx.ts`）：InstancedMesh 池 128 片纸屑，事件 `coin / star / land / hit`（金币 7 / 星星 12 / 落地 6 / 受击 10），重力 11 m/s²；由 App 的拾取回调、落地检测、`onStumble` 触发，`render` 中推进。
 - `AmbientPaper`（`src/render/AmbientPaper.ts`，画质 2.0）：InstancedMesh 48 片小纸瓣（0.16×0.10m，奶油 / 白 / 浅粉 / 浅黄 / 淡青 6 色实例色），围绕相机锚点包裹盒（相对 z −10..+38m、x ±14m、y 0.35–6.6m）缓慢下落（0.28–0.70 m/s）、横向摆动、三轴自转；锚点前进时纸瓣相对后移并循环，重开 / 瞬移（位移 > 4m）自动重铺。
 - 速度线：暖白 `0xfff6e2`、普通混合；3D 风线 64 条 opacity 0.08–0.30、长 1.8–4.2m；2D 侧视 24 条 opacity 0.10–0.34。
 - 界面主题（`base.css` / `hud.css` / `screens.css`）：米白纸面 `#f3ead8`、墨色字 `#2b2118`、朱红 `#c2452d`、藏青 `#2f5d8a`；HUD 改米白半透明纸片 + 墨色字并补全维度倒计时 / 速度行样式；主菜单 / 外观（单卡居中）/ 说明 / 设置 / 暂停 / 结算改纸面卡片风（主按钮朱红渐变，选中卡用外观主色描边）。
+
+### 卡帧修复与逐帧热点（2026-12-18 第四批）
+
+- **实测**：本机集显 Intel UHD Graphics（headed Chrome，1266×626 CSS / DPR 1.5）改前默认 high 仅 **24.9 FPS**（p50 38ms / p95 48.8ms；氛围：`nobloom` 34.5 / `nomsaa` 37.4 / 无后期 69.5）；改后自适应 **auto → medium 80.9 FPS**（p50 12.1ms / p95 18.6ms），强制 low 117 FPS；ego lite（1377×751 / DPR 1.65）默认 medium，F1 面板 `画质 medium | 像素比 1.25`。无头软件渲染（SwiftShader）自动落 low。
+- **HUD 去掉 `backdrop-filter`**：`hud.css` 5 个面板原带 `backdrop-filter: blur(4px)`（覆盖逐帧变化的 WebGL 画布，合成器每帧回读模糊很贵）→ 改更高不透明度纸面底色（86% / 90% 等）+ 边框 + 投影；`Hud.update` 只在值变化时写 DOM（`setText` / 缓存 `lastIs2d / lastFlashOpacity / lastLane / lastWarning`；闪光在 0 时不再每帧写样式）。
+- **逻辑步热点**：`PickupManager.sync(chunks, revision)` 传 `spawner.revision`，版本未变直接返回（原每个 1/60s 逻辑步都新建 `Set` + `flatMap` 列表）；`PickupView` 无拾取物时不重传实例矩阵（原每帧上传 512 × 16 float）；`ChunkView.setView2d` 只在值变化时遍历槽位（原每帧对所有障碍设可见性 / 触发 `update(0)` 复位）；`Renderer.setGradeState` 修复失效 uniform（见上）。
+- **验证**：`tests/unit/render/qualityGovernor.test.ts` 锁定三档预设 / GPU 初档 / 连续慢窗降档 / 高帧不降 / 预热期忽略 / 卡顿帧计慢窗 / 超大间隔丢窗 / `lock` 锁定 / medium→low；`docs/PHASES.md` 头部「当前进度与交接」记录第四批验收数据。

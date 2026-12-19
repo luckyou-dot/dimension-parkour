@@ -1,4 +1,6 @@
-/* ---------- HUD（纸雕白昼主题：墨色字 + 米白半透明纸片） ---------- */
+/* ---------- HUD（纸雕白昼主题：墨色字 + 米白半透明纸片） ----------
+ * 注意：HUD 覆盖在逐帧变化的 WebGL 画布上，**不要使用 backdrop-filter**——
+ * 每帧对 canvas 区域做合成器模糊在集显上很贵（实测会把帧率拖垮）；语义靠纸面底色 + 边框 + 投影即可。 */
 
 .hud {
   position: absolute;
@@ -21,8 +23,7 @@
   padding: 8px 14px 9px;
   border: 1px solid rgb(43 33 24 / 12%);
   border-radius: 12px;
-  background: rgb(255 251 243 / 72%);
-  backdrop-filter: blur(4px);
+  background: rgb(255 251 243 / 86%);
   box-shadow: 0 4px 14px rgb(70 45 20 / 12%);
 }
 
@@ -50,8 +51,7 @@
   padding: 6px 26px 8px;
   border: 1px solid rgb(43 33 24 / 12%);
   border-radius: 14px;
-  background: rgb(255 251 243 / 72%);
-  backdrop-filter: blur(4px);
+  background: rgb(255 251 243 / 86%);
   box-shadow: 0 4px 14px rgb(70 45 20 / 12%);
 }
 
@@ -85,8 +85,7 @@
   padding: 6px 14px;
   border: 1px solid rgb(43 33 24 / 12%);
   border-radius: 999px;
-  background: rgb(255 251 243 / 72%);
-  backdrop-filter: blur(4px);
+  background: rgb(255 251 243 / 86%);
   box-shadow: 0 4px 14px rgb(70 45 20 / 12%);
 }
 
@@ -161,8 +160,7 @@
   padding: 7px 14px;
   border: 1px solid rgb(43 33 24 / 12%);
   border-radius: 999px;
-  background: rgb(255 251 243 / 72%);
-  backdrop-filter: blur(4px);
+  background: rgb(255 251 243 / 86%);
   box-shadow: 0 4px 14px rgb(70 45 20 / 12%);
 }
 
@@ -201,7 +199,7 @@
   bottom: 18px;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgb(255 251 243 / 56%);
+  background: rgb(255 251 243 / 74%);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -227,8 +225,7 @@
   padding: 6px 18px;
   border: 1px solid rgb(47 93 138 / 48%);
   border-radius: 999px;
-  background: rgb(255 251 243 / 80%);
-  backdrop-filter: blur(4px);
+  background: rgb(255 251 243 / 90%);
   box-shadow: 0 4px 14px rgb(70 45 20 / 14%);
   font-size: 13px;
   font-weight: 750;
@@ -261,7 +258,7 @@
   gap: 14px;
   padding: 3px 12px;
   border-radius: 999px;
-  background: rgb(255 251 243 / 58%);
+  background: rgb(255 251 243 / 78%);
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.08em;

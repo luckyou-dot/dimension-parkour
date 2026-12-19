@@ -4,8 +4,7 @@ import { createStaticObstacle, obstacleBox, obstacleDepth, obstacleX } from '../
 import { readEnum } from './obstacleParams';
 import type { ObstacleDefinition } from './ObstacleTypes';
 
-export const PILLAR_VARIANTS = ['short', 'tall'] as const;
-export type PillarVariant = (typeof PILLAR_VARIANTS)[number];
+const PILLAR_VARIANTS = ['short', 'tall'] as const;
 
 /** 立柱高度：short 可跳，tall 只能变道 */
 export function pillarHeight(def: ChunkObstacleDef): number {

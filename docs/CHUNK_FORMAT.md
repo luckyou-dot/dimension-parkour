@@ -205,5 +205,5 @@ chunk 长度 36–40m。两个池覆盖全部 12 类障碍（高柱只在 3D）�
    - 只删障碍，不改参数。
 
 子集自动合法：删障碍不会产生新的必死组合，所以完整 chunk 只需过一次 `validateChunk` 与 `verifyChunk`。
-单测对三套主题变体重新跑 `validateChunk` 与 `verifyChunk`，并对抽稀后的 chunk 跑 `verifyChunk`。
+单测对纸雕白昼主题变体（唯一主题）重新跑 `validateChunk` 与 `verifyChunk`，并对抽稀后的 chunk 跑 `verifyChunk`。
 数值与实测曲线见 `docs/BALANCE.md` §12。

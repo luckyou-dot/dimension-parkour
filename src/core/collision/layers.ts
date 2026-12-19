@@ -1,5 +1,3 @@
-import type { Aabb } from './shapes';
-
 /** 六个环境碰撞层（集中定义；新增层时必须同步 COLLISION_MATRIX） */
 export const COLLISION_LAYER_NAMES = [
   'world',
@@ -11,18 +9,7 @@ export const COLLISION_LAYER_NAMES = [
 ] as const;
 
 export type CollisionLayerName = (typeof COLLISION_LAYER_NAMES)[number];
-/** 层的位掩码 */
-export type CollisionMask = number;
 export type DimensionMode = '2d' | '3d';
-
-export const COLLISION_LAYERS: Readonly<Record<CollisionLayerName, CollisionMask>> = {
-  world: 1 << 0,
-  hazard: 1 << 1,
-  trigger: 1 << 2,
-  pickup: 1 << 3,
-  phase2d: 1 << 4,
-  phase3d: 1 << 5,
-};
 
 export interface CollisionLayerRule {
   /** 在哪些维度生效：both = 2D / 3D 都参与 */
@@ -51,26 +38,10 @@ export const COLLISION_MATRIX: Readonly<Record<CollisionLayerName, CollisionLaye
   phase3d: { dimension: '3d', blocking: true, hazard: false, pickup: false, trigger: false },
 };
 
-/** 带层标记的碰撞盒（P3 用到 world / hazard；P4 起加入 phase2d / phase3d） */
-export interface CollisionLayerBox extends Aabb {
-  readonly layer: CollisionLayerName;
-}
-
 export function isLayerActiveInDimension(
   layer: CollisionLayerName,
   dimension: DimensionMode,
 ): boolean {
   const rule = COLLISION_MATRIX[layer];
   return rule.dimension === 'both' || rule.dimension === dimension;
-}
-
-/** 维度 → 激活层掩码（P4 切换维度时使用） */
-export function layerMaskForDimension(dimension: DimensionMode): CollisionMask {
-  let mask = 0;
-  for (const layer of COLLISION_LAYER_NAMES) {
-    if (isLayerActiveInDimension(layer, dimension)) {
-      mask |= COLLISION_LAYERS[layer];
-    }
-  }
-  return mask;
 }
