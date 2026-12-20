@@ -122,7 +122,7 @@ function segmentIntersectsRect2D(
 }
 
 /** 线段（XZ 平面）到 AABB 的最短距离；相交时为 0 */
-export function segmentAabbDistance2D(
+function segmentAabbDistance2D(
   ax: number,
   az: number,
   bx: number,

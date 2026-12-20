@@ -310,20 +310,24 @@ P4 的体素房间（`TrackView` + `CorridorView`）已删除，P5 起场景完�
 - `ThemeManager` 构造时一次性应用调色板：`scene.background = 天空渐变贴图`（第十六批 512²：多段晴空渐变 + 右上暖阳光晕 / 16 瓣长短放射光芒 / 日轮 + 两层天际卷云带 + 九朵立体层叠纸云 + 5 只纸鸟 + 颗粒）、
   雾（`0xf6e7cf` 48–185）、半球光 1.08 / 太阳光 2.7、冷色补光 0.52、共享赛道材质；`reset()` / `update(cameraZ, centerline, view2d)` 更新 6 层远景视差、地板外田野平面与 3D 纸云；`Renderer` 后期调色（泛光 0.46 / 阈值 0.72 / 饱和度 1.15 / 暖色 0.052 / 暗角 0.46 / 颗粒 0.018 / 曝光 1.08）。
 - 路侧、前景取 `themeAt(0)` 按绝对 z 摆放（`ChunkView`）；远景 **6 层**（雪线远山 68m / 蓝绿山脉 58m / 缓丘 49m / 尖顶树线 41m / 近丘 34m / 草坡 27m，视差 0.10 / 0.24 / 0.40 / 0.56 / 0.72 / 0.86）按相机循环平移，2D 下纵向缩放到 `BACKDROP_SCALE_2D = 0.36`。
+- **2D 街景退后（第十九批）**：2D 视角下路侧 / 前景的实例网格切到 `mutedBackdropGeometry`（顶点色饱和度 → 0.72、向暖白 `(0.95, 0.86, 0.72)` 混合 0.16；原几何共享一份克隆，切回 3D 恢复），同时 `ThemeManager` 把雾范围按 `view2d`（`blend2d`）插值到 `20.4–44m`（`FOG_2D_NEAR` / `FOG_2D_FAR`）：切片内障碍距相机约 18m 不受雾影响，街景（`+x 5.3–12.8m`，距相机约 21–29m）获得 5–35% 暖白纸雾；远景层与天空 `fog: false` 不受影响。`chunkView.test.ts` 锁定降饱和变体与雾切换。
 - **2D 天空色 `sky2d`**（`0xf3ead8`）：单主题下背景始终是天空渐变贴图，`sky2d` 字段保留给单测「2D 天空不比 3D 背景暗」的约束（`themeVariant.test.ts`）。
 - **路侧只属于表现层**：不进碰撞层、不挂裁剪平面、不占用 `|x| < 2` 的中央切片；2D 切片视图下不隐藏，而是由 `ChunkView.setView2d` 重排到赛道后方（+x）当侧视纸雕街景（相机在 -X 侧，道具在 +x 更远、被角色 / 障碍遮挡）。
 - **路侧元素（第十六批重写）**：**17 类**纸雕元素（拱门 / 圆形纸树 / 樱花树 / 松树 / 柏树 / 枫树 / 小屋 / 联排小铺 / 谷仓 + 筒仓 / 风车 / 灯塔 / 热气球 / 旗杆 / 彩旗架 / 集市箱 / 水井 / 花车）+ **7 类近景前景**（花丛 / 草丛 / 栅栏 / 蘑菇 / 灌木 / 岩石 / 向日葵），多色零件用顶点色烘焙进同一几何，
   共享一个 `MeshStandardMaterial({ vertexColors: true, map: paperGrain, side: DoubleSide, roughness: 0.93 })`；每类一个 `InstancedMesh`，投射并接收实时阴影；路面积木 `receiveShadow = true`、边柱与前景 `castShadow = true`。
-- **障碍双风格**（`obstaclePalette.ts` + `ObstacleView`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光；
-  2D 维度 = `MeshBasicMaterial` 扁平纸片 + 白色描边（`EdgesGeometry` 的 `LineSegments` 作为盒体子节点）+ 另一套调色板
-  （致命色最醒目：低梁 / 立柱 / 移动块 / 相位墙 / 激光束 / 断崖警示边；轻障碍用黄 / 青绿；弹跳板与崩塌平台与危险色明显不同）。
+- **障碍双风格**（`obstaclePalette.ts` + `ObstacleView`）：3D 维度 = `MeshStandardMaterial` 体积感 + 自发光（`PAPER_3D`：朱红 / 赭黄 / 牛皮纸色）；
+  2D 维度 = `MeshBasicMaterial` 扁平纸片 + 白色描边（`EdgesGeometry` 的 `LineSegments` 作为盒体子节点）+ 另一套调色板。
   只剩纸雕白昼一套主题（`OBSTACLE_THEME_STYLES.paper`：3D / 2D 两套调色板，3D 自发光系数 0.3）；
   `ObstacleViewFactory.create(obstacle, dimension, theme = 'paper', centered)` 仍按「维度」缓存整套材质；3D 真实几何 `castShadow / receiveShadow = true`（洞面与 2D 代理除外）。
   由 `tests/unit/render/obstacleDimension.test.ts` 锁定。
   **2D 下所有障碍都用切片内侧面的扁平代理**（`userData.part = 'proxy'`，位于 `x = sliceHalfWidth − 0.05`、朝 −X、**一律带白色描边**），
   真实几何只在 3D 显示：2D 锁中道后三条车道都会撞上，而轻障碍的真实厚度只有 0.14–0.18m，侧视会退化成细线。
-  代理的填充用深色、描边用白色：在浅色纸面上只有「深色填充 + 白描边」读得出来
-  （2026-12-14 修复：摆锤锯与地刺的代理此前没有描边，曾等于隐身却照样触发 Stumble；由 `obstacleDimension.test.ts` 锁定每个代理都有描边）。
+  **2026-12-20 第十九批（2D 可读性，组合方案 C）**：
+  - 2D 专属高可见配色 `PAPER_2D`（场景街景中不出现的「墨黑 + 警示色」，第二十一批起同时避开车道色系）：致命（`lowBar` / `pillar` / `entity` / `wall` / `gapEdge`）= 警示玫红 `0xff2e88`（叠加墨黑 `0x17121f` 条带），`beam` `0xff4ba0`，轻障碍 `slow` = 亮冷青 `0x17b6d9`，`frame` `0x2b2233`，`pad` `0x2ecf7a`，`crumble` `0x9a6be0`，`gap` `0x17121f`；对应 3D 调色板 `PAPER_3D` = 洋红 `0xd81e86`（致命全部）、亮冷青 `0x16accb`（`slow`）、墨紫灰 `0x443858`（`frame`）、翠绿 `0x28b477`（`pad`）、亮紫 `0x8460dc`（`crumble`）、`0x2b2118`（`gap`）——旧橙 / 琥珀 / 牛皮纸棕 / 2D 明黄都会与车道暖米 / 赭橙 / 砖红 / 藏青虚线撞色；
+    **所有 2D 代理（无论 chunk 属于 3D 池还是 2D 池）一律用 `PAPER_2D`**（`createStyle` 的 `proxyPalette` 恒取 `obstaclePaletteFor('2d', theme)`，代理材质不透明）；3D 真实几何仍用 `PAPER_3D`。
+  - 厚奶油白描边：`proxyMesh` 返回 Group = 彩色面片（保留 1px 白细线勾内缘）+ 后置外扩 `PROXY_OUTLINE_WIDTH = 0.07m` 的奶油白 `0xfff8ea` 背板；`proxyBand` 叠墨黑警示条带；`groundBand` 在障碍底部叠语义色贴地警示带（高 0.14m、带白框）；`sectionHalo` 给断崖 / 崩塌平台断面加白框。轻障碍细构件在 2D 视觉上加粗（铁架立柱 0.16m / 护栏横栏 0.78×0.22m / 锯齿底宽 0.28m），避免被厚描边吃掉。
+  - 2D 背景退后：`ChunkView` 在 2D 视角把路侧 / 前景实例换成顶点色降饱和 + 暖白混合变体（`mutedBackdropGeometry`，WeakMap 缓存，切回 3D 恢复原几何）；`ThemeManager.updateFog2d` 把雾压近到 `20.4–44m`（按 `view2d` 插值，3D 恢复 48–185）：障碍不受雾影响，街景按距离获得 5–35% 暖白纸雾；天空背景与远景剪影（`fog: false`）不受影响。
+  - 早期规则「深色填充 + 白色描边」（2026-12-14 修复摆锤锯 / 地刺无描边）由上述体系取代；`obstacleDimension.test.ts` 继续锁定每个代理都有 `LineSegments` 子节点，并新增锁定 2D 语义色、奶油白背板与 3D 视图不混入 2D 配件。
   相位墙只在自身维度显示（另一个维度下既不阻挡也不显示）。
   **切点之后 2D 段的障碍在 3D 视图里一律居中显示**（`ObstacleViewFactory.create(..., centered = true)`：不按车道摆放、移动块不横移），
   作为「切过去之后的样子」的预告——2D 段在切点前约 190m 就生成好了，若在 3D 里按车道画，玩家会把它当成可以变道躲的 3D 障碍
@@ -344,7 +348,7 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
 - 碰撞投影在数据侧完成：`projectBox2d` 把车道障碍的 x 收到中央车道宽（全宽障碍保持原样）；
   `ChunkWorld` 作为 `CollisionSink` 在收集盒时按当前模式投影（`setMode('2d')`），不再预计算两套盒。
 - 显示由 `ObstacleView.setView2d` 切换：2D 隐藏全部真实几何、显示切片内侧面的扁平面代理
-  （轻障碍拼出「低栏 / 细高框」轮廓并加白色描边，最小可视 z 厚度 0.5m）。
+  （轻障碍拼出「低栏 / 细高框」轮廓并加白色描边，最小可视 z 厚度 0.5m；第十九批起所有代理都带奶油白厚描边背板与语义色贴地警示带）。
 - 裁剪中心跟随中心线（`setClipLimit(halfWidth, centerline(cameraZ))`）：`limit >= clipOpenHalfWidth`（4.5m）时
   两个常数都取 `CLIP_DISABLED = 1e6`（等价不裁剪，3D），2D 下为 `sliceHalfWidth = 2m`；
   平面数量始终为 2，切换不触发 shader 重编译。边柱在 `postOffset = 4.06m`，位于 2D 切片之外，2D 下被裁掉。
@@ -479,12 +483,12 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
   `PlayerController.checkHazards` 在 lethalHazards 之前先扫 `projectileHazards`，任何接触（站立 / 跳跃 / 滑铲、
   是否在受击减速恢复期）都直接 `die('hitProjectile')`，失败慢镜头与 `resultsReady` 规则同 `hitObstacle`；
   结算原因新增 `hitProjectile` → 文案「被导弹击中」。滑铲或跳跃躲开仍然无伤（用户 2026-12-14 躲法不变；2026-12-19 用户要求命中即失败）。
-- `Missile.ts`：`missile_low` / `missile_high` 判定盒与中心高度的纯函数（`Meteor.ts` 已于 2026-12-19 第十一批随陨石功能删除；`PROJECTILE_KINDS` 只剩两种导弹）。
+- `Missile.ts`：三种发射高度导弹 `missile_slide` / `missile_run` / `missile_jump` 的判定盒与中心高度纯函数（2026-12-20 第二十批；`Meteor.ts` 已于 2026-12-19 第十一批随陨石功能删除）。判定盒统一高 0.45m、宽 0.44m、长 1.6m，只改竖直位置：滑铲高度 `[0.42, 0.87]`（只能跳）、正常奔跑高度 `[1.25, 1.70]`（滑铲 / 跳都能躲）、第一次跳跃高度 `[2.52, 2.97]`（不要起跳，站立 / 滑铲通过）；生成器在 `PROJECTILE_KINDS` 三者中等概率随机，`clearance` 按各自躲法取 `before 6.5 / 4.3 / 9m`、`after` 均 4.7m。`ProjectileView` 的弹体、激光射线、准星、定位光线全部取 `projectile.y`（= 该类型判定盒中心），无需按类型分支。
 - `Warning.ts`：预警数据（`laneX / meetZ / height / leadTime / elapsed`）与进度（`warningProgress`）。表现层 `ProjectileView` 按槽位一一对应绘制（每槽根节点 7 个：group / strip / proxyBand / proxyRay / proxyDot / dot / proxyFlow）：
   3D 下导弹是**与弹体中心同高**的**纤细红白激光**（红线 Line + 0.07m 白金亮芯 + 0.13m 红色柔光，**沿导弹所在车道固定、不追踪角色左右**、按中心线采样贴弯道、**越过会合点朝玩家侧延伸 1.5m**）+ 极淡红命中走廊薄雾（1.5%–6%）+ **贴地警示车道**（角色脚下 → 会合点，透明底细边界线 + 稀疏人字纹，贴地 5cm + polygonOffset）+ 会合点目标组（贴地分段圆环 `warnTargetOuter` + 面向相机的锁定准星外环 `warnReticleOuter` / 随进度扩张内环 `warnReticleInner` + 垂直定位光线 `warnDrop`）；
   2D 下收拢到中道、预警换成切片内侧面同高的半透明光晕代理（`proxyBand`，带白色描边）+ **纤细独立红线**（`proxyRay`，粗 0.075m，与弹体中心同高）+ 亮芯 + **流动箭头带**（`proxyFlow`，0.22m 高，透明底细人字纹朝角色滚动）+ **目标准星**（`proxyDot`，2.05→1.08m 随进度收紧 / 自转 / 脉动），**一直水平射到角色身上（`playerZ`）**，不是止于会合点（会合点在玩家前方约 15m，正在 2D 画面右边界之外）。
   注意 `proxyRayCore` / `proxyBandRay` 是普通子 Mesh（不带 `rotation.y = −π/2`）：父平面已旋转到 ZY 平面，子节点再转一次会变成正对 z 的薄片、侧视下看不见。
-  导弹尾翼高度 = 判定盒高度（低空 / 高空都是 0.45m），「画出来的就是判定的」。
+  导弹尾翼高度 = 判定盒高度（三种高度都是 0.45m），弹体中心 = 判定盒中心，射线 / 准星 / 定位光线都随 `projectile.y` 升降，「画出来的就是判定的」。
 
 **拾取物**（`src/gameplay/pickups/PickupManager.ts`）：
 
@@ -496,7 +500,7 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
   `PickupView` 用两个实例化网格每帧重写实例矩阵。
 
 **计分**（`src/gameplay/ScoreManager.ts`，纯类）：距离分按玩家实际前进的米数 × 当前倍率累加；金币 / 星星按收集瞬间的倍率计分；
-每 5 颗星倍率 +0.5，封顶 5.0×；总分只增不减。HUD 增加顶部中央总分、右上倍率、左下金币 / 星星计数。
+每 5 颗星倍率 +0.5，封顶 5.0×；总分只增不减。现行 HUD（2026-12-19 极简纸雕风，见 §5.6）：左上单张卡片显示总分 + 金币 / 星星 + 距离 / 速度（**不显示倍率**），底部中央维度徽章 + 下次切换倒计时；减速面板与结算页仍显示倍率数据。
 
 **事件**：`pickup.collected`、`projectile.spawned`。
 
@@ -601,31 +605,31 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 - 后期链（取代原 `EffectComposer → RenderPass → UnrealBloomPass(5 级 mip) → ShaderPass → OutputPass`，不再依赖 `UnrealBloomPass`）：场景 → 离屏 HalfFloat 目标（high 带 MSAA 2x）→ 亮部提取（4 点下采样 + `smoothstep(0.78, 1.06, luma)` 软阈值，1/2 或 1/4 分辨率）→ 可分离高斯模糊 H / V（5 次采样线性近似 9 抽头）→ **单次合成**（泛光 ×0.36 叠加 + 饱和度 1.08 + 亮暖暗冷 + 纸纤维颗粒 0.022 + 暗角 0.58 + 高速径向拉伸 3 采样（仅 high）+ 受击红晕 + 手写 `NeutralToneMapping`（exposure 1.05，与 three 公式一致）+ sRGB）。`webgl.info.autoReset = false`，每帧 `info.reset()`，F1 的绘制调用 / 三角面为整帧累计。
 - `setGradeState({ speed, damage })`（2026-12-18 第四批修复）：原实现写的是 `UniformsUtils.clone` 出来的对象且被 `ShaderPass` 再克隆一次（值从未生效）；现在直接写合成材质的 `uSpeed` / `uDamage` uniform。`App.render` 用 `speedRatioAt(cameraSpeed)`（仅 playing）与 `player.hurtFlash > 0` 做 `damp` 指数平滑后每帧下发，重开 `damageFx` 清零。
 - 实时阴影：`PCFShadowMap`（three r187 已移除 PCFSoftShadowMap）；**`shadowMap.autoUpdate = false`**，由 `App` 按档位节奏调用 `Renderer.requestShadowUpdate()`（high 每帧 2048² / medium 隔帧 1024² / low 不更新且 `sun.shadow.intensity = 0`；若开局即 low 则 `sun.castShadow = false` + `shadowMap.enabled = false`，避免空采样）；`App.applyShadowQuality(preset)` 处理贴图尺寸切换（释放旧贴图）与回调；太阳方向光正交 ±26m（2048² 每纹素约 2.5cm）、near 1 / far 120、bias −0.0006 / normalBias 0.04；`App.render` 把光位设为「锚点 + (16, 30, −4)」、目标「锚点 + (0, 0, 14)」（锚点 = `centerline(cameraZ)`，z = `cameraZ − 4` / `+14`）。
-- 补光（画质 2.0）：`SceneBuilder` 新增 `fill` 冷色方向光（`0xaecbff`、强度 0.42，从左前上方照、不投影），压低阴影面死黑，形成冷暖对比。
-- 接收 / 投射阴影：路面顶面 `receiveShadow`；路侧 10 类 + 前景 4 类 `castShadow + receiveShadow`；边柱 `castShadow`；3D 障碍真实几何 `castShadow + receiveShadow`（贴地洞面与 2D 代理除外）；角色（GLB / 程序化）`castShadow + receiveShadow`；金币 / 星星 `castShadow`。
+- 补光（画质 2.0；第十六批调暖调亮）：`SceneBuilder` 新增 `fill` 冷色方向光（`0xb8d2ff`、强度 0.52，从左前上方照、不投影），压低阴影面死黑，形成冷暖对比。
+- 接收 / 投射阴影：路面顶面 `receiveShadow`；路侧 17 类 + 前景 7 类 `castShadow + receiveShadow`；边柱 `castShadow`；3D 障碍真实几何 `castShadow + receiveShadow`（贴地洞面与 2D 代理除外）；角色（GLB / 程序化）`castShadow + receiveShadow`；金币 / 星星 `castShadow`。
 - blob 接触阴影（`BlobShadow`）：64×64 径向渐变软边 `DataTexture`，角色脚下不透明度 0.06–0.30 随离地高度衰减，色调跟随外观。
 - dev-only `?fx=high|medium|low|nobloom|nomsaa`（发布构建恒为 auto）：前三者锁定档位，`nobloom` / `nomsaa` 在 high 基础上关泛光 / MSAA，用于冒烟与排查；无头 SwiftShader 自动落 low。
 - 像素预算：`applyCanvasScale` 取 `min(devicePixelRatio, pixelRatioCap)`，若内部像素超预算则按 `sqrt(budget / (w·h))` 收敛（下限 0.5），避免 4K / 超宽屏在高分屏上像素爆炸。
 
 ### 主题与场景（纸雕白昼）
 
-- 天空：`surfaceTextures.createPaperSkyTexture()` 256² 四段竖向渐变（天蓝 → 软青 → 暖米白）+ 12 道放射光芒 + 太阳圆盘 + 5 朵带冷色投影的层叠剪纸云 + 3 只纸鸟，作为 `scene.background`（3D / 2D 都使用）。
-- 调色板：背景 `0xcfe3ea` / `sky2d` `0xf3ead8` / 雾 `0xf2e7d2`（42–165）/ 半球光 1.02（天 `0xfff6e4` / 地 `0xd8c4a0`）/ 太阳光 2.55（`0xfff1d4`）；路面顶 `0xe9dcc3`、侧 `0xb9a98c`、虚线 `0x2f5d8a`、速度带 `0xd0b98f`、边轨 `0xc2452d`、边柱 `0x2f5d8a`。
-- 拼贴路面贴图：纸纤维噪点 + 每张纸片明暗差 + 加宽接缝，opacity 0.75。
-- 路侧 10 类多色纸雕元素 + 近景前景 4 类（花丛 / 草丛 / 矮栅栏 / 蘑菇）；远景 5 层（offset 62 / 52 / 44 / 36 / 27m，视差 0.14 / 0.30 / 0.48 / 0.68 / 0.85，含树线剪影层）；速度带为 V 形纸雕箭头（周期 6m、横跨赛道 86%）。
-- 障碍、拾取物、飞行物材质沿用调色板语义色；拾取物升级为车削圆边硬币与带倒角立体五角星（MeshStandard 自发光，泛光下有高光）。
-- 角色 GLB：`art-source/blender/build_characters.py` **只导出棱镜**（2026-12-19 第八批 v8 美术升级：象牙白折纸机能开襟短夹克（`open_loft` 壳面 / 门襟折边 / 低立领 / 垂帽 / 双燕尾 / 肩育克）+ 深靛蓝拼袖与束脚长裤 + 动漫风脸型（杏眼 / 弧眉 / 微笑唇 / 腮红面片）+ 深靛蓝层次长发（8 片偏分刘海 / 鬓发 / 羽状层次发束 / 高马尾 / 呆毛）+ 露指手套与半握四指 / 拇指 + 象牙白 / 靛蓝拼色运动鞋 + 2 层棱晶翼饰 / 2 段式披帛，16 节点 `prism_torso / prism_head / prism_arm_l,r / prism_forearm_l,r / prism_leg_l,r / prism_shin_l,r / prism_foot_l,r / prism_ribbon_l1,l2,r1,r2`，节点原点在关节枢轴；全部带 UV 并由 `prism_textures.py` 程序化生成 7 材质（primary / secondary / front_accent / back_accent / skin / hair / eye）× baseColor / emissive / ORM / normal 共 28 张内嵌 JPEG 贴图；高 1.88m / 13336 三角面 / 7 材质 / 1.73MB），仍满足 1 unit = 1m、脚底原点、面朝 +Z、无 root motion、贴图零外链。
+- 天空：`surfaceTextures.createPaperSkyTexture()` 512² 多段晴空渐变（暖米白天际线 → 浅青 → 晴蓝 → 深天青）+ 右上暖阳光晕 / 16 瓣放射光芒 / 日轮 + 两层卷云带 + 九朵立体层叠剪纸云（冷蓝紫投影 / 亮白顶光 / 暖色底缘）+ 五只纸鸟 + 纸纤维颗粒，作为 `scene.background`（3D / 2D 都使用）。
+- 调色板：背景 `0xcfe3ea` / `sky2d` `0xf3ead8` / 雾 `0xf6e7cf`（3D 48–185；2D 按 `blend2d` 压近到 20.4–44m）/ 半球光 1.08（天 `0xe2f0ff` / 地 `0xe0c9a0`）/ 太阳光 2.7（`0xfff0cf`）/ 补光 `0xb8d2ff` 0.52；路面顶 `#ffffff`（纸砖贴图供色）、侧 `0xb9a98c`、草地 `0xffffff`（草坪贴图）、路缘 `0xf6ead2`、虚线 `0x2f5d8a`、速度带 `0xd98f63`、边轨 `0xc2452d`、边柱 `0x2f5d8a`。
+- 路面贴图：`createRoadTexture` 256² 暖奶油纸砖（4m 平铺）+ `createMeadowTexture` 512² 分层草坪与野花 + `createOuterFieldTexture` 512² 拼布农田 / 纸河（360m 平面，2D 隐藏）+ `createFloorStrataTexture` 128² 纸层剖面；`surface` 拼贴 overlay 只铺 8m 赛道内、opacity 0.22。
+- 路侧 17 类多色纸雕元素 + 前景 7 类（花丛 / 草丛 / 栅栏 / 蘑菇 / 灌木 / 岩石 / 向日葵）；远景 6 层（offset 68 / 58 / 49 / 41 / 34 / 27m，视差 0.10 / 0.24 / 0.40 / 0.56 / 0.72 / 0.86，含树线剪影层；2D 纵向缩放 0.36）+ 10 朵 3D 纸云 InstancedMesh；速度带为 V 形纸雕箭头（周期 6m、横跨赛道 86%）；2D 下路侧 / 前景重排到 +x 当纸雕街景并换降饱和 + 暖白混合变体（见 §5 / 第十九批）。
+- 障碍、拾取物、飞行物材质沿用调色板语义色（第二十一批：3D / 2D 障碍色全部避开车道暖米 / 赭橙 / 砖红 / 藏青色系，见 `obstaclePalette.ts` 与 `docs/BALANCE.md` §10）；拾取物升级为车削圆边硬币与带倒角立体五角星（MeshStandard 自发光，泛光下有高光）。
+- 角色 GLB：`art-source/blender/build_characters.py` **只导出棱镜**（2026-12-19 第八批 v8 美术升级：象牙白折纸机能开襟短夹克（`open_loft` 壳面 / 门襟折边 / 低立领 / 垂帽 / 双燕尾 / 肩育克）+ 深靛蓝拼袖与束脚长裤 + 动漫风脸型（杏眼 / 弧眉 / 微笑唇 / 腮红面片）+ 深靛蓝层次长发 + 露指手套与半握四指 / 拇指 + 象牙白 / 靛蓝拼色运动鞋 + 棱晶翼饰；**当前为 12 个网格节点** `prism_torso / prism_head / prism_arm_l,r / prism_forearm_l,r / prism_leg_l,r / prism_shin_l,r / prism_foot_l,r`（v13 已移除 4 段披帛 `prism_ribbon_*`），节点原点在关节枢轴；全部带 UV 并由 `prism_textures.py` 程序化生成 7 材质（primary / secondary / front_accent / back_accent / skin / hair / eye）× baseColor / emissive / ORM / normal 共 28 张内嵌 JPEG 贴图；高 1.88m / 14292 三角面 / 7 材质 / 约 1.74MB），仍满足 1 unit = 1m、脚底原点、面朝 +Z、无 root motion、贴图零外链。
 
 ### 动态表现与界面
 
 - `PlayerView` 程序化动画与材质增强（2026-12-19 第五批重写步态，仅表现、不参与判定）：
-  - **骨骼姿态**：按节点名重挂 16 节点层级（躯干 → 头 / 上臂 → 前臂 / 披帛 1 → 2；腿 → 小腿 → 脚踝），平滑混合权重（`runBlend / airBlend / slideBlend / moveBlend`）摆出：单腿周期步态 `legGait(u)` 用关键帧三次 Hermite 周期采样 `sampleCycle`（u=0 脚跟着地；支撑相 21%：髋 -0.64→+0.62、膝 0.42→0.64→0.18、脚掌世界角 -0.22→0→+0.66；摆动相提膝峰值 1.76；`RUN_CADENCE = 16` ≈ 5.1 步/秒）、**支撑期骨盆高度由支撑腿长度反推** `gaitVerticalOffset(u)`（鞋底支撑相贴地，腾空段缓动 + 0.055m 抬升）、脚踝按「世界脚掌角度」滚动、对侧摆臂（摆臂 / 前臂逐级相位滞后；v7 修正：上臂 `-0.04 ± 0.48·cos`、屈肘 `1.42 ∓ 0.34·cos - 0.05·cosFore`，前摆手到胸高、后摆手落髋侧、肩内收 `±(0.035+0.02·cos)`，腾空手臂收敛至外展 0.12 / 肘 -0.95 ~ -1.2）、躯干前倾 0.24 + 肩髋反向扭转 0.19 + 头部反向补偿、重心左右摆动 0.022m、腾空分腿配平、落地屈膝 + 脚踝抵消保持脚掌贴地、低姿滑铲（前腿前伸脚跟着地 / 后腿折叠 / 躯干后仰 -0.92 / 后手撑地，下沉 0.46m）、待机垂臂呼吸环顾、变道侧倾（原有 `leanZ`）、受击后仰；披帛加长后加大后飘基角与两段相位滞后波动。
+  - **骨骼姿态**：按节点名重挂 12 节点层级（躯干 → 头 / 上臂 → 前臂；腿 → 小腿 → 脚踝；v13 已移除披帛节点），平滑混合权重（`runBlend / airBlend / slideBlend / moveBlend`）摆出：单腿周期步态 `legGait(u)` 用关键帧三次 Hermite 周期采样 `sampleCycle`（u=0 脚跟着地；支撑相 21%：髋 -0.64→+0.62、膝 0.42→0.64→0.18、脚掌世界角 -0.22→0→+0.66；摆动相提膝峰值 1.76；`RUN_CADENCE = 16` ≈ 5.1 步/秒）、**支撑期骨盆高度由支撑腿长度反推** `gaitVerticalOffset(u)`（鞋底支撑相贴地，腾空段缓动 + 0.055m 抬升）、脚踝按「世界脚掌角度」滚动、对侧摆臂（摆臂 / 前臂逐级相位滞后；v7 修正：上臂 `-0.04 ± 0.48·cos`、屈肘 `1.42 ∓ 0.34·cos - 0.05·cosFore`，前摆手到胸高、后摆手落髋侧、肩内收 `±(0.035+0.02·cos)`，腾空手臂收敛至外展 0.12 / 肘 -0.95 ~ -1.2）、躯干前倾 0.24 + 肩髋反向扭转 0.19 + 头部反向补偿、重心左右摆动 0.022m、腾空分腿配平、落地屈膝 + 脚踝抵消保持脚掌贴地、**滑铲（第十二～十四批定稿：天天酷跑式前倾低姿）**：整体下沉 0.58m、躯干前倾 1.12 rad（约 64°，不后仰）、抬头看路（`headX -1.02`）、左腿前伸脚跟着地脚尖上翘（`-1.42 / 0.30 / 0.44`）、右腿折叠收起膝盖离地靴底平贴（`-1.25 / 2.60 / -1.35`）、双臂顺前倾躯干向后下方拖曳（肘弯 35–45°）、整身绕 Y 侧转 -0.12 / 绕 Z 侧倾 0.08、待机垂臂呼吸环顾、变道侧倾（原有 `leanZ`）、受击后仰。
   - **材质**：`injectRimLight` 用 `onBeforeCompile` 在 `<opaque_fragment>` 前把 `uRimColor · pow(1 − max(dot(normal, viewDir), 0), 2.6) · uRimStrength` 加到 `outgoingLight`（主体用 `palette.primary`、核心 / 棱翼用 `palette.accent`；受击闪红时压到 0.15×）；核心 / 棱翼自发光呼吸（`baseIntensity × (1 + 0.32 / 0.28 · breathe)`）。
   - **棱镜特效**：加色柔光 Sprite（64² 径向平方衰减，呼吸脉动 opacity 0.22–0.32）+ **5 枚**绕身浮游八面体晶片（`OctahedronGeometry(0.085)`，轨道半径 0.6m 上下 ±0.08、高度约 0.98m 上下 0.34m 浮动并自转，样式各异）；**地面光环**（`RingGeometry(0.46, 0.68)` 贴地加色，呼吸 + 随速度增强、滑铲略收）；**速度拖尾**（贴地前宽后窄飘带：自定义 4 顶点几何 + 64 行 `DataTexture` 渐隐，随移动 / 速度显现、腾空减弱）；**落地冲击环**（`RingGeometry(0.42, 0.56)` 固定落地点 0.34s 放大 0.7→2.4 倍并淡出）。`aura` 组只跟随脚底位置、不随身体压缩变形。
 - `ParticleFx`（`src/render/ParticleFx.ts`）：InstancedMesh 池 128 片纸屑，事件 `coin / star / land / hit`（金币 7 / 星星 12 / 落地 6 / 受击 10），重力 11 m/s²；由 App 的拾取回调、落地检测、`onStumble` 触发，`render` 中推进。
 - `AmbientPaper`（`src/render/AmbientPaper.ts`，画质 2.0）：InstancedMesh 48 片小纸瓣（0.16×0.10m，奶油 / 白 / 浅粉 / 浅黄 / 淡青 6 色实例色），围绕相机锚点包裹盒（相对 z −10..+38m、x ±14m、y 0.35–6.6m）缓慢下落（0.28–0.70 m/s）、横向摆动、三轴自转；锚点前进时纸瓣相对后移并循环，重开 / 瞬移（位移 > 4m）自动重铺。
 - 速度线：暖白 `0xfff6e2`、普通混合；3D 风线 64 条 opacity 0.08–0.30、长 1.8–4.2m；2D 侧视 24 条 opacity 0.10–0.34。
-- 界面主题（`base.css` / `hud.css` / `screens.css`）：米白纸面 `#f3ead8`、墨色字 `#2b2118`、朱红 `#c2452d`、藏青 `#2f5d8a`；HUD 改米白半透明纸片 + 墨色字并补全维度倒计时 / 速度行样式；主菜单 / 外观（单卡居中）/ 说明 / 设置 / 暂停 / 结算改纸面卡片风（主按钮朱红渐变，选中卡用外观主色描边）。
+- 界面主题（`base.css` / `hud.css` / `screens.css`）：米白纸面 `#f3ead8`、墨色字 `#2b2118`、朱红 `#c2452d`、藏青 `#2f5d8a`；HUD 改米白半透明纸片 + 墨色字并补全维度倒计时 / 速度行样式；主菜单（含当前外观摘要）/ 说明 / 设置 / 暂停 / 结算改纸面卡片风（主按钮朱红渐变；2026-12-18 单外观后已无外观选择界面）。
 
 ### 卡帧修复与逐帧热点（2026-12-18 第四批）
 

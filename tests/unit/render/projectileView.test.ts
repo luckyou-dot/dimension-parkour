@@ -8,6 +8,7 @@ import {
   ProjectileSpawner,
   resolveLaunch,
   type Projectile,
+  type ProjectileKind,
 } from '../../../src/gameplay/projectiles/ProjectileSpawner';
 import { PickupView } from '../../../src/render/PickupView';
 import { ProjectileView } from '../../../src/render/ProjectileView';
@@ -48,7 +49,15 @@ interface Rig {
   update(view2d: boolean): void;
 }
 
-function rigOf(kind?: 'missile_low' | 'missile_high', lane = 1, playerZ = 0): Rig {
+/** 某种导弹的弹体中心高度（= 判定盒中心 = 3D / 2D 射线与准星高度） */
+function centerYOf(kind: ProjectileKind): number {
+  const band = missileBand(kind);
+  return band.bottom + band.height / 2;
+}
+
+const ALL_KINDS = ['missile_slide', 'missile_run', 'missile_jump'] as const satisfies readonly ProjectileKind[];
+
+function rigOf(kind?: ProjectileKind, lane = 1, playerZ = 0): Rig {
   const spawner = new ProjectileSpawner();
   if (kind !== undefined) expect(spawner.spawn(kind, lane, LAUNCH, 0, 13.2)).not.toBeNull();
   const scene = new THREE.Scene();
@@ -78,16 +87,16 @@ describe('飞行物外观', () => {
   });
 
   it('3D：按车道摆放，导弹有与弹体同高的激光射线；不显示 2D 代理', () => {
-    const missile = rigOf('missile_low', 0);
+    const missile = rigOf('missile_run', 0);
     missile.update(false);
     expect(missile.root.children[0]?.position.x).toBe(laneCenterAt(0));
     const in3d = visibleMeshes(missile.root);
     expect(in3d.some((mesh) => mesh.userData.part === 'proxy')).toBe(false);
-    // 导弹激光射线：与弹体中心同高（低空 lowBottom + lowHeight/2），沿导弹所在车道延伸到会合点
+    // 导弹激光射线：与弹体中心同高（正常奔跑高度 1.25 + 0.45/2 = 1.475m），沿导弹所在车道延伸到会合点
     const strip = missile.root.children[1];
     expect(strip?.visible).toBe(true);
     const band = (strip as THREE.Mesh).geometry.getAttribute('position');
-    const centerY = CONFIG.projectiles.missile.lowBottom + CONFIG.projectiles.missile.lowHeight / 2;
+    const centerY = centerYOf('missile_run');
     for (let i = 0; i < band.count; i += 1) {
       expect(band.getY(i), '3D 轨迹带高度应等于弹体中心').toBeCloseTo(centerY, 5);
     }
@@ -117,8 +126,8 @@ describe('飞行物外观', () => {
     expect(missile.root.children).toHaveLength(CONFIG.projectiles.poolSize * 7);
   });
 
-  it('2D：收拢中道，代理带白色描边；导弹有一条与本体同高的独立红线一路射到角色身上', () => {
-    for (const kind of ['missile_low', 'missile_high'] as const) {
+  it('2D：收拢中道，代理带白色描边；导弹有一条与本体同高的独立红线一路射到角色身上（三种高度）', () => {
+    for (const kind of ALL_KINDS) {
       const rig = rigOf(kind, 0, 0);
       rig.update(true);
       // 弹体画在中道（碰撞盒在 2D 下也投影到中道）
@@ -140,10 +149,7 @@ describe('飞行物外观', () => {
       // root.children: 0 group / 1 strip / 2 proxyBand / 3 proxyRay / 4 proxyDot / 5 dot / 6 proxyFlow
       const ray = rig.root.children[3] as THREE.Mesh;
       const dot = rig.root.children[4] as THREE.Mesh;
-      const centerY =
-        kind === 'missile_high'
-          ? CONFIG.projectiles.missile.highBottom + CONFIG.projectiles.missile.highHeight / 2
-          : CONFIG.projectiles.missile.lowBottom + CONFIG.projectiles.missile.lowHeight / 2;
+      const centerY = centerYOf(kind);
       expect(ray.visible, kind).toBe(true);
       expect(ray.position.y, `${kind} 2D 红线高度应等于弹体中心`).toBeCloseTo(centerY, 5);
       // 射线一路射到角色（playerZ = 0）：长度 = 0 − z（负 = 朝玩家方向），末端在角色 z
@@ -157,14 +163,17 @@ describe('飞行物外观', () => {
     }
   });
 
-  it('陨石已移除：飞行物类型只剩低空 / 高空导弹', () => {
-    expect([...PROJECTILE_KINDS]).toEqual(['missile_low', 'missile_high']);
+  it('陨石已移除：飞行物类型只剩三种高度的导弹（滑铲 / 正常奔跑 / 第一次跳跃）', () => {
+    expect([...PROJECTILE_KINDS]).toEqual(['missile_slide', 'missile_run', 'missile_jump']);
     expect('meteor' in CONFIG.projectiles).toBe(false);
     expect('meteor' in CONFIG.projectiles.clearance).toBe(false);
+    // 三种高度的弹体中心依次抬高：滑铲高度 < 奔跑高度 < 第一次跳跃高度
+    expect(centerYOf('missile_slide')).toBeLessThan(centerYOf('missile_run'));
+    expect(centerYOf('missile_run')).toBeLessThan(centerYOf('missile_jump'));
   });
 
   it('3D 导弹预瞄：细激光越过会合点朝玩家侧延伸；会合点是地面靶心（内环随进度锁定）+ 垂直定位光线 + 贴地警示车道', () => {
-    const rig = rigOf('missile_low', 0);
+    const rig = rigOf('missile_run', 0);
     const slot = rig.spawner.slots[0] as Projectile;
     rig.update(false);
     const strip = rig.root.children[1] as THREE.Mesh;
@@ -180,8 +189,8 @@ describe('飞行物外观', () => {
     // 修复前射线止于 meetZ + 1.5（会合点前方 1.5m 就断了），红点悬空对不上；现在应越过会合点朝玩家侧延伸
     expect(minZ, '警示带应越过会合点继续朝玩家侧延伸').toBeLessThan(meetZ - 1);
     expect(maxZ).toBeGreaterThan(meetZ);
-    const lowBand = missileBand('missile_low');
-    const centerY = lowBand.bottom + lowBand.height / 2;
+    const runBand = missileBand('missile_run');
+    const centerY = runBand.bottom + runBand.height / 2;
     // 细激光：白金亮芯很窄（半宽 0.035m，总宽 0.07m），红晕略宽，不再是一整条宽纸带
     const rayBand = strip.children.find(
       (c) => c instanceof THREE.Mesh && c.userData.part === 'ray',
@@ -246,7 +255,7 @@ describe('飞行物外观', () => {
   });
 
   it('2D 导弹预瞄：流动箭头从角色铺到导弹、目标准星随进度收紧并在 3D 隐藏', () => {
-    const rig = rigOf('missile_low', 1, 0);
+    const rig = rigOf('missile_run', 1, 0);
     const slot = rig.spawner.slots[0] as Projectile;
     rig.update(true);
     const flow = rig.root.children.find(
@@ -258,8 +267,7 @@ describe('飞行物外观', () => {
     if (pos === undefined || uv === undefined) throw new Error('proxyFlow 缺几何');
     const zs = [0, 1, 2, 3].map((i) => pos.getZ(i));
     const ys = [0, 1, 2, 3].map((i) => pos.getY(i));
-    const centerY =
-      CONFIG.projectiles.missile.lowBottom + CONFIG.projectiles.missile.lowHeight / 2;
+    const centerY = centerYOf('missile_run');
     expect(Math.min(...zs)).toBeCloseTo(0, 5);
     expect(Math.max(...zs)).toBeCloseTo(slot.z, 5);
     expect(Math.min(...ys)).toBeLessThan(centerY);
@@ -285,13 +293,15 @@ describe('飞行物外观', () => {
     expect(flow?.visible).toBe(false);
   });
 
-  it('尾翼高度 = 判定盒高度：低空 0.6m、高空 1.3m', () => {
-    for (const kind of ['missile_low', 'missile_high'] as const) {
+  it('尾翼高度 = 判定盒高度：三种高度导弹的尾翼都贴合各自判定盒', () => {
+    for (const kind of ALL_KINDS) {
       const rig = rigOf(kind, 1);
       rig.update(false);
       const missile = rig.root.children[0]?.children[0];
       const fin = missile?.children[2];
       expect(fin?.scale.y, kind).toBe(missileBand(kind).height);
+      // 弹体中心高度 = 判定盒中心（三种高度依次拉开）
+      expect(rig.root.children[0]?.position.y, kind).toBeCloseTo(centerYOf(kind), 6);
     }
   });
 

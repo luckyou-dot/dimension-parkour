@@ -45,6 +45,16 @@ const MIN_PROXY_DEPTH = 0.5;
 const PROXY_X = CONFIG.world.sliceHalfWidth - 0.05;
 /** 2D 断面贴在近侧地板侧壁之外（单面朝 −X，3D 追尾看到的是背面） */
 const SIDE_X = -CONFIG.world.floorWidth / 2 - 0.04;
+/** 2D 代理的加粗奶油白描边厚度（m）：WebGL 线宽只有 1px，改用几何外扩背板做厚描边 */
+const PROXY_OUTLINE_WIDTH = 0.07;
+/** 2D 代理的墨黑警示条带材质颜色（与 2D 调色板 gap 同色系） */
+const PROXY_STRIPE_COLOR = 0x17121f;
+/** 2D 代理的奶油白外框颜色（比主题奶油色更亮，压在街景上仍可读） */
+const PROXY_HALO_COLOR = 0xfff8ea;
+/** 2D 贴地警示带：高度 / 中心高度 / 比障碍本体每侧多出的长度（m） */
+const GROUND_BAND_HEIGHT = 0.14;
+const GROUND_BAND_Y = 0.075;
+const GROUND_BAND_MARGIN = 0.22;
 /** 崩塌平台下坠用的重力（仅表现） */
 const CRUMBLE_FALL_GRAVITY = 30;
 /** 锯片自转角速度（rad/s，仅表现） */
@@ -143,6 +153,9 @@ export class ObstacleViewFactory {
   private readonly triangle = createTriangleGeometry();
   private readonly triangleEdges = new THREE.EdgesGeometry(this.triangle);
   private readonly outline = new THREE.LineBasicMaterial({ color: 0xffffff });
+  /** 2D 代理的奶油白厚描边背板 / 墨黑条带材质（所有样式共用） */
+  private readonly haloMaterial = new THREE.MeshBasicMaterial({ color: PROXY_HALO_COLOR });
+  private readonly stripeMaterial = new THREE.MeshBasicMaterial({ color: PROXY_STRIPE_COLOR });
   private readonly styles = new Map<string, ObstacleStyle>();
   private readonly edgeCache = new WeakMap<THREE.BufferGeometry, THREE.EdgesGeometry>();
 
@@ -240,6 +253,8 @@ export class ObstacleViewFactory {
     if (style === undefined) {
       style = this.createStyle(
         obstaclePaletteFor(dimension, theme),
+        // 2D 代理在 2D 视角下压在纸雕街景前方：无论所属 chunk 是哪一维，代理一律用 2D 专属高可见调色板
+        obstaclePaletteFor('2d', theme),
         dimension === '2d',
         OBSTACLE_THEME_STYLES[theme].emissive,
       );
@@ -251,6 +266,7 @@ export class ObstacleViewFactory {
   /** 3D 维度：纸雕哑光体积材质 + 自发光；2D 维度：不受光的扁平纸片（白色描边在 realMesh / boxMesh 里加） */
   private createStyle(
     palette: ObstaclePalette,
+    proxyPalette: ObstaclePalette,
     flat: boolean,
     emissiveScale: number,
   ): ObstacleStyle {
@@ -287,10 +303,8 @@ export class ObstacleViewFactory {
               ...(translucent ? { transparent: true, opacity: 0.6, depthWrite: false } : {}),
             }),
       );
-      proxy[role] = new THREE.MeshBasicMaterial({
-        color,
-        ...(translucent ? { transparent: true, opacity: 0.6 } : {}),
-      });
+      // 2D 代理一律不透明实色（相位墙在 2D 下也要挡住背后的街景才读得清）
+      proxy[role] = new THREE.MeshBasicMaterial({ color: proxyPalette[role] });
     }
     const paper: THREE.Material = this.clipped(
       flat
@@ -399,8 +413,10 @@ export class ObstacleViewFactory {
   }
 
   /**
-   * 切片内侧面 x = PROXY_X 上朝 −X 的扁平代理（矩形 / 圆 / 三角形），**一律带白色描边**。
-   * 2D 背景可能是深色远景或浅色纸面，深色填充 + 白描边在两者上都读得出来。
+   * 切片内侧面 x = PROXY_X 上朝 −X 的扁平代理（矩形 / 圆 / 三角形）：
+   * 彩色面片 + 奶油白厚描边背板（代替 WebGL 下加不粗的 1px 线）+ 细白线勾内缘。
+   * 返回组用于 2D / 3D 视图切换；`anchorY` 表示几何在单位空间里的纵向锚点
+   * （0.5 = 居中平面 / 圆，0 = 贴地三角形）。
    */
   private proxyMesh(
     geometry: THREE.BufferGeometry,
@@ -411,14 +427,28 @@ export class ObstacleViewFactory {
     y: number,
     z = 0,
     outlined = true,
-  ): THREE.Mesh {
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.scale.set(zSize, ySize, 1);
-    mesh.rotation.y = -Math.PI / 2;
-    mesh.position.set(PROXY_X, y, z);
-    mesh.userData.part = 'proxy';
-    if (outlined) this.addOutline(mesh, edges);
-    return mesh;
+    anchorY = 0.5,
+    halo = true,
+  ): THREE.Group {
+    const group = new THREE.Group();
+    group.position.set(PROXY_X, y, z);
+    const face = new THREE.Mesh(geometry, material);
+    face.scale.set(zSize, ySize, 1);
+    face.rotation.y = -Math.PI / 2;
+    face.userData.part = 'proxy';
+    if (outlined) this.addOutline(face, edges);
+    if (outlined && halo) {
+      const backing = new THREE.Mesh(this.plane, this.haloMaterial);
+      backing.scale.set(zSize + PROXY_OUTLINE_WIDTH * 2, ySize + PROXY_OUTLINE_WIDTH * 2, 1);
+      backing.rotation.y = -Math.PI / 2;
+      // 组内坐标与世界同向：+x 远离相机 → 背板放在面片后方；纵向按锚点对齐几何范围
+      backing.position.set(0.008, ySize * (0.5 - anchorY), 0);
+      backing.userData.part = 'proxy';
+      this.addOutline(backing);
+      group.add(backing);
+    }
+    group.add(face);
+    return group;
   }
 
   /** 描边往相机方向抬 0.02（局部 +Z 朝 −X），避免与面片深度冲突 */
@@ -435,8 +465,54 @@ export class ObstacleViewFactory {
     y: number,
     z = 0,
     outlined = true,
-  ): THREE.Mesh {
+  ): THREE.Group {
     return this.proxyMesh(this.plane, this.planeEdges, material, zSize, ySize, y, z, outlined);
+  }
+
+  /** 2D 代理面上的墨黑警示条带：略靠相机侧叠在彩色面片之上，带细白边 */
+  private proxyBand(
+    parent: THREE.Object3D,
+    material: THREE.Material,
+    zSize: number,
+    ySize: number,
+    y: number,
+    z = 0,
+  ): THREE.Mesh {
+    const mesh = new THREE.Mesh(this.plane, material);
+    mesh.scale.set(zSize, ySize, 1);
+    mesh.rotation.y = -Math.PI / 2;
+    mesh.position.set(PROXY_X - 0.004, y, z);
+    mesh.userData.part = 'proxy';
+    this.addOutline(mesh);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  /** 2D 贴地警示带：语义色短条 + 奶油白外框，锚定障碍在地面上的位置（街景杂物多时一眼锁定） */
+  private groundBand(parent: THREE.Object3D, material: THREE.Material, span: number): THREE.Group {
+    const band = this.proxyRect(material, span, GROUND_BAND_HEIGHT, GROUND_BAND_Y);
+    // 放在主体面片前方（靠相机侧），避免被主体底部遮住
+    band.position.x = PROXY_X - 0.03;
+    parent.add(band);
+    return band;
+  }
+
+  /** 断面类 2D 代理（断崖 / 崩塌平台）的奶油白外扩背板：贴在近侧地板侧壁上、位于断面后方 */
+  private sectionHalo(
+    parent: THREE.Object3D,
+    spanZ: number,
+    spanY: number,
+    y: number,
+    x: number,
+  ): THREE.Mesh {
+    const backing = new THREE.Mesh(this.plane, this.haloMaterial);
+    backing.scale.set(spanZ + PROXY_OUTLINE_WIDTH * 2, spanY + PROXY_OUTLINE_WIDTH * 2, 1);
+    backing.rotation.y = -Math.PI / 2;
+    backing.position.set(x + 0.008, y, 0);
+    backing.userData.part = 'proxy';
+    this.addOutline(backing);
+    parent.add(backing);
+    return backing;
   }
 
   /** 由若干侧视矩形拼出的 2D 代理轮廓（细高框 / 低栏等），整组最小可视 z 厚度 ≥ MIN_PROXY_DEPTH */
@@ -459,14 +535,19 @@ export class ObstacleViewFactory {
     const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.lowBar, style);
     const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
     // 全宽横梁在 2D 切片下会被裁掉朝向相机的近面，只剩空壳 → 2D 用不透明代理
-    const proxy = this.proxyRect(
-      style.proxy.lowBar,
-      depth,
-      lowBarHeight,
-      lowBarBottom + lowBarHeight / 2,
-    );
+    const yMid = lowBarBottom + lowBarHeight / 2;
+    const proxy = this.proxyRect(style.proxy.lowBar, depth, lowBarHeight, yMid);
+    // 墨黑竖条警示纹 + 贴地明黄定位带（2D 背景是彩色纸雕街景，纯深红横条会融进去）
+    const stripes: THREE.Object3D[] = [];
+    const stripeWidth = Math.min(0.1, depth * 0.13);
+    for (const z of [-depth * 0.27, 0, depth * 0.27]) {
+      stripes.push(
+        this.proxyBand(root, this.stripeMaterial, stripeWidth, lowBarHeight - 0.06, yMid, z),
+      );
+    }
+    const base = this.groundBand(root, style.proxy.lowBar, depth + GROUND_BAND_MARGIN);
     root.add(primary, accent, proxy);
-    return { real: [primary, accent], proxies: [proxy] };
+    return { real: [primary, accent], proxies: [proxy, ...stripes, base] };
   }
 
   private buildPillar(
@@ -486,8 +567,20 @@ export class ObstacleViewFactory {
     const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
     accent.position.x = laneX;
     const proxy = this.proxyRect(style.proxy.pillar, obstacle.depth, height, groundY + height / 2);
+    // 墨黑横向警示环（短柱两道、高柱四道）+ 贴地明黄定位带
+    const stripes: THREE.Object3D[] = [];
+    const ringCount = height > 2.5 ? 4 : 2;
+    const ringHeight = Math.min(0.16, height * 0.09);
+    for (let i = 0; i < ringCount; i += 1) {
+      const t = (i + 0.5) / ringCount;
+      const y = groundY + height * (0.14 + t * 0.7);
+      stripes.push(
+        this.proxyBand(root, this.stripeMaterial, obstacle.depth - 0.1, ringHeight, y),
+      );
+    }
+    const base = this.groundBand(root, style.proxy.pillar, obstacle.depth + GROUND_BAND_MARGIN);
     root.add(primary, accent, proxy);
-    return { real: [primary, accent], proxies: [proxy] };
+    return { real: [primary, accent], proxies: [proxy, ...stripes, base] };
   }
 
   private buildIronFrame(
@@ -506,17 +599,20 @@ export class ObstacleViewFactory {
     primary.position.x = laneX;
     const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
     accent.position.x = laneX;
-    // 轻障碍在 2D 侧视下只有真实厚度（≈0.18m）那么宽，会退化成细线 → 2D 用拼出轮廓的代理
+    // 轻障碍在 2D 侧视下只有真实厚度（≈0.18m）那么宽，会退化成细线 → 2D 用加粗的桁架轮廓代理
+    // （两立柱 + 顶横梁 + 中横档；构件加粗到 0.16m，避免被奶油白厚描边吃掉）
     const topY = groundY + ironFrameHeight;
-    const half = MIN_PROXY_DEPTH / 2;
-    const postHalf = 0.05;
+    const postZ = 0.26;
+    const postW = 0.16;
     const proxy = this.proxyParts(style.proxy.slow, [
-      { z: -half + postHalf, zSize: postHalf * 2, y: (groundY + topY) / 2, ySize: topY - groundY },
-      { z: half - postHalf, zSize: postHalf * 2, y: (groundY + topY) / 2, ySize: topY - groundY },
-      { z: 0, zSize: MIN_PROXY_DEPTH, y: topY - 0.06, ySize: 0.12 },
+      { z: -postZ, zSize: postW, y: (groundY + topY) / 2, ySize: topY - groundY },
+      { z: postZ, zSize: postW, y: (groundY + topY) / 2, ySize: topY - groundY },
+      { z: 0, zSize: postZ * 2 + postW, y: topY - postW / 2, ySize: postW },
+      { z: 0, zSize: postZ * 2 - postW, y: groundY + ironFrameHeight * 0.5, ySize: 0.1 },
     ]);
+    const base = this.groundBand(root, style.proxy.slow, postZ * 2 + postW + GROUND_BAND_MARGIN);
     root.add(primary, accent, proxy);
-    return { real: [primary, accent], proxies: [proxy] };
+    return { real: [primary, accent], proxies: [proxy, base] };
   }
 
   private buildGuardrail(
@@ -537,25 +633,37 @@ export class ObstacleViewFactory {
     primary.position.x = laneX;
     const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
     accent.position.x = laneX;
-    const half = MIN_PROXY_DEPTH / 2;
-    const postHalf = 0.05;
+    // 2D 轮廓代理：加粗的横栏 + 两根立柱（视觉加宽到约 0.8m，构件加粗避免被厚描边吃掉）
+    const postZ = 0.32;
+    const postW = 0.15;
+    const railSpan = 0.78;
+    const railHeight = Math.max(guardrailHeight, 0.22);
     const proxy = this.proxyParts(style.proxy.slow, [
       {
-        z: -half + postHalf,
-        zSize: postHalf * 2,
+        z: -postZ,
+        zSize: postW,
         y: (groundY + railTop) / 2,
         ySize: railTop - groundY,
       },
       {
-        z: half - postHalf,
-        zSize: postHalf * 2,
+        z: postZ,
+        zSize: postW,
         y: (groundY + railTop) / 2,
         ySize: railTop - groundY,
       },
-      { z: 0, zSize: MIN_PROXY_DEPTH, y: (railBottom + railTop) / 2, ySize: railTop - railBottom },
+      { z: 0, zSize: railSpan, y: (railBottom + railTop) / 2, ySize: railHeight },
     ]);
+    // 横杆中央叠一条墨黑警示纹 + 贴地冷青定位带
+    const railMark = this.proxyBand(
+      root,
+      this.stripeMaterial,
+      0.3,
+      Math.min(0.09, railHeight * 0.42),
+      (railBottom + railTop) / 2,
+    );
+    const base = this.groundBand(root, style.proxy.slow, railSpan + GROUND_BAND_MARGIN);
     root.add(primary, accent, proxy);
-    return { real: [primary, accent], proxies: [proxy] };
+    return { real: [primary, accent], proxies: [proxy, railMark, base] };
   }
 
   private buildGap(root: THREE.Group, style: ObstacleStyle, depth: number): BuildResult {
@@ -579,33 +687,40 @@ export class ObstacleViewFactory {
     section.position.set(SIDE_X, -CONFIG.world.floorThickness / 2, 0);
     section.userData.part = 'proxy';
     this.addOutline(section);
+    const sectionHalo = this.sectionHalo(
+      root,
+      depth,
+      CONFIG.world.floorThickness,
+      -CONFIG.world.floorThickness / 2,
+      SIDE_X,
+    );
 
     const sectionEdge = this.boxMesh(
       style,
       style.proxy.gapEdge,
       0.06,
-      0.08,
+      0.16,
       depth,
       SIDE_X - 0.02,
-      0.04,
+      0.08,
       0,
     );
     const sectionSides = [-halfDepth, halfDepth].map((z) =>
       this.boxMesh(
         style,
         style.proxy.gapEdge,
-        0.05,
+        0.08,
         CONFIG.world.floorThickness,
-        0.05,
+        0.08,
         SIDE_X - 0.02,
         -CONFIG.world.floorThickness / 2,
         z,
       ),
     );
-    root.add(hole, primary, accent, section, sectionEdge, ...sectionSides);
+    root.add(hole, primary, accent, sectionHalo, section, sectionEdge, ...sectionSides);
     return {
       real: [hole, primary, accent],
-      proxies: [section, sectionEdge, ...sectionSides],
+      proxies: [sectionHalo, section, sectionEdge, ...sectionSides],
     };
   }
 
@@ -625,21 +740,27 @@ export class ObstacleViewFactory {
     primary.position.x = laneX;
     const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
     accent.position.x = laneX;
-    // 2D 代理：并排三根带白描边的尖刺，侧视读作一排锯齿
+    // 2D 代理：并排三根加宽的锯齿尖刺（底宽 0.28m，避免细三角被奶油白厚外框吃掉）
     const proxies: THREE.Object3D[] = [];
-    for (const z of [-0.2, 0, 0.2]) {
+    const spikeStep = 0.28;
+    for (const z of [-spikeStep, 0, spikeStep]) {
       proxies.push(
         this.proxyMesh(
           this.triangle,
           this.triangleEdges,
           style.proxy.slow,
-          0.2,
+          spikeStep,
           height,
           CONFIG.world.groundY,
           z,
+          true,
+          0,
         ),
       );
     }
+    proxies.push(
+      this.groundBand(root, style.proxy.slow, spikeStep * 3 + GROUND_BAND_MARGIN - 0.1),
+    );
     root.add(primary, accent, ...proxies);
     return { real: [primary, accent], proxies };
   }
@@ -672,22 +793,29 @@ export class ObstacleViewFactory {
     beam.position.set(laneX, beamY, 0);
 
     const proxyFrame = this.proxyParts(style.proxy.frame, [
-      { z: -0.25, zSize: 0.1, y: postHeight / 2, ySize: postHeight },
-      { z: 0.25, zSize: 0.1, y: postHeight / 2, ySize: postHeight },
-      { z: 0, zSize: 0.6, y: postHeight - 0.05, ySize: 0.1 },
+      { z: -0.28, zSize: 0.14, y: postHeight / 2, ySize: postHeight },
+      { z: 0.28, zSize: 0.14, y: postHeight / 2, ySize: postHeight },
+      { z: 0, zSize: 0.7, y: postHeight - 0.07, ySize: 0.14 },
     ]);
     const proxyBeam = this.proxyRect(style.proxy.beam, MIN_PROXY_DEPTH, height, beamY);
     // 即将点亮：细线闪烁预警（此时还没有判定）
-    const preBeam = this.proxyRect(style.proxy.beam, MIN_PROXY_DEPTH, 0.06, beamY, 0, false);
+    const preBeam = this.proxyRect(style.proxy.beam, MIN_PROXY_DEPTH, 0.08, beamY, 0, false);
+    const base = this.groundBand(root, style.proxy.beam, 0.7 + GROUND_BAND_MARGIN);
     root.add(pylons, lintel, beam, proxyFrame, proxyBeam, preBeam);
     return {
       real: [pylons, lintel, beam],
-      proxies: [proxyFrame, proxyBeam, preBeam],
+      proxies: [proxyFrame, proxyBeam, preBeam, base],
       update: (time, view2d) => {
         beam.visible = gate.on && !view2d;
         proxyBeam.visible = view2d && gate.on;
         // 即将点亮：细线闪烁预警（此时还没有判定）
         preBeam.visible = view2d && gate.warn && Math.floor(time * 12) % 2 === 0;
+      },
+      setView2d: (value) => {
+        pylons.visible = !value;
+        lintel.visible = !value;
+        proxyFrame.visible = value;
+        base.visible = value;
       },
     };
   }
@@ -754,8 +882,16 @@ export class ObstacleViewFactory {
     const proxyArm = new THREE.Group();
     proxyArm.position.set(PROXY_X, pivotHeight, 0);
     const proxyMount = this.proxyRect(style.proxy.frame, 0.4, 0.4, pivotHeight);
-    const proxyStrip = this.proxyRect(style.proxy.gapEdge, span, 0.06, 0.03);
+    const proxyStrip = this.proxyRect(style.proxy.gapEdge, span, 0.12, 0.06);
     const proxyStick = this.proxyRect(style.proxy.frame, 0.14, armLength, -armLength / 2);
+    // 摆臂上的明黄警示环（随摆臂一起转动）
+    const proxyArmBands: THREE.Object3D[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const y = -armLength * (0.22 + i * 0.22);
+      const band = this.proxyRect(style.proxy.gapEdge, 0.18, 0.1, y);
+      band.position.x = PROXY_X - 0.03;
+      proxyArmBands.push(band);
+    }
     const proxyBlade = this.proxyMesh(
       this.circle,
       this.circleEdges,
@@ -772,9 +908,13 @@ export class ObstacleViewFactory {
       0.1,
       0.1,
       -armLength,
+      0,
+      true,
+      0.5,
+      false,
     );
     proxyHub.position.x = PROXY_X - 0.02;
-    proxyArm.add(proxyStick, proxyBlade, proxyHub);
+    proxyArm.add(proxyStick, ...proxyArmBands, proxyBlade, proxyHub);
     root.add(mount, strip, arm, proxyMount, proxyStrip, proxyArm);
     return {
       real: [mount, strip, arm],
@@ -825,26 +965,43 @@ export class ObstacleViewFactory {
     section.position.set(SIDE_X, -CONFIG.world.floorThickness / 2, 0);
     section.userData.part = 'proxy';
     this.addOutline(section);
+    const sectionHalo = this.sectionHalo(
+      root,
+      depth,
+      CONFIG.world.floorThickness,
+      -CONFIG.world.floorThickness / 2,
+      SIDE_X,
+    );
     const proxySlab = new THREE.Mesh(this.plane, style.proxy.crumble);
     proxySlab.scale.set(depth - 0.24, slabThickness, 1);
     proxySlab.rotation.y = -Math.PI / 2;
     proxySlab.position.set(SIDE_X - 0.01, slabY, 0);
     proxySlab.userData.part = 'proxy';
     this.addOutline(proxySlab);
+    const slabHalo = new THREE.Mesh(this.plane, this.haloMaterial);
+    slabHalo.scale.set(
+      depth - 0.24 + PROXY_OUTLINE_WIDTH * 2,
+      slabThickness + PROXY_OUTLINE_WIDTH * 2,
+      1,
+    );
+    slabHalo.rotation.y = -Math.PI / 2;
+    slabHalo.position.set(SIDE_X - 0.002, slabY, 0);
+    slabHalo.userData.part = 'proxy';
+    this.addOutline(slabHalo);
     const sectionEdge = this.boxMesh(
       style,
       style.proxy.gapEdge,
       0.06,
-      0.08,
+      0.16,
       depth,
       SIDE_X - 0.02,
-      0.04,
+      0.08,
       0,
     );
-    root.add(hole, slab, decor, section, proxySlab, sectionEdge);
+    root.add(hole, slab, decor, sectionHalo, section, slabHalo, proxySlab, sectionEdge);
     return {
       real: [hole, slab, decor],
-      proxies: [section, proxySlab, sectionEdge],
+      proxies: [sectionHalo, section, slabHalo, proxySlab, sectionEdge],
       update: (time, view2d) => {
         let offset = 0;
         let visible = true;
@@ -861,6 +1018,8 @@ export class ObstacleViewFactory {
         decor.visible = visible && !view2d;
         proxySlab.position.y = slabY + offset;
         proxySlab.visible = visible && view2d;
+        slabHalo.position.y = slabY + offset;
+        slabHalo.visible = visible && view2d;
       },
     };
   }
@@ -894,31 +1053,36 @@ export class ObstacleViewFactory {
       style,
     );
     accent.position.set(laneX, centerY, 0);
+    // 2D 代理：明黄实体面板 + 墨黑上下压边 / 中央警示条（高可见警示带样式）
     const proxy = this.proxyRect(style.proxy.wall, obstacle.depth, height, centerY);
-    const proxyTrimTop = this.proxyRect(
-      style.proxy.gapEdge,
-      obstacle.depth + 0.04,
+    const proxyTrimTop = this.proxyBand(
+      root,
+      this.stripeMaterial,
+      obstacle.depth,
       0.12,
       centerY + height / 2 - 0.06,
     );
-    const proxyTrimBottom = this.proxyRect(
-      style.proxy.gapEdge,
-      obstacle.depth + 0.04,
+    const proxyTrimBottom = this.proxyBand(
+      root,
+      this.stripeMaterial,
+      obstacle.depth,
       0.12,
       centerY - height / 2 + 0.06,
     );
-    root.add(wall, accent, proxy, proxyTrimTop, proxyTrimBottom);
+    const proxyTrimMid = this.proxyBand(root, this.stripeMaterial, obstacle.depth, 0.1, centerY);
+    root.add(wall, accent, proxy);
     // 相位墙只在自身维度里是实体：另一个维度下完全不显示
     const solidIn2d = obstacle.def.phase === '2d';
     return {
       real: [wall, accent],
-      proxies: [proxy, proxyTrimTop, proxyTrimBottom],
+      proxies: [proxy, proxyTrimTop, proxyTrimBottom, proxyTrimMid],
       setView2d: (value) => {
         wall.visible = !value && !solidIn2d;
         accent.visible = !value && !solidIn2d;
         proxy.visible = value && solidIn2d;
         proxyTrimTop.visible = value && solidIn2d;
         proxyTrimBottom.visible = value && solidIn2d;
+        proxyTrimMid.visible = value && solidIn2d;
       },
     };
   }
@@ -960,12 +1124,21 @@ export class ObstacleViewFactory {
     const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.entity, style);
     const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
     group.add(primary, accent);
-    // 2D 投影后恒在中道：代理不随横移变化
+    // 真实几何组先入 root（测试按 root.children 里的首个 Group 取移动块本体）
+    root.add(group);
+    // 2D 投影后恒在中道：代理不随横移变化；明黄实体块 + 墨黑竖条警示纹 + 贴地定位带
     const proxy = this.proxyRect(style.proxy.entity, block.depth, height, centerY);
-    root.add(group, proxy);
+    const stripes: THREE.Object3D[] = [];
+    for (const z of [-block.depth * 0.22, block.depth * 0.22]) {
+      stripes.push(
+        this.proxyBand(root, this.stripeMaterial, 0.14, height - 0.18, centerY, z),
+      );
+    }
+    const base = this.groundBand(root, style.proxy.entity, block.depth + GROUND_BAND_MARGIN);
+    root.add(proxy);
     return {
       real: [group],
-      proxies: [proxy],
+      proxies: [proxy, ...stripes, base],
       update: () => {
         group.position.x = centered ? 0 : block.x;
       },

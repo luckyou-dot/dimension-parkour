@@ -184,6 +184,82 @@ describe('障碍维度双风格', () => {
     expect((group as THREE.Group).position.x).toBe(0);
   });
 
+  it('2D 专属高可见配色 + 奶油白厚描边背板（2026-12-20 解决 2D 障碍与街景撞色 → 避开车道色）', () => {
+    const p2 = OBSTACLE_THEME_STYLES.paper['2d'];
+    // 致命：警示玫红（墨黑条带由 ObstacleView 叠加）；轻障碍：亮冷青；弹跳板翠绿；崩塌平台亮紫
+    expect(p2.lowBar).toBe(0xff2e88);
+    expect(p2.pillar).toBe(0xff2e88);
+    expect(p2.entity).toBe(0xff2e88);
+    expect(p2.wall).toBe(0xff2e88);
+    expect(p2.gapEdge).toBe(0xff2e88);
+    expect(p2.slow).toBe(0x17b6d9);
+    expect(p2.pad).toBe(0x2ecf7a);
+    expect(p2.crumble).toBe(0x9a6be0);
+
+    // 第二十一批：障碍语义色必须与车道色系（暖米 / 赭橙 / 砖红 / 藏青虚线 / 棕褐地板侧壁）拉开距离
+    const lane = THEMES[0]?.palette;
+    if (lane === undefined) throw new Error('缺少纸雕白昼主题调色板');
+    const laneColors = [lane.floorSide, lane.curb, lane.band, lane.dash, lane.rail];
+    const rgb = (hex: number): [number, number, number] => [
+      (hex >> 16) & 0xff,
+      (hex >> 8) & 0xff,
+      hex & 0xff,
+    ];
+    const distance = (a: number, b: number): number => {
+      const [ar, ag, ab] = rgb(a);
+      const [br, bg, bb] = rgb(b);
+      return Math.hypot(ar - br, ag - bg, ab - bb);
+    };
+    for (const dimension of ['3d', '2d'] as const) {
+      const palette = OBSTACLE_THEME_STYLES.paper[dimension];
+      for (const color of [
+        palette.lowBar,
+        palette.pillar,
+        palette.entity,
+        palette.wall,
+        palette.slow,
+        palette.beam,
+        palette.pad,
+        palette.crumble,
+        palette.gapEdge,
+      ]) {
+        for (const laneColor of laneColors) {
+          expect(
+            distance(color, laneColor),
+            `${dimension} 障碍色 #${color.toString(16)} 与车道色 #${laneColor.toString(16)} 过于接近`,
+          ).toBeGreaterThan(85);
+        }
+      }
+    }
+
+    const HALO = 0xfff8ea;
+    for (const kind of OBSTACLE_KINDS) {
+      const def =
+        kind === 'phase_wall'
+          ? ({ type: 'phase_wall', lane: 1, z: 10, variant: 'upper', phase: '2d' } as const)
+          : SAMPLES[kind];
+      if (def === undefined) throw new Error(`缺少 ${kind} 的样本`);
+      const runtime = createObstacleRuntime(def, 1, def.z);
+      const view = factory.create(runtime, '2d', 'paper');
+      view.setView2d(true);
+      const proxies = visibleMeshes(view.root);
+      expect(proxies.length, `${kind} 的 2D 代理`).toBeGreaterThan(0);
+      const hasHalo = proxies.some(
+        (mesh) =>
+          mesh.material instanceof THREE.MeshBasicMaterial &&
+          mesh.material.color.getHex() === HALO,
+      );
+      expect(hasHalo, `${kind} 的 2D 代理缺少奶油白厚描边背板`).toBe(true);
+      // 3D 视图里这些背板 / 条纹 / 贴地警示带都不能出现（只显示真实几何）
+      view.setView2d(false);
+      const in3d = visibleMeshes(view.root);
+      expect(
+        in3d.every((mesh) => mesh.userData.part === 'real'),
+        `${kind} 的 3D 视图混入了 2D 配件`,
+      ).toBe(true);
+    }
+  });
+
   it('同一种障碍在每个主题的两个维度用各自的调色板', () => {
     const colorOf = (kind: string, dimension: ObstacleDimension, theme: ThemeId): number => {
       const view = factory.create(runtimeOf(kind), dimension, theme);

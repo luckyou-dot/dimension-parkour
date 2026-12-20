@@ -11,12 +11,15 @@ import { computeSwitchSafetyWindowLength } from '../switchSafety';
 import { missileBox, missileCenterY } from './Missile';
 import type { ProjectileWarning } from './Warning';
 
-/** 飞行物类型：只有低空 / 高空导弹（2026-12-19 用户确认移除陨石） */
-export const PROJECTILE_KINDS = ['missile_low', 'missile_high'] as const;
+/**
+ * 飞行物类型：三种发射高度的导弹（2026-12-20 用户指定：滑铲高度 / 正常奔跑高度 / 第一次跳跃高度；
+ * 2026-12-19 已移除陨石）
+ */
+export const PROJECTILE_KINDS = ['missile_slide', 'missile_run', 'missile_jump'] as const;
 export type ProjectileKind = (typeof PROJECTILE_KINDS)[number];
 
 /** 飞行物的 obstacleId 起点：与 chunk 障碍 id（chunk 序号 × 64 + 序号）不重叠 */
-export const PROJECTILE_ID_BASE = 1_000_000;
+const PROJECTILE_ID_BASE = 1_000_000;
 
 /** 生成条件不满足时的重试间隔（s） */
 const SPAWN_RETRY_INTERVAL = 0.2;
@@ -110,8 +113,9 @@ function obstacleFarEdge(obstacle: ObstacleRuntime): number {
  *
  * 只在**会合区安全**时生成：会合点前 `clearance.before`、后 `clearance.after` 的范围内，
  * 导弹所在车道不能有固定障碍（2D 下所有车道的障碍都会投影到中道，一律算），
- * 也不能落在换维切点到落地安全窗之间。躲法：低空 / 高空导弹滑铲或跳跃都能躲（用户 2026-12-14）；
- * 会合区与固定障碍重叠会出现「必须同时跳又滑」的必死组合。
+ * 也不能落在换维切点到落地安全窗之间。三种发射高度各有躲法（2026-12-20）：
+ * 滑铲高度只能跳、奔跑高度可滑铲或跳、跳跃高度不能起跳（站立 / 滑铲通过）；
+ * 会合区与固定障碍重叠会出现「必须同时跳又滑 / 必须跳又被跳跃高度导弹打中」的必死组合。
  *
  * 碰撞走致命层（2026-12-19 用户要求「撞到或者碰上导弹都判定为失败死亡」）：
  * 任何接触（站立 / 跳跃 / 滑铲，无论在不在受击恢复期）都直接判「被导弹击中」失败死亡；
@@ -314,7 +318,7 @@ function occupiesLane(obstacle: ObstacleRuntime, lane: number, mode: DimensionMo
 function idleProjectile(): Projectile {
   return {
     id: PROJECTILE_ID_BASE,
-    kind: 'missile_low',
+    kind: 'missile_run',
     lane: CENTER_LANE,
     x: 0,
     z: 0,

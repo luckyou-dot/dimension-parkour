@@ -29,21 +29,6 @@ export function shade(hex: number, factor: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
-/** 两个 sRGB 颜色线性混合（t = 0 → a，t = 1 → b） */
-export function mixHex(a: number, b: number, t: number): number {
-  const k = Math.min(1, Math.max(0, t));
-  const ar = (a >> 16) & 0xff;
-  const ag = (a >> 8) & 0xff;
-  const ab = a & 0xff;
-  const br = (b >> 16) & 0xff;
-  const bg = (b >> 8) & 0xff;
-  const bb = b & 0xff;
-  const r = Math.round(ar + (br - ar) * k);
-  const g = Math.round(ag + (bg - ag) * k);
-  const bl = Math.round(ab + (bb - ab) * k);
-  return (r << 16) | (g << 8) | bl;
-}
-
 /** 通用纸雕色（与纸雕白昼主题一致） */
 export const PAPER_TONES = {
   cream: 0xfff3df,
@@ -268,24 +253,8 @@ export function torusPart(
   return part(geometry, color, [x, y, z], rotation, [diameter, diameter, diameter]);
 }
 
-/** 平面圆环（XY 平面，轴沿 z） */
-export function ringPart(
-  innerRadius: number,
-  outerRadius: number,
-  segments: number,
-  x: number,
-  y: number,
-  z: number,
-  color?: number,
-  rotation?: Vec3,
-): GeometryPart {
-  const key = `ring:${(innerRadius / outerRadius).toFixed(3)}:${segments}`;
-  const geometry = cached(key, () => new THREE.RingGeometry(innerRadius / outerRadius, 1, segments));
-  return part(geometry, color, [x, y, z], rotation, [outerRadius, outerRadius, 1]);
-}
-
 /** 由二维多边形（XY 平面）沿 z 挤出 depth（居中） */
-export function extrudeGeometry(
+function extrudeGeometry(
   points: ReadonlyArray<readonly [number, number]>,
   depth: number,
   bevel = 0,
@@ -376,7 +345,7 @@ export function trianglePart(
  * V 形箭头（盔形，指向 +y）：外宽 width、高 height、笔画粗 thickness、挤出厚 depth。
  * 几何以底部中点 (0, 0) 为基准（向 +y 延伸 height）。
  */
-export function chevronGeometry(
+function chevronGeometry(
   width: number,
   height: number,
   thickness: number,

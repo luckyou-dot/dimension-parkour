@@ -4,10 +4,12 @@ import type { ThemeId } from './types';
  * 障碍调色板：按 chunk 所属维度（3D / 2D）分套；2026-12-17 起主题只保留「纸雕白昼」。
  * 纯数据、不依赖 three，供 ObstacleView 与单测共用。
  *
- * 语义色：
- * - 致命的东西（低梁 / 立柱 / 实体墙 / 断崖警示边 / 激光束）用最醒目的红 / 橙 / 品红；
- * - 轻障碍（减速）用黄 / 青绿，辅助物（弹跳板 / 崩塌平台）用与危险色明显不同的颜色；
- * - 2D 一律是深色填充（白色描边由 ObstacleView 加），在浅色纸面上对比最强。
+ * 语义色（2026-12-20 第二十一批：全部避开「车道色系」——暖米色纸砖路面 / 米白路缘 / 棕褐地板侧壁 /
+ * 赭橙 V 形速度带 / 砖红边轨 / 藏青车道虚线，换成高饱和冷色或玫红，保证与车道有明确区分度）：
+ * - 致命的东西（低梁 / 立柱 / 实体墙 / 断崖警示边 / 激光束）：2D 警示玫红（配墨黑条带）、3D 洋红；
+ * - 轻障碍（减速）：亮冷青；辅助物：弹跳板翠绿、崩塌平台亮紫；发射架 / 洞口：墨紫黑；
+ * - 2D 仍使用场景街景（奶油墙 / 朱红顶 / 绿树 / 木棕）里不出现的「墨黑 + 警示色」体系，
+ *   叠加 ObstacleView 的厚奶油白描边与贴地警示带，同时避开 2D 街景与车道颜色。
  */
 export interface ObstaclePalette {
   /** 低梁（致命） */
@@ -34,34 +36,38 @@ export interface ObstaclePalette {
   readonly gapEdge: number;
 }
 
-/** 纸雕白昼 3D：受光的哑光卡纸，朱红 / 赭黄 / 牛皮纸色 */
+/** 纸雕白昼 3D：受光的哑光卡纸；2026-12-20 第二十一批避开车道暖米 / 赭橙 / 砖红色系（洋红 / 冷青 / 翠绿 / 亮紫） */
 const PAPER_3D: ObstaclePalette = {
-  lowBar: 0xe76f51,
-  pillar: 0xd62828,
-  entity: 0xd62828,
-  wall: 0xc2185b,
-  slow: 0xe9a23b,
-  beam: 0xd62828,
-  frame: 0x8d7b5e,
-  pad: 0x2a9d8f,
-  crumble: 0xb08968,
+  lowBar: 0xd81e86,
+  pillar: 0xd81e86,
+  entity: 0xd81e86,
+  wall: 0xd81e86,
+  slow: 0x16accb,
+  beam: 0xd81e86,
+  frame: 0x443858,
+  pad: 0x28b477,
+  crumble: 0x8460dc,
   gap: 0x2b2118,
-  gapEdge: 0xd62828,
+  gapEdge: 0xd81e86,
 };
 
-/** 纸雕白昼 2D：深色剪纸片，压在米白纸面上对比最强 */
+/**
+ * 纸雕白昼 2D：高可见「墨黑 + 警示色」体系（2026-12-20 解决 2D 障碍与街景撞色 → 第二十一批避开车道色）。
+ * - 致命：警示玫红（墨黑条带 / 墨黑洞口由 ObstacleView 叠加），与暖米色车道 / 街景都拉开色相；
+ * - 轻障碍：亮冷青；辅助：弹跳板亮翠绿、崩塌平台亮紫；激光架 / 洞口：墨紫黑。
+ */
 const PAPER_2D: ObstaclePalette = {
-  lowBar: 0xa4161a,
-  pillar: 0x660708,
-  entity: 0x660708,
-  wall: 0x8a1c5c,
-  slow: 0x386641,
-  beam: 0xa4161a,
-  frame: 0x5c5346,
-  pad: 0x1b7f79,
-  crumble: 0x6f5e4a,
-  gap: 0x1b1b1f,
-  gapEdge: 0xa4161a,
+  lowBar: 0xff2e88,
+  pillar: 0xff2e88,
+  entity: 0xff2e88,
+  wall: 0xff2e88,
+  slow: 0x17b6d9,
+  beam: 0xff4ba0,
+  frame: 0x2b2233,
+  pad: 0x2ecf7a,
+  crumble: 0x9a6be0,
+  gap: 0x17121f,
+  gapEdge: 0xff2e88,
 };
 
 export interface ObstacleThemeStyle {

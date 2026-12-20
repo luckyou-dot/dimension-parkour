@@ -10,10 +10,7 @@ export const TEXTS = {
   hud: {
     distance: '距离',
     speed: '速度',
-    lane: '车道',
-    lanes: ['左', '中', '右'],
     score: '总分',
-    multiplier: '倍率',
     coins: '金币',
     stars: '星星',
     nextSwitch: '下次切换',
@@ -23,7 +20,6 @@ export const TEXTS = {
       speed: 'm/s',
       times: '×',
     },
-    hint: 'W 跳跃 · S 滑铲 · A / D 变道',
     dimension: {
       mode3d: '3D 视角',
       mode2d: '2D 视角',
@@ -63,7 +59,7 @@ export const TEXTS = {
       '致命障碍（低梁 / 立柱 / 相位墙实体等）撞上即失败，轻障碍只会让你减速',
       '受击减速还没恢复又撞上另一个障碍，会判定连续受击失败',
       '金币见者有份，每 5 颗星星提升 0.5 倍倍率，最高 5 倍',
-      '飞行物有红色预警射线：被导弹碰到会直接失败，滑铲或跳跃都能躲',
+      '飞行物有红色预警射线：贴着滑铲高度来的要跳过，奔跑高度可滑铲或跳过，跳跃高度的别起跳',
     ],
     back: '返回',
   },

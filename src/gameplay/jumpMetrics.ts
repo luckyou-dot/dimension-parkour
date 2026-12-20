@@ -1,7 +1,7 @@
 import { CONFIG } from '../app/config';
 
 /** 跳跃的派生量：由 `CONFIG.jump` 推出，校验器 / 求解器 / 文档共用，不另写死数值 */
-export function jumpApexHeight(speed: number): number {
+function jumpApexHeight(speed: number): number {
   return (speed * speed) / (2 * CONFIG.jump.gravity);
 }
 

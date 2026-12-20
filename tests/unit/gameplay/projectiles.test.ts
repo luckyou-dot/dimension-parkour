@@ -167,7 +167,7 @@ describe('飞行物：生成距离、弹速与预警', () => {
     expect(resolveLaunch(40, 0.5)).toBeNull();
   });
 
-  it('空旷世界里按间隔生成：起跑 60m 内不生成，低空 / 高空导弹都会出现（无陨石），池不溢出', () => {
+  it('空旷世界里按间隔生成：起跑 60m 内不生成，三种高度导弹都会出现（无陨石），池不溢出', () => {
     const spawned: Projectile[] = [];
     const spawner = new ProjectileSpawner({
       onSpawn: (projectile) => spawned.push({ ...projectile, warning: { ...projectile.warning } }),
@@ -180,7 +180,7 @@ describe('飞行物：生成距离、弹速与预警', () => {
     }
     expect(spawned.length).toBeGreaterThanOrEqual(8);
     expect(new Set(spawned.map((projectile) => projectile.kind))).toEqual(
-      new Set(['missile_low', 'missile_high']),
+      new Set(['missile_slide', 'missile_run', 'missile_jump']),
     );
     for (const projectile of spawned) {
       expect(projectile.leadTime).toBeGreaterThanOrEqual(CONFIG.projectiles.warnLeadTime);
@@ -196,7 +196,7 @@ describe('飞行物：生成距离、弹速与预警', () => {
 
   it('生成的飞行物在预警时长内与玩家会合', () => {
     const spawner = new ProjectileSpawner();
-    const projectile = spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z);
+    const projectile = spawner.spawn('missile_run', 1, LAUNCH, 0, MEET_Z);
     expect(projectile).not.toBeNull();
     if (projectile === null) return;
     let z = 0;
@@ -344,9 +344,9 @@ describe('飞行物：会合区安全（不与固定障碍重叠成必死组合�
   it('对象池：池满不再生成，飞行物结束后槽位复用', () => {
     const spawner = new ProjectileSpawner();
     for (let i = 0; i < CONFIG.projectiles.poolSize; i += 1) {
-      expect(spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z)).not.toBeNull();
+      expect(spawner.spawn('missile_slide', 1, LAUNCH, 0, MEET_Z)).not.toBeNull();
     }
-    expect(spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z)).toBeNull();
+    expect(spawner.spawn('missile_slide', 1, LAUNCH, 0, MEET_Z)).toBeNull();
     expect(spawner.activeCount).toBe(CONFIG.projectiles.poolSize);
 
     let z = 0;
@@ -355,7 +355,7 @@ describe('飞行物：会合区安全（不与固定障碍重叠成必死组合�
       z += SPEED * DT;
     }
     expect(spawner.activeCount).toBe(0);
-    expect(spawner.spawn('missile_high', 0, LAUNCH, z, z + MEET_Z)).not.toBeNull();
+    expect(spawner.spawn('missile_jump', 0, LAUNCH, z, z + MEET_Z)).not.toBeNull();
   });
 
   it('正式轨道（清单 + 换维排期）上生成的每个飞行物，会合区里同车道都没有固定障碍，也不落在切点禁区', () => {
@@ -441,64 +441,98 @@ describe('飞行物：躲法', () => {
     };
   };
 
-  it('导弹：碰到即失败死亡（hitProjectile），滑铲或跳跃都能躲开（低空 / 高空都一样）', () => {
-    for (const kind of ['missile_low', 'missile_high'] as const) {
-      const standing = runAt(kind, 1);
-      expect(standing.stumbles, kind).toBe(0);
-      expect(standing.reason, kind).toBe('hitProjectile');
+  it('导弹三种高度各有唯一躲法：滑铲高度只能跳、奔跑高度滑铲/跳都行、跳跃高度不要起跳（碰到即失败 hitProjectile）', () => {
+    // 1) 滑铲高度 missile_slide：站立 / 滑铲都命中，必须跳跃越过
+    expect(runAt('missile_slide', 1).reason, '滑铲高度·站立').toBe('hitProjectile');
+    expect(runAt('missile_slide', 1, slideAt(3)).reason, '滑铲高度·滑铲').toBe('hitProjectile');
+    const slideJumped = runAt('missile_slide', 1, jumpAt(4));
+    expect(slideJumped.stumbles, '滑铲高度·跳跃').toBe(0);
+    expect(slideJumped.reason, '滑铲高度·跳跃').toBeNull();
 
-      const slid = runAt(kind, 1, slideAt(3));
-      expect(slid.stumbles, `${kind} 滑铲`).toBe(0);
-      expect(slid.reason, `${kind} 滑铲`).toBeNull();
+    // 2) 正常奔跑高度 missile_run：站立命中；滑铲从下方、跳跃从上方都能躲
+    expect(runAt('missile_run', 1).reason, '奔跑高度·站立').toBe('hitProjectile');
+    const runSlid = runAt('missile_run', 1, slideAt(3));
+    expect(runSlid.stumbles, '奔跑高度·滑铲').toBe(0);
+    expect(runSlid.reason, '奔跑高度·滑铲').toBeNull();
+    const runJumped = runAt('missile_run', 1, jumpAt(4));
+    expect(runJumped.stumbles, '奔跑高度·跳跃').toBe(0);
+    expect(runJumped.reason, '奔跑高度·跳跃').toBeNull();
 
-      const jumped = runAt(kind, 1, jumpAt(4));
-      expect(jumped.stumbles, `${kind} 跳跃`).toBe(0);
-      expect(jumped.reason, `${kind} 跳跃`).toBeNull();
-    }
+    // 3) 第一次跳跃高度 missile_jump：站立 / 滑铲从下方通过；起跳时身体穿过该高度带 → 命中
+    const jumpStanding = runAt('missile_jump', 1);
+    expect(jumpStanding.stumbles, '跳跃高度·站立').toBe(0);
+    expect(jumpStanding.reason, '跳跃高度·站立').toBeNull();
+    const jumpSlid = runAt('missile_jump', 1, slideAt(3));
+    expect(jumpSlid.stumbles, '跳跃高度·滑铲').toBe(0);
+    expect(jumpSlid.reason, '跳跃高度·滑铲').toBeNull();
+    expect(runAt('missile_jump', 1, jumpAt(4)).reason, '跳跃高度·起跳').toBe('hitProjectile');
   });
 
-  it('导弹判定盒：都在滑铲高度之上、单跳能越过的高度之内', () => {
-    for (const kind of ['missile_low', 'missile_high'] as const) {
-      const band = missileBand(kind);
-      const top = band.bottom + band.height;
-      expect(band.bottom, kind).toBeGreaterThan(CONFIG.player.slideHeight);
-      // 首跳最高点 2.2m：起跳后脚底高于盒顶的时间窗口要够宽（≥ 0.3s）
-      const g = CONFIG.jump.gravity;
-      const v = CONFIG.jump.firstJumpSpeed;
-      const discriminant = v * v - 2 * g * top;
-      expect(discriminant, kind).toBeGreaterThan(0);
-      const airtime = (2 * Math.sqrt(discriminant)) / g;
-      expect(airtime, kind).toBeGreaterThanOrEqual(0.3);
-    }
+  it('导弹判定盒：三个高度带分别对齐滑铲 / 正常奔跑 / 第一次跳跃，互不重叠', () => {
+    const { standHeight, slideHeight } = CONFIG.player;
+    const g = CONFIG.jump.gravity;
+    const v = CONFIG.jump.firstJumpSpeed;
+    const apex = (v * v) / (2 * g);
+    const slide = missileBand('missile_slide');
+    const run = missileBand('missile_run');
+    const jump = missileBand('missile_jump');
+    const slideTop = slide.bottom + slide.height;
+    const runTop = run.bottom + run.height;
+    const jumpTop = jump.bottom + jump.height;
+
+    // 从低到高三个独立高度带，都在地面之上
+    expect(slide.bottom).toBeGreaterThan(0);
+    expect(slideTop).toBeLessThan(run.bottom);
+    expect(runTop).toBeLessThan(jump.bottom);
+    expect(jumpTop).toBeGreaterThan(jump.bottom);
+
+    // 1) 滑铲高度：压在滑铲碰撞高度（0.9m）以内（站立 / 滑铲都会撞上），首跳脚底高于盒顶 ≥ 0.3s（跳得过）
+    expect(slideTop).toBeLessThanOrEqual(slideHeight);
+    const slideDisc = v * v - 2 * g * slideTop;
+    expect(slideDisc).toBeGreaterThan(0);
+    expect((2 * Math.sqrt(slideDisc)) / g).toBeGreaterThanOrEqual(0.3);
+
+    // 2) 正常奔跑高度：高于滑铲（滑得过）、低于站立身高（站着必撞）；首跳脚底高于盒顶 ≥ 0.3s（跳得过）
+    expect(run.bottom).toBeGreaterThan(slideHeight);
+    expect(runTop).toBeLessThan(standHeight);
+    const runDisc = v * v - 2 * g * runTop;
+    expect(runDisc).toBeGreaterThan(0);
+    expect((2 * Math.sqrt(runDisc)) / g).toBeGreaterThanOrEqual(0.3);
+
+    // 3) 第一次跳跃高度：下沿高于站立身高（站着 / 滑铲从下方安全通过）；
+    //    首跳最高点时脚底约 2.2m、身体顶约 4.0m，高度带落在起跳后的身体范围内 → 起跳会撞上
+    expect(jump.bottom).toBeGreaterThan(standHeight);
+    expect(jump.bottom).toBeGreaterThan(apex);
+    expect(jumpTop).toBeLessThan(apex + standHeight);
   });
 
   it('删除的陨石不会再生成：配置与生成器里都没有 meteor', () => {
     expect('meteor' in CONFIG.projectiles).toBe(false);
     expect('meteor' in CONFIG.projectiles.clearance).toBe(false);
-    const kinds: ProjectileKind[] = ['missile_low', 'missile_high'];
+    const kinds: ProjectileKind[] = ['missile_slide', 'missile_run', 'missile_jump'];
     expect(kinds).not.toContain('meteor');
   });
 
   it('2D 投影：侧车道的导弹在 2D 下收拢到中道，碰到中道的玩家即失败', () => {
-    const hit = runAt('missile_low', 0, { mode: '2d', laneX: CENTER_X });
+    const hit = runAt('missile_run', 0, { mode: '2d', laneX: CENTER_X });
     expect(hit.stumbles).toBe(0);
     expect(hit.reason).toBe('hitProjectile');
     // 3D 下侧车道的导弹碰不到中道的玩家
-    const miss = runAt('missile_low', 0, { mode: '3d', laneX: CENTER_X });
+    const miss = runAt('missile_run', 0, { mode: '3d', laneX: CENTER_X });
     expect(miss.stumbles).toBe(0);
     expect(miss.reason).toBeNull();
   });
 
   it('导弹走致命层：不进入普通 hazard 列表；受击减速恢复期碰到导弹同样直接判被导弹击中死亡', () => {
     const spawner = new ProjectileSpawner();
-    spawner.spawn('missile_low', 1, LAUNCH, 0, MEET_Z);
+    spawner.spawn('missile_run', 1, LAUNCH, 0, MEET_Z);
     const world = new ChunkWorld();
     world.setMode('3d');
     world.attach(spawner);
     expect(world.hazards.length).toBe(0);
     expect(world.projectileHazards.length).toBe(1);
 
-    const once = runAt('missile_low', 1, { steps: 360 });
+    const once = runAt('missile_run', 1, { steps: 360 });
     expect(once.stumbles).toBe(0);
     expect(once.reason).toBe('hitProjectile');
 
@@ -512,7 +546,7 @@ describe('飞行物：躲法', () => {
         Math.ceil(MEET_Z + 12),
       ),
     ];
-    const duringStumble = runAt('missile_low', 1, { chunks, steps: 480 });
+    const duringStumble = runAt('missile_run', 1, { chunks, steps: 480 });
     expect(duringStumble.stumbles).toBe(1);
     expect(duringStumble.reason).toBe('hitProjectile');
   });

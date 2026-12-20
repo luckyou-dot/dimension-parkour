@@ -11,6 +11,8 @@ import { ThemeManager } from '../../../src/render/ThemeManager';
 interface SlotProbe {
   group: THREE.Group;
   chunkIndex: number;
+  roadside: THREE.InstancedMesh[];
+  foreground: THREE.InstancedMesh[];
 }
 
 interface ViewProbe {
@@ -19,13 +21,33 @@ interface ViewProbe {
 
 const SEED = 20261213;
 
-function setup(): { spawner: ChunkSpawner; view: ChunkView; slots: SlotProbe[] } {
+function setup(): {
+  spawner: ChunkSpawner;
+  view: ChunkView;
+  slots: SlotProbe[];
+  scene: GameScene;
+  theme: ThemeManager;
+} {
   const spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST, seed: SEED });
   const scene = new GameScene();
   const theme = new ThemeManager(scene, []);
   const view = new ChunkView(scene.scene, [], theme.track);
   const slots = (view as unknown as ViewProbe).slots;
-  return { spawner, view, slots };
+  return { spawner, view, slots, scene, theme };
+}
+
+/** 顶点色平均饱和度（max−min）：用来验证 2D 街景退后变体确实降了饱和度 */
+function averageSaturation(geometry: THREE.BufferGeometry): number {
+  const color = geometry.getAttribute('color');
+  if (color === undefined) return Number.NaN;
+  let total = 0;
+  for (let i = 0; i < color.count; i += 1) {
+    const r = color.getX(i);
+    const g = color.getY(i);
+    const b = color.getZ(i);
+    total += Math.max(r, g, b) - Math.min(r, g, b);
+  }
+  return total / color.count;
 }
 
 /** 当前帧被某个 chunk 占用的槽位下标（由 group.visible + chunkIndex 判定） */
@@ -78,6 +100,40 @@ describe('ChunkView 槽位复用', () => {
       expect(slot?.group.visible, `槽位 ${index} 被隐藏了`).toBe(true);
     }
     assertEveryChunkVisible(spawner.chunks, slots);
+  });
+
+  it('2D 视角：街景换降饱和变体并把雾压近一档（退后一层），切回 3D 恢复原样', () => {
+    const { spawner, view, slots, scene, theme } = setup();
+    const fog = scene.scene.fog as THREE.Fog;
+    const fogNear3d = fog.near;
+    const fogFar3d = fog.far;
+
+    spawner.update(0);
+    view.sync(spawner.chunks, spawner.revision);
+    const slot = slots.find((item) => item.chunkIndex !== -1);
+    expect(slot).toBeDefined();
+    const mesh =
+      slot?.roadside.find((item) => item.count > 0) ??
+      slot?.foreground.find((item) => item.count > 0);
+    expect(mesh).toBeDefined();
+    const original = mesh?.geometry;
+    if (mesh === undefined || original === undefined) throw new Error('没有可检查的街景实例');
+
+    view.setView2d(true);
+    const muted = mesh.geometry;
+    expect(muted).not.toBe(original);
+    // 降饱和 + 向暖白混合：平均饱和度明显下降
+    expect(averageSaturation(muted)).toBeLessThan(averageSaturation(original) * 0.85);
+
+    theme.update(0, () => 0, 1);
+    expect(fog.near).toBeLessThan(fogNear3d);
+    expect(fog.far).toBeLessThan(fogFar3d);
+
+    view.setView2d(false);
+    expect(mesh.geometry).toBe(original);
+    theme.update(0, () => 0, 0);
+    expect(fog.near).toBe(fogNear3d);
+    expect(fog.far).toBe(fogFar3d);
   });
 
   it('chunk 集合变化前后已占用槽位保持可见（不会整帧闪掉障碍 / 路面）', () => {

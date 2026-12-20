@@ -6,7 +6,7 @@ import { obstacleBox, obstacleDepth, obstacleWidth, obstacleX } from '../obstacl
 import { readEnum } from './obstacleParams';
 import type { CollisionSink, ObstacleDefinition, ObstacleRuntime } from './ObstacleTypes';
 
-export const PHASE_WALL_VARIANTS = ['lower', 'upper'] as const;
+const PHASE_WALL_VARIANTS = ['lower', 'upper'] as const;
 export type PhaseWallVariant = (typeof PHASE_WALL_VARIANTS)[number];
 
 export interface PhaseWallBand {

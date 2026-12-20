@@ -45,7 +45,7 @@ export function sawBladeCenter(params: SawParams, angle: number): { y: number; z
 }
 
 /** 沿 z 的占位半长：摆臂水平投影 + 锯片半径 */
-export function sawHalfSpan(params: SawParams): number {
+function sawHalfSpan(params: SawParams): number {
   return params.armLength * Math.sin(params.amplitude) + params.bladeRadius;
 }
 

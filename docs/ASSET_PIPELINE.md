@@ -20,9 +20,10 @@
 - `art-source/blender/`：源文件与生成脚本，**不入包**，但需要入库（建模可复现）。
 - `public/assets/models/*.glb`：运行时唯一外部资产目录，Vite 原样拷贝进 `dist/assets/models/`，运行时零外链。
 - 模型加载走 `src/assets/AssetLoader.ts`（`GLTFLoader` + `SkeletonUtils.clone`）；文件缺失 / 解析失败时
-  回退到 `src/assets/ProceduralCharacter.ts` 的棱镜程序化模型（同名 16 节点、同枢轴、同 4 材质），不阻塞界面。
-- **2026-12-19 建模 v8（人类跑者「棱镜 Prism」美术大升级：象牙白折纸机能外套 + 深靛蓝拼袖 / 束脚裤 + 动漫风五官 + 层次长发）**：用户反馈「人物建模外观上还是可以提升 100 倍」，
-  `prism.glb` 重做为蓝白撞色的动漫风跑者（脚本统计 13336 三角面 / 高 1.88m / 1.73MB / 7 材质 / 28 张内嵌贴图），仍为 **16 个网格节点**：
+  回退到 `src/assets/ProceduralCharacter.ts` 的棱镜程序化模型（同名 12 节点、同枢轴、4 色纯色兜底材质；GLB 为 7 材质 28 张内嵌贴图），不阻塞界面。
+- **当前版本（2026-12-19 v13 / v14 之后）**：`prism.glb` = **12 个网格节点**、7 材质 × 4 = 28 张内嵌贴图、**14292 三角面**、高 1.88m、约 1.74MB（`node scripts/check-assets.ts` 校验通过：高 1.88m / 脚底 y 0 / UV + 28 贴图内嵌）。节点为 `prism_torso / prism_head / prism_arm_l,r / prism_forearm_l,r / prism_leg_l,r / prism_shin_l,r / prism_foot_l,r`（原点在各自关节枢轴，面朝 +Z）；**v13 已移除 4 段披帛 `prism_ribbon_l1,l2,r1,r2`**。以下 v8 → v12 记录中的「16 节点 / 披帛 / 13336 三角面 / 1.73MB」等均为当时版本，现状以本段为准。
+- **2026-12-19 建模 v8（人类跑者「棱镜 Prism」美术大升级：象牙白折纸机能外套 + 深靛蓝拼袖 / 束脚裤 + 动漫风五官 + 层次长发；历史记录）**：用户反馈「人物建模外观上还是可以提升 100 倍」，
+  `prism.glb` 重做为蓝白撞色的动漫风跑者（脚本统计 13336 三角面 / 高 1.88m / 1.73MB / 7 材质 / 28 张内嵌贴图），当时为 **16 个网格节点**（含 4 段披帛，已于 v13 删除）：
   `prism_torso`（髋部枢轴：深靛蓝内搭 + 前襟 V 形敞开的象牙白短款开襟夹克（`open_loft` 壳面 + 门襟折边 + 低立领 + 颈后垂帽 + 后摆双燕尾）+ 腰带腰扣 + 2 层 × 左右棱晶翼饰）、
   `prism_head`（颈顶枢轴：动漫少年脸型 / 鼻 / 耳 / 腮红 + 杏眼 / 弧眉 / 微笑唇面片 + 深靛蓝层次长发（8 片偏分刘海 / 鬓发 / 羽状层次发束 / 高马尾 / 呆毛）+ 发圈晶饰与发夹）、
   `prism_arm_l / prism_arm_r`（肩部枢轴：象牙白肩育克 + 深靛蓝拼袖 + 袖外侧象牙白运动条与发光滚边）、
@@ -127,7 +128,7 @@ node scripts/check-assets.ts
 
    脚本会：清空场景 → `prism_textures.generate_textures()` 在临时目录生成 28 张贴图（7 材质 × baseColor 1024² JPEG / emissive 1024² JPEG / ORM 512² JPEG / normal 512² JPEG）→
    为 7 材质建 Principled BSDF 节点树（Base Color / Emission Color 贴图，ORM 经 Separate Color 接 Roughness(G) / Metallic(B)，Normal 经 Normal Map 节点）→
-   用 bmesh 生成 16 个关节部件（平滑放样 loft / 椭球 sphere / 八面体晶饰 octa / 菱形截面棱片 blade / 面部细节面片 card / 披帛 ribbon，全部写入 UVMap）→
+   用 bmesh 生成 12 个关节部件（平滑放样 loft / 椭球 sphere / 八面体晶饰 octa / 菱形截面棱片 blade / 面部细节面片 card，全部写入 UVMap；v13 起不再生成披帛 ribbon）→
    每部件一个多材质网格对象（对象原点 = 关节枢轴，顶点为相对枢轴的本地坐标，无旋转 / 缩放）→
    整体水平居中（x / Blender y 包围盒中点归零）并让脚底贴 z = 0 →
    `export_scene.gltf(export_format='GLB', use_selection=True, export_apply=True, export_animations=False,
@@ -163,7 +164,7 @@ node scripts/check-assets.ts
 
 | 资产                | 来源                                         | 作者 / 版权          | 许可     | 修改说明                                   |
 | ------------------- | -------------------------------------------- | -------------------- | -------- | ------------------------------------------ |
-| `prism.glb`（含 28 张内嵌贴图） | 本项目自建（`build_characters.py` 程序化几何 + `prism_textures.py` numpy 程序化贴图） | 折界跑酷项目         | 项目自有 | 2026-12-17 由脚本生成；2026-12-18 重导；2026-12-19 v5 → v6（折面战甲）→ v7（人类跑者）→ **v8 美术升级（象牙白折纸机能夹克 + 深靛蓝拼袖束脚裤 + 动漫风杏眼人脸 + 层次长发 + 7 材质 28 贴图 / 13336 三角面 / 高 1.88m / 1.73MB）** |
+| `prism.glb`（含 28 张内嵌贴图） | 本项目自建（`build_characters.py` 程序化几何 + `prism_textures.py` numpy 程序化贴图） | 折界跑酷项目         | 项目自有 | 2026-12-17 由脚本生成；2026-12-18 重导；2026-12-19 v5 → v6（折面战甲）→ v7（人类跑者）→ v8 美术升级 → v12 纸感统一 → **v13 移除 4 段披帛、v14 修正背部观感（当前：12 节点 / 14292 三角面 / 高 1.88m / 约 1.74MB / 7 材质 28 贴图）** |
 | 主题 / 障碍 / 赛道   | 全部代码生成（three.js 基础几何 + 程序化贴图） | 折界跑酷项目         | 项目自有 | 无外部素材                                 |
 | 字体                | 系统字体栈（不打包字体文件）                  | —                    | —        | —                                          |
 

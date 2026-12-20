@@ -1,5 +1,5 @@
 /** 8 个玩家状态：前 5 个是互斥的运动状态，后 3 个是可叠加 / 终态。 */
-export const PLAYER_STATE_ORDER = [
+const PLAYER_STATE_ORDER = [
   'Run',
   'Jump',
   'DoubleJump',

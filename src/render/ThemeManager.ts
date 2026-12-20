@@ -19,6 +19,14 @@ import { BACKDROP_LENGTH, type BackdropLayer } from './themes/types';
  */
 const BACKDROP_SCALE_2D = 0.36;
 
+/**
+ * 2D 侧视的暖白「纸雾」雾效范围（m）：相机在赛道外侧 16m，切片内的赛道 / 障碍距相机约 17–18m，
+ * 背景街景在 +x 5.3–12.8m 处（距相机约 21–29m）。把雾压到 20.4–44m 后：
+ * 障碍完全不受雾影响，近景花草约 5–10% 纸雾、后排房屋约 20–35% 纸雾，形成纸雕层叠的景深分离。
+ */
+const FOG_2D_NEAR = 20.4;
+const FOG_2D_FAR = 44;
+
 /** 3D 纸云数量与循环跨度（m） */
 const CLOUD_COUNT = 10;
 const CLOUD_SPAN = 230;
@@ -218,9 +226,18 @@ export class ThemeManager {
    * @param view2d 2D 程度 0..1（转镜进度；1 = 稳定 2D 侧视）
    */
   update(cameraZ: number, centerline: (z: number) => number, view2d: number): void {
+    this.updateFog2d(view2d);
     this.updateBackdrop(cameraZ, centerline, view2d);
     this.updateField(cameraZ, centerline, view2d);
     this.updateClouds(cameraZ, centerline);
+  }
+
+  /** 2D 视角把雾的起止距离拉近到赛道后方，给街景退后一层暖白纸雾（3D 恢复主题雾） */
+  private updateFog2d(view2d: number): void {
+    const p = this.theme.palette;
+    const fog = this.game.scene.fog as THREE.Fog;
+    fog.near = lerp(p.fogNear, FOG_2D_NEAR, view2d);
+    fog.far = lerp(p.fogFar, FOG_2D_FAR, view2d);
   }
 
   /** 一次性应用调色板：背景天空贴图 / 雾 / 半球光 / 太阳光 / 赛道共享材质 */

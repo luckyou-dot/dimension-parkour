@@ -61,6 +61,10 @@ const FG_MIN_SCALE = 0.82;
 const FG_MAX_SCALE = 1.28;
 /** 路面细节贴图沿 z 的重复长度（m）：UV 的 v 取绝对 z / SURFACE_TILE，跨 chunk 无缝 */
 const SURFACE_TILE = 30;
+/** 2D 视角背景街景的「退后」配色：保留的饱和度比例与向暖白混合的比例（薄纸雾感） */
+const BACKDROP_2D_SATURATION = 0.72;
+const BACKDROP_2D_WARM_MIX = 0.16;
+const BACKDROP_2D_WARM: readonly [number, number, number] = [0.95, 0.86, 0.72];
 
 interface Slot {
   readonly group: THREE.Group;
@@ -111,6 +115,8 @@ export class ChunkView {
   private readonly dummy = new THREE.Object3D();
   private revision = -1;
   private view2d = false;
+  /** 2D 视角街景退后变体缓存（原几何 → 降饱和 + 暖白混合的克隆） */
+  private readonly backdrop2dCache = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
 
   constructor(scene: THREE.Scene, clipPlanes: THREE.Plane[], track: TrackMaterials) {
     this.factory = new ObstacleViewFactory(clipPlanes);
@@ -431,12 +437,23 @@ export class ChunkView {
       const element = theme.roadside[type];
       const count = counts[type];
       if (element === undefined || count === undefined) return;
-      mesh.geometry = element.geometry;
+      mesh.geometry = this.backdropGeometry(element.geometry);
       mesh.material = element.material;
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.visible = true;
     });
+  }
+
+  /** 2D 视角下路侧 / 近景换成降饱和 + 暖白混合的顶点色变体，把街景退为柔和远景 */
+  private backdropGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+    if (!this.view2d) return geometry;
+    let variant = this.backdrop2dCache.get(geometry);
+    if (variant === undefined) {
+      variant = mutedBackdropGeometry(geometry);
+      this.backdrop2dCache.set(geometry, variant);
+    }
+    return variant;
   }
 
   /** 近景低矮元素：3D 每 6m 槽位两侧散布（|offset| 6.1–8.7）；2D 换摆到赛道后方（+x 5.4–7.4）当街边花草 */
@@ -497,13 +514,39 @@ export class ChunkView {
       const element = theme.foreground[type];
       const count = counts[type];
       if (element === undefined || count === undefined) return;
-      mesh.geometry = element.geometry;
+      mesh.geometry = this.backdropGeometry(element.geometry);
       mesh.material = element.material;
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.visible = true;
     });
   }
+}
+
+/**
+ * 2D 视角街景变体：把顶点色向亮度混合（降饱和）再向暖白混合（薄纸雾），
+ * 让彩色纸雕街景退为柔和远景层，不与前景障碍抢对比。仅克隆几何并改写 color 属性。
+ */
+function mutedBackdropGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  const source = geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+  if (source === undefined) return geometry;
+  const clone = geometry.clone();
+  const colors = clone.getAttribute('color').array as Float32Array;
+  const [warmR, warmG, warmB] = BACKDROP_2D_WARM;
+  for (let i = 0; i < colors.length; i += 3) {
+    const r = colors[i] ?? 0;
+    const g = colors[i + 1] ?? 0;
+    const b = colors[i + 2] ?? 0;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const dr = lum + (r - lum) * BACKDROP_2D_SATURATION;
+    const dg = lum + (g - lum) * BACKDROP_2D_SATURATION;
+    const db = lum + (b - lum) * BACKDROP_2D_SATURATION;
+    colors[i] = dr + (warmR - dr) * BACKDROP_2D_WARM_MIX;
+    colors[i + 1] = dg + (warmG - dg) * BACKDROP_2D_WARM_MIX;
+    colors[i + 2] = db + (warmB - db) * BACKDROP_2D_WARM_MIX;
+  }
+  clone.getAttribute('color').needsUpdate = true;
+  return clone;
 }
 
 /** 固定顶点数的条带（ROWS × 2 个顶点）；几何体随 chunk 重写，不重新分配 */

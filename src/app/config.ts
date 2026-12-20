@@ -13,7 +13,6 @@ export const CONFIG = {
   },
 
   renderer: {
-    maxPixelRatio: 2,
     antialias: true,
   },
 
@@ -365,12 +364,15 @@ export const CONFIG = {
     despawnBehind: 14,
     /**
      * 会合区前后的净空（m）：会合点之前 / 之后这么近的范围内，同一条车道不能有固定障碍
-     * （弹跳板算到落地点）。取值是「通过前一个障碍后起跳 / 滑铲」与「躲过飞行物后落地 / 起身再过下一个障碍」
-     * 所需的最小空间再加反应余量；导弹滑铲、跳跃都能躲，取两种躲法里更宽的那个。推导见 docs/BALANCE.md。
+     * （弹跳板算到落地点）。取值与各类导弹的唯一躲法匹配（见 docs/BALANCE.md §10）：
+     * - missile_slide（只能跳）：前一个「必须滑铲」的障碍（如低梁，滑铲 6.6m）结束后要先起身再起跳 → 前 6.5m；
+     * - missile_run（滑铲 / 跳跃都能躲）：沿用原有更宽躲法的 4.3 / 4.7m；
+     * - missile_jump（不能起跳）：前一个「必须起跳」的障碍（如断崖，首跳 8.43m）必须已经落地 → 前 9m。
      */
     clearance: {
-      missile_low: { before: 4.3, after: 4.7 },
-      missile_high: { before: 4.3, after: 4.7 },
+      missile_slide: { before: 6.5, after: 4.7 },
+      missile_run: { before: 4.3, after: 4.7 },
+      missile_jump: { before: 9, after: 4.7 },
     },
     /** 换维切点前后的禁区：切点前 margin、切点后到落地安全窗结束之间不生成 */
     switchMargin: 2,
@@ -379,14 +381,19 @@ export const CONFIG = {
       length: 1.6,
       radius: 0.22,
       /**
-       * 低空导弹：盒 y ∈ [lowBottom, lowBottom + lowHeight]（齐腰高）。
-       * 滑铲（0.9m）从下面过、跳跃从上面过都能躲开（用户 2026-12-14：滑铲或跳跃都应能躲导弹）。
+       * 三种发射高度（2026-12-20 用户按截图指定：1. 滑铲高度、2. 正常奔跑高度、3. 第一次跳跃高度），
+       * 判定盒统一高 0.45m、仅竖直位置不同（中心 = bottom + height / 2）：
+       * - 滑铲高度 missile_slide：盒 y ∈ [0.42, 0.87]（中心 0.645m）——命中站立与滑铲，只能跃过；
+       * - 正常奔跑高度 missile_run：盒 y ∈ [1.25, 1.70]（中心 1.475m）——命中站立，滑铲 / 跳跃都能躲；
+       * - 第一次跳跃高度 missile_jump：盒 y ∈ [2.52, 2.97]（中心 2.745m）——站立 / 滑铲从下方通过，
+       *   第一次跳跃时角色身体穿过该高度带（首跳脚底最高约 2.2m），起跳会被击中。
        */
-      lowBottom: 1.0,
-      lowHeight: 0.45,
-      /** 高空导弹：盒 y ∈ [highBottom, highBottom + highHeight]（齐胸高）。同样滑铲 / 跳跃都能躲，但顶更高、起跳时机更紧 */
-      highBottom: 1.2,
-      highHeight: 0.45,
+      slideBottom: 0.42,
+      slideHeight: 0.45,
+      runBottom: 1.25,
+      runHeight: 0.45,
+      jumpBottom: 2.52,
+      jumpHeight: 0.45,
     },
   },
 

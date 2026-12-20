@@ -218,10 +218,11 @@ function stripAttributes(geometry: THREE.BufferGeometry): void {
 }
 
 /**
- * 程序化角色（P7 → 2026-12-19 v6 棱镜折面版）：棱镜 Prism 的占位 / 兜底模型。
- * 与 `public/assets/models/prism.glb` 同构：16 个关节节点（躯干 / 头 / 上臂 / 前臂 / 大腿 / 小腿 /
- * 脚踝 / 4 段披帛）、原点在脚底、面朝 +Z、高约 1.88m；光滑放样躯体 + 燕尾短袍 + 肩饰 / 披帛 + 折面晶饰
- * （GLB 使用 UV + 程序化 PBR 贴图；兜底模型为无贴图的同色纯色材质，枢轴与节点名保持一一对应）。
+ * 程序化角色：棱镜 Prism 的占位 / 兜底模型（GLB 加载失败时使用）。
+ * 与 `public/assets/models/prism.glb` 同构：12 个关节节点（躯干 / 头 / 上臂 / 前臂 / 大腿 / 小腿 / 脚踝，
+ * 2026-12-19 v13 起已移除 4 段披帛节点）、原点在脚底、面朝 +Z、高约 1.88m；近似 v8 人类跑者造型
+ * （象牙白折纸机能夹克 + 深靛蓝拼袖束脚裤 + 头发 + 脸）；GLB 使用 UV + 7 材质 28 张程序化 PBR 贴图，
+ * 兜底模型为无贴图的 4 色纯色材质，枢轴与节点名保持一一对应。
  * 只负责视觉——碰撞始终是代码里的胶囊（见 FILE_STRUCTURE 硬规则 7）。
  */
 export function buildProceduralCharacter(
@@ -255,7 +256,7 @@ function createMaterials(palette: AppearancePalette): Record<ColorKey, THREE.Mes
       emissiveIntensity: EMISSIVE[key],
       roughness: key === 'primary' ? 0.52 : key === 'secondary' ? 0.4 : 0.28,
       metalness: key === 'secondary' ? 0.12 : 0.06,
-      // 披帛 / 面罩是薄片、需要双面；其余材质双面也无副作用
+      // 发片 / 薄片部件需要双面；其余材质双面也无副作用
       side: THREE.DoubleSide,
     });
   }

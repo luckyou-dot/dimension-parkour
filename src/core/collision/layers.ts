@@ -1,17 +1,8 @@
 /** 六个环境碰撞层（集中定义；新增层时必须同步 COLLISION_MATRIX） */
-export const COLLISION_LAYER_NAMES = [
-  'world',
-  'hazard',
-  'trigger',
-  'pickup',
-  'phase2d',
-  'phase3d',
-] as const;
-
-export type CollisionLayerName = (typeof COLLISION_LAYER_NAMES)[number];
+export type CollisionLayerName = 'world' | 'hazard' | 'trigger' | 'pickup' | 'phase2d' | 'phase3d';
 export type DimensionMode = '2d' | '3d';
 
-export interface CollisionLayerRule {
+interface CollisionLayerRule {
   /** 在哪些维度生效：both = 2D / 3D 都参与 */
   readonly dimension: 'both' | DimensionMode;
   /** 作为实体阻挡（地面 / 天花板 / 相位墙） */

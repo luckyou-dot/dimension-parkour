@@ -431,7 +431,7 @@ export interface ChunkVerification {
 }
 
 /** chunk 里周期障碍的最长周期（s）；没有周期障碍时为 0 */
-export function maxDynamicPeriod(definition: ChunkDefinition): number {
+function maxDynamicPeriod(definition: ChunkDefinition): number {
   let max = 0;
   for (const obstacle of definition.obstacles) {
     const fallback =

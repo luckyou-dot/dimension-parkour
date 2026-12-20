@@ -1191,8 +1191,8 @@ function materialRole(name: string): MaterialRole {
 }
 
 /**
- * 按节点名把平铺的关节部件重新挂成骨骼层级（GLB 与程序化模型同构）：
- * 躯干 →（头 / 上臂 → 前臂 / 披帛 1 → 2）；腿 → 小腿 → 脚踝。节点枢轴在关节处，旋转即绕关节摆动。
+ * 按节点名把平铺的关节部件重新挂成骨骼层级（GLB 与程序化模型同构，均为 12 节点）：
+ * 躯干 →（头 / 上臂 → 前臂）；腿 → 小腿 → 脚踝。节点枢轴在关节处，旋转即绕关节摆动。
  * 节点缺失时对应关节为 null，其余动画与特效照常工作。
  */
 function setupRig(root: THREE.Object3D): CharacterRig | null {

@@ -7,7 +7,7 @@ import { obstacleBox, obstacleDepth } from '../obstacleGeometry';
 import { readEnum, readInteger, readNumber } from './obstacleParams';
 import type { CollisionSink, ObstacleDefinition, ObstacleRuntime } from './ObstacleTypes';
 
-export const MOVING_BLOCK_VARIANTS = ['low', 'high'] as const;
+const MOVING_BLOCK_VARIANTS = ['low', 'high'] as const;
 export type MovingBlockVariant = (typeof MOVING_BLOCK_VARIANTS)[number];
 
 export function movingBlockVariant(def: ChunkObstacleDef): MovingBlockVariant {
@@ -15,7 +15,7 @@ export function movingBlockVariant(def: ChunkObstacleDef): MovingBlockVariant {
 }
 
 /** 横移到的另一条车道：缺省往中道移，中道往 0 号道移 */
-export function movingBlockLaneTo(def: ChunkObstacleDef): number {
+function movingBlockLaneTo(def: ChunkObstacleDef): number {
   if (def.laneTo !== undefined) return def.laneTo;
   return def.lane === 1 ? 0 : 1;
 }
