@@ -250,7 +250,9 @@ export class ChunkView {
         }
         continue;
       }
-      if (slot.chunkIndex !== chunk.index) {
+      // 第三十一批修复：换局随机种子后 chunk 序号会从 0 重新开始，同一序号对应的是新轨道的新 chunk 对象；
+      // 只比较 index 会跳过重建，导致路面 / 障碍仍是上一局的旧几何（跑道偏离、镜头与赛道对不上）
+      if (slot.chunkIndex !== chunk.index || slot.chunk !== chunk) {
         if (slot.chunkIndex !== -1) hidden += 1;
         this.assign(slot, chunk);
       }

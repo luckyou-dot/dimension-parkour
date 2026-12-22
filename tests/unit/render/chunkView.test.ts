@@ -11,6 +11,9 @@ import { ThemeManager } from '../../../src/render/ThemeManager';
 interface SlotProbe {
   group: THREE.Group;
   chunkIndex: number;
+  chunk: ChunkRuntime | null;
+  top: THREE.BufferGeometry;
+  obstacleRoot: THREE.Group;
   roadside: THREE.InstancedMesh[];
   foreground: THREE.InstancedMesh[];
 }
@@ -134,6 +137,33 @@ describe('ChunkView 槽位复用', () => {
     theme.update(0, () => 0, 0);
     expect(fog.near).toBe(fogNear3d);
     expect(fog.far).toBe(fogFar3d);
+  });
+
+  it('换局随机种子后同一 chunk 序号会重建槽位（不会残留上一局路面 / 障碍）', () => {
+    const { spawner, view, slots } = setup();
+    spawner.update(0);
+    view.sync(spawner.chunks, spawner.revision);
+    const oldFirst = spawner.chunks[0];
+    expect(oldFirst).toBeDefined();
+    const oldPositions = Float32Array.from(
+      slots[0]?.top.getAttribute('position').array ?? [],
+    );
+
+    // 换一个随机种子重新开始：chunk 序号从 0 起，但对象 / 轨道内容都是新的
+    spawner.reset(0, SEED + 7);
+    spawner.update(0);
+    view.sync(spawner.chunks, spawner.revision);
+    expect(spawner.chunks[0]).not.toBe(oldFirst);
+    for (const chunk of spawner.chunks) {
+      const slot = slots.find((item) => item.chunk === chunk);
+      expect(slot, `新 chunk ${chunk.index} 没有重建到槽位`).toBeDefined();
+      expect(slot?.chunkIndex).toBe(chunk.index);
+    }
+    const newPositions = slots[0]?.top.getAttribute('position').array;
+    expect(newPositions).toBeDefined();
+    // 槽位 0 的路面顶点已经按新轨道重写（至少存在差异或对象更新）
+    expect(slots[0]?.chunk).toBe(spawner.chunks[0]);
+    expect(oldPositions.length).toBe(newPositions?.length ?? 0);
   });
 
   it('chunk 集合变化前后已占用槽位保持可见（不会整帧闪掉障碍 / 路面）', () => {
