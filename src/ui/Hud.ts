@@ -5,7 +5,7 @@ import { TEXTS } from './texts';
 export interface HudState {
   readonly distance: number;
   readonly speed: number;
-  /** 当前车道序号：0 左 / 1 中 / 2 右（极简 HUD 不再常驻显示车道，保留字段供调试 / 兼容） */
+  /** 当前车道序号：0 左 / 1 中 / 2 右（极简 HUD 不再常驻显示车道，保留字段供兼容） */
   readonly lane: number;
   /** Stumble 期间速度数值变红，明确受击反馈 */
   readonly stumbling: boolean;
@@ -23,11 +23,15 @@ export interface HudState {
   readonly dimensionWarningAdjustment: 'normal' | 'deferred';
   /** 总分（显示时向下取整） */
   readonly score: number;
-  /** 当前倍率（2026-12-19 用户要求 HUD 不再显示倍率；字段保留给调试面板 / 结算页等现有调用方） */
+  /** 当前倍率（2026-12-19 用户要求 HUD 不再显示倍率；字段保留给现有调用方） */
   readonly multiplier: number;
-  /** 已收集的金币 / 星星数 */
+  /** 已收集的金币 / 星星 / 宝石数 */
   readonly coins: number;
   readonly stars: number;
+  readonly gems: number;
+  /** 主动道具状态：护盾常驻（Infinity = 生效中，0 = 无）；磁铁剩余时间（s）；0 = 未激活 */
+  readonly shieldRemaining: number;
+  readonly magnetRemaining: number;
   /** P7：距下一次维度切换还有多少秒（Infinity = 无排期） */
   readonly secondsToSwitch: number;
 }
@@ -51,6 +55,12 @@ export class Hud {
   private readonly scoreValue: HTMLSpanElement;
   private readonly coinValue: HTMLSpanElement;
   private readonly starValue: HTMLSpanElement;
+  private readonly gemValue: HTMLSpanElement;
+  private readonly buffsRow: HTMLDivElement;
+  private readonly shieldBuff: HTMLSpanElement;
+  private readonly shieldBuffValue: HTMLSpanElement;
+  private readonly magnetBuff: HTMLSpanElement;
+  private readonly magnetBuffValue: HTMLSpanElement;
   private readonly dimensionBadge: HTMLDivElement;
   private readonly dimensionText3d: HTMLSpanElement;
   private readonly dimensionText2d: HTMLSpanElement;
@@ -88,8 +98,21 @@ export class Hud {
     pickupBlock.className = 'hud-pickups';
     this.coinValue = this.createPickupItem(pickupBlock, 'is-coin', TEXTS.hud.coins);
     this.starValue = this.createPickupItem(pickupBlock, 'is-star', TEXTS.hud.stars);
+    this.gemValue = this.createPickupItem(pickupBlock, 'is-gem', TEXTS.hud.gems);
 
     statusRow.append(pickupBlock);
+
+    // 道具状态行（第二十四批）：仅在有护盾 / 磁铁时出现，保持极简
+    this.buffsRow = document.createElement('div');
+    this.buffsRow.className = 'hud-buffs';
+    this.buffsRow.hidden = true;
+    const shieldBuff = this.createBuff('is-shield', TEXTS.hud.shield);
+    this.shieldBuff = shieldBuff.root;
+    this.shieldBuffValue = shieldBuff.value;
+    const magnetBuff = this.createBuff('is-magnet', TEXTS.hud.magnet);
+    this.magnetBuff = magnetBuff.root;
+    this.magnetBuffValue = magnetBuff.value;
+    this.buffsRow.append(this.shieldBuff, this.magnetBuff);
 
     // 同一张卡片内：距离 + 速度（与左上角信息合并，不再单独占右上角）
     const statsRow = document.createElement('div');
@@ -102,7 +125,7 @@ export class Hud {
     this.speedValue = speedBlock.value;
     statsRow.append(distanceBlock.root, speedBlock.root);
 
-    topLeft.append(scoreBlock.root, statusRow, statsRow);
+    topLeft.append(scoreBlock.root, statusRow, statsRow, this.buffsRow);
 
     // 底部中央：3D / 2D 分段维度徽章 + 下次切换倒计时
     const dimensionDock = document.createElement('div');
@@ -252,6 +275,25 @@ export class Hud {
     this.setText(this.scoreValue, Math.floor(state.score).toString());
     this.setText(this.coinValue, state.coins.toString());
     this.setText(this.starValue, state.stars.toString());
+    this.setText(this.gemValue, state.gems.toString());
+
+    // 道具状态：护盾显示「持续」/ 磁铁显示剩余秒数（只在激活时显示对应条目）
+    const shieldOn = state.shieldRemaining > 0;
+    const magnetOn = state.magnetRemaining > 0;
+    this.buffsRow.hidden = !shieldOn && !magnetOn;
+    this.shieldBuff.hidden = !shieldOn;
+    this.magnetBuff.hidden = !magnetOn;
+    if (shieldOn) {
+      this.setText(
+        this.shieldBuffValue,
+        Number.isFinite(state.shieldRemaining)
+          ? `${state.shieldRemaining.toFixed(1)}${TEXTS.hud.seconds}`
+          : TEXTS.hud.shieldPermanent,
+      );
+    }
+    if (magnetOn) {
+      this.setText(this.magnetBuffValue, `${state.magnetRemaining.toFixed(1)}${TEXTS.hud.seconds}`);
+    }
 
     // 下次切换倒计时：无排期显示「--」
     if (Number.isFinite(state.secondsToSwitch)) {
@@ -313,5 +355,24 @@ export class Hud {
     item.append(icon, value);
     parent.append(item);
     return value;
+  }
+
+  private createBuff(
+    iconClass: string,
+    labelText: string,
+  ): { root: HTMLSpanElement; value: HTMLSpanElement } {
+    const root = document.createElement('span');
+    root.className = 'hud-buff';
+    root.hidden = true;
+    const icon = document.createElement('i');
+    icon.className = `hud-buff-icon ${iconClass}`;
+    const label = document.createElement('span');
+    label.className = 'hud-buff-label';
+    label.textContent = labelText;
+    const value = document.createElement('span');
+    value.className = 'hud-buff-value';
+    value.textContent = '0.0s';
+    root.append(icon, label, value);
+    return { root, value };
   }
 }

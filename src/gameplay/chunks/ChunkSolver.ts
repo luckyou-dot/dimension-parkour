@@ -23,6 +23,7 @@ import { createChunkRuntime } from './ChunkRuntime';
 import { ChunkWorld } from './ChunkWorld';
 import { projectBox2d } from './obstacleGeometry';
 import { CrumbleObstacle } from './obstacles/Crumble';
+import { PLATFORM_FEET_TOLERANCE } from './obstacles/HighPlatform';
 import type { CollisionSink, ObstacleRuntime, PlayerProbe } from './obstacles/ObstacleTypes';
 
 /**
@@ -38,6 +39,8 @@ const DT = CONFIG.loop.fixedDt;
 const SPEED = CONFIG.run.speed;
 const RADIUS = CONFIG.player.radius;
 const EPSILON = 1e-6;
+/** 走出高台边缘 / 地面塌陷的高度差容差（m，与 PlayerController 一致） */
+const STEP_DOWN_TOLERANCE = 0.05;
 
 export type SolverAction = 'none' | 'jump' | 'slide' | 'left' | 'right';
 
@@ -89,6 +92,8 @@ class SolverWorld implements CollisionSink {
   readonly hazards: Aabb[] = [];
   readonly lethal: Aabb[] = [];
   readonly triggers: Aabb[] = [];
+  /** 高台顶面支撑盒（maxY = 可站立高度） */
+  readonly platformTops: Aabb[] = [];
 
   constructor(
     private readonly mode: DimensionMode,
@@ -100,6 +105,7 @@ class SolverWorld implements CollisionSink {
     this.hazards.length = 0;
     this.lethal.length = 0;
     this.triggers.length = 0;
+    this.platformTops.length = 0;
   }
 
   collect(): void {
@@ -120,11 +126,27 @@ class SolverWorld implements CollisionSink {
     this.lethal.push(this.place(box, obstacleId));
   }
 
-  groundAt(z: number): number | null {
+  pushPlatformTop(box: Aabb, obstacleId: number): void {
+    this.platformTops.push(this.place(box, obstacleId));
+  }
+
+  /** 与 ChunkWorld.groundHeightAt 同语义：基础地面 + 不高于脚底（+容差）的高台顶面 */
+  groundAt(x: number, z: number, feetY?: number): number | null {
+    let base: number | null = CONFIG.world.groundY;
     for (const obstacle of this.obstacles) {
-      if (z >= obstacle.start && z <= obstacle.end && obstacle.isGroundMissing(z)) return null;
+      if (z >= obstacle.start && z <= obstacle.end && obstacle.isGroundMissing(z)) {
+        base = null;
+        break;
+      }
     }
-    return CONFIG.world.groundY;
+    if (feetY === undefined) return base;
+    let support = base;
+    for (const box of this.platformTops) {
+      if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) continue;
+      if (box.maxY > feetY + PLATFORM_FEET_TOLERANCE) continue;
+      if (support === null || box.maxY > support) support = box.maxY;
+    }
+    return support;
   }
 
   private place(box: Aabb, obstacleId: number): Aabb {
@@ -200,9 +222,10 @@ function advance(
     );
   }
 
-  const groundY = world.groundAt(state.z);
-  if (state.grounded && groundY === null) {
+  const groundY = world.groundAt(state.x, state.z, state.y);
+  if (state.grounded && (groundY === null || groundY < state.y - STEP_DOWN_TOLERANCE)) {
     state.grounded = false;
+    state.vy = 0;
     state.coyote = CONFIG.jump.coyoteTime;
     state.jumpsUsed = Math.max(state.jumpsUsed, 1);
   }
@@ -259,7 +282,7 @@ function advance(
         state.vy = 0;
       }
     } else {
-      const landing = world.groundAt(state.z);
+      const landing = world.groundAt(state.x, state.z, previousBottom);
       if (landing !== null && nextBottom <= landing && previousBottom >= landing - EPSILON) {
         nextBottom = landing;
         state.vy = 0;

@@ -30,13 +30,9 @@ const MOVEMENT_STATES: ReadonlySet<PlayerStateName> = new Set<PlayerStateName>([
 export class PlayerState {
   private readonly active = new Set<PlayerStateName>(['Run']);
 
-  /** 按固定顺序拼接的活动状态，例如 "Jump+LaneChange"；用于 F1 调试面板与单测 */
+  /** 按固定顺序拼接的活动状态，例如 "Jump+LaneChange"；用于状态断言与单测 */
   get label(): string {
     return PLAYER_STATE_ORDER.filter((name) => this.active.has(name)).join('+');
-  }
-
-  get names(): readonly PlayerStateName[] {
-    return PLAYER_STATE_ORDER.filter((name) => this.active.has(name));
   }
 
   has(name: PlayerStateName): boolean {

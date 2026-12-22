@@ -104,25 +104,3 @@ body {
 }
 
 /* 暂停 / 结算 / 主菜单 / 外观 / 说明 / 设置的样式在 screens.css（P7） */
-
-/* ---------- F1 调试面板（仅开发构建） ---------- */
-
-.debug-panel {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: rgb(0 0 0 / 62%);
-  color: #d7f9f2;
-  font:
-    12px/1.5 var(--font-mono),
-    monospace;
-  white-space: pre;
-  pointer-events: none;
-}
-
-.debug-panel[hidden] {
-  display: none;
-}

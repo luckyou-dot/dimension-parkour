@@ -12,6 +12,7 @@ import {
   crumbleDecorGeometry,
   gapGeometries,
   guardrailGeometries,
+  highPlatformGeometries,
   ironFrameGeometries,
   jumpPadGeometries,
   laserBeamGeometry,
@@ -84,6 +85,7 @@ type Role =
   | 'beam'
   | 'frame'
   | 'pad'
+  | 'platform'
   | 'crumble'
   | 'gapEdge';
 
@@ -96,6 +98,7 @@ const ROLES: readonly Role[] = [
   'beam',
   'frame',
   'pad',
+  'platform',
   'crumble',
   'gapEdge',
 ];
@@ -243,6 +246,8 @@ export class ObstacleViewFactory {
         return obstacle instanceof MovingBlockObstacle
           ? this.buildMovingBlock(root, style, obstacle, centered)
           : EMPTY_BUILD;
+      case 'high_platform':
+        return this.buildHighPlatform(root, style, obstacle, centered);
     }
   }
 
@@ -281,6 +286,7 @@ export class ObstacleViewFactory {
       beam: 5.6,
       frame: 0.3,
       pad: 2.6,
+      platform: 0.6,
       crumble: 0.3,
       gapEdge: 1.6,
     };
@@ -1105,6 +1111,47 @@ export class ObstacleViewFactory {
     const proxy = this.proxyRect(style.proxy.pad, obstacle.depth, 0.2, 0.1);
     root.add(primary, accent, proxy);
     return { real: [primary, accent], proxies: [proxy] };
+  }
+
+  /**
+   * 高台（两段跳高度平台）：3D 纸雕浮空平台 + 2D 高位长条代理（蓝面 / 墨黑条纹 / 奶油白厚框 + 贴地定位细带）。
+   * 代理高度与碰撞顶面一致：centerY = topY − thickness / 2。
+   */
+  private buildHighPlatform(
+    root: THREE.Group,
+    style: ObstacleStyle,
+    obstacle: ObstacleRuntime,
+    centered: boolean,
+  ): BuildResult {
+    const { topY, thickness } = CONFIG.obstacle.highPlatform;
+    const width = obstacleWidth(obstacle.lane);
+    const laneX = laneXOf(obstacle.lane, centered);
+    const model = this.model(
+      style,
+      `high-platform:${width}:${obstacle.depth}:${topY}:${thickness}`,
+      () => highPlatformGeometries(width, obstacle.depth, topY, thickness, style.palette),
+    );
+    // 第二十八批修复：不再做透明淡出（曾导致玩家靠近 / 跳上高台时台面几乎看不见）；
+    // 恢复为与其他障碍一致的共享不透明材质，高台始终清晰显示
+    const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.platform, style);
+    primary.position.x = laneX;
+    const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
+    accent.position.x = laneX;
+    root.add(primary, accent);
+
+    const centerY = topY - thickness / 2;
+    const proxy = this.proxyRect(style.proxy.platform, obstacle.depth, thickness, centerY);
+    const stripes: THREE.Object3D[] = [];
+    const stripeCount = Math.max(3, Math.round(obstacle.depth / 2.2));
+    for (let i = 0; i < stripeCount; i += 1) {
+      const z = -obstacle.depth / 2 + (obstacle.depth * (i + 0.5)) / stripeCount;
+      stripes.push(this.proxyBand(root, this.stripeMaterial, 0.14, thickness - 0.1, centerY, z));
+    }
+    // 贴地定位细带：标出高台在地面上的前后范围，提示起跳 / 落点位置
+    const base = this.proxyRect(style.proxy.platform, obstacle.depth, 0.08, 0.04);
+    base.position.x = PROXY_X - 0.03;
+    root.add(proxy, base);
+    return { real: [primary, accent], proxies: [proxy, ...stripes, base] };
   }
 
   private buildMovingBlock(

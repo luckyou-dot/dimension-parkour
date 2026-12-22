@@ -23,7 +23,7 @@ assets / audio ──▶ app（被 app 装配，供 render / ui 使用）
 | `gameplay/` | 速度、车道、玩家运动学、维度、碰撞判定、计分（P6）       | 不 import three / DOM / render / ui；只允许读 config |
 | `render/`   | three 场景、相机、角色 / 赛道 / 风线视图                 | 只读玩法状态；不改写玩法数据                         |
 | `ui/`       | 原生 DOM HUD 与界面                                      | 只读状态 / 订阅事件，通过 app 暴露的接口触发动作     |
-| `app/`      | 装配、固定步长循环、输入、事件总线、调试面板、存档（P7） | 不写具体玩法规则                                     |
+| `app/`      | 装配、固定步长循环、输入、事件总线、存档（P7）           | 不写具体玩法规则                                     |
 
 `app/config.ts` 是**唯一数值来源**，任何层都可以只读 import；`gameplay/**` 不得 import app 的其他模块。
 单测与 headless 模拟（P8）能在 Node 里直接跑 `gameplay/` 是这套约束存在的根本原因。
@@ -45,7 +45,7 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 
 ```text
 插值 x / y / z / lead / blend → 角色视图 → chunk 视图(ChunkView.sync) + 切片截面
-→ 相机（3D/2D 混合）→ 速度风线（3D 近景 `SpeedLines` + 2D 侧视 `SideSpeedLines`）→ HUD → 渲染 → 调试面板
+→ 相机（3D/2D 混合）→ 速度风线（3D 近景 `SpeedLines` + 2D 侧视 `SideSpeedLines`）→ HUD → 渲染
 ```
 
 **为什么相机过渡在渲染帧读 `blend` 的插值值**：逻辑是 60Hz，显示器可能是 120/144Hz；
@@ -108,7 +108,7 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
   - 读：JSON 解析失败 → 重置并写回；`version` 缺失（v0）→ 迁移（保留可识别字段、写回 v1）；`version` 为未知值 → 安全重置；非法字段逐项回退默认值（非负、只接受已知外观 id、音量钳制 0..1）。
   - 写：`storage.setItem` 抛错（隐私模式 / 配额满）忽略、保留内存状态；`storage` 可为 `null`（无 localStorage）。
   - `recordRun({ score, distance, coins })`：最高分 / 最远距离取 max，累计金币累加（附录 A8：累计金币只做展示；2026-12-18 起只保留棱镜一个外观，默认解锁）。
-- `src/app/Settings.ts`：`DEFAULT_SETTINGS`（音量 0.8 / 屏幕震动开 / 减少动态效果关）、`sanitizeSettings`、`withSetting`。主音量 / 屏幕震动 / 减少动态效果**本阶段只保存与展示**，实际效果在 P8 由 `AudioManager` / `Effects` 读取。
+- `src/app/Settings.ts`：`DEFAULT_SETTINGS`（音量 0.8 / 屏幕震动开 / 减少动态效果关）、`sanitizeSettings`、`withSetting`。主音量自第二十五批起实时驱动 `AudioManager`；屏幕震动 / 减少动态效果仍只保存与展示，实际效果留到 P8 `Effects`。
 - `src/ui/texts.ts` 是全部界面文案的唯一来源（中文；外观名 / 英文代号来自 `appearances.json`）。
 
 ### 3.5 外观（P7；2026-12-18 起只保留棱镜）
@@ -157,7 +157,7 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 （前方 `chunk.lookAheadDistance = 190m`、身后 `recycleBehindDistance = 40m`），并负责换维排期。
 生成前沿永远不越过「下一次未定案切点的候选边界」，所以暂存的目标模式内容一定还没进入玩家视野，丢弃它不会造成画面跳变。
 
-- 距上一次切换（或起点）取 **60–90m 随机整数**（`dimension.minInterval / maxInterval`）；
+- 距上一次切换（或起点）取 **90–130m 随机整数**（`dimension.minInterval / maxInterval`，2026-12-20 第二十四批由 60–90m 拉长）；
   候选切点 = `锚点 + 间隔` 之后的**第一个真实 chunk 边界**（真实长度 20–40m，不再是 P4 的 20m 虚拟边界）。
 - **切点必须落在出口斜率为 0 的直线边界**：2D / safe 段必须直线，弯道中途切换会留下折角。
   前沿到达候选边界时出口斜率不为 0，就先补一段衔接 chunk（`connectorDefinition`：入口斜率 = 上一段出口斜率、
@@ -183,10 +183,10 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 - 保护期物理语义保持不变：过渡保护期间仅跳过 hazard / lethal，**坠落（断崖）与被 world 实体阻挡仍结算**；
   掉坑 / 卡墙由「切点前无障碍进场段 + 落地窗内障碍剔除」在构造阶段消除。
 - 取舍：每次换维前后都有一段无障碍区——3D→2D 约 6.6 + 21.45 ≈ 28m、2D→3D 约 6.6 + 18.2 ≈ 25m，
-  换维间隔仍为 60–90m（`dimension.minInterval / maxInterval` 未改）；同日「障碍密度提高」一轮已加密 chunk 内容
+  换维间隔 2026-12-20 第二十四批已拉长为 90–130m（第二十二批前为 60–90m）；同日「障碍密度提高」一轮已加密 chunk 内容
   （3D 每 chunk 5 个、2D 每 chunk 4–5 个）并压缩了这三项余量，详见 `docs/BALANCE.md` §7 / §8。
-- 起始 3D，第一次切 2D，之后交替；固定种子（`20261213`）保证同一次启动 / 重开可复现——
-  同一种子 `reset(startDistance)` 后 chunk 序列与切点完全可复现，无 `Math.random()`。
+- 起始 3D，第一次切 2D，之后交替；`ChunkSpawner` 默认种子 `20261213`（测试 / 文档基准）——
+  第三十一批起正式游玩每局由 `App.beginRun` 调 `randomSeed()` 生成新种子：`spawner.reset(startDistance, seed)`、`projectiles.reset(seed)`、`pickups.reset(seed)` 同步换种子，每局轨道、高台、导弹时序与拾取物都不同；同一种子 `reset(startDistance, seed)` 后仍完全可复现。
 - `upcomingSwitch` 返回下一个已定案切点 `{ distance, mode, adjustment }`（候选边界还没生成到时为 `null`）；
   `consumeSwitch(distance)` 到达切点返回目标模式且只返回一次。预警由 `App` 按
   `(plan.distance − z) / run.speed ≤ warnLeadTime(1.5s)` 判定，不额外维护计时器。
@@ -273,7 +273,7 @@ chunk 调度(ChunkSpawner.update) → 切点消费(consumeSwitch) → 维度管�
 
 **失败慢镜头**：玩法 `player.lead` 上限仍是 7.5m（`docs/BALANCE.md` §5.4），2D 身后约 6m、
 3D 追尾在角色后 10m；相机层按 `deathLeadScale = 1.2` 放大前移量（9m），即可在 lead 走满前
-把角色甩出画面。玩法数值与 F1 的「落后」不变，结算仍等 lead 走满并停留 `resultsDelay` 后才出现。
+把角色甩出画面。玩法数值与 `cameraLead`（落后量）不变，结算仍等 lead 走满并停留 `resultsDelay` 后才出现。
 
 ### 5.4 场景：chunk 视图与主题外观（P5 第二段）
 
@@ -395,7 +395,7 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
 
 - **极简布局（2026-12-19 第十五批 → 第十六批按截图调整 → 第十七批移除倍率）**：左上单张纸片卡片 = 总分 + 状态行（金币 / 星星）+
   距离 / 速度（第十六批把原右上卡片并入，右上区域留空；第十七批按用户要求不再显示倍率，`HudState.multiplier` 字段保留但 HUD 不渲染，
-  结算页「最高倍率」与 F1 调试面板不变）；底部中央 = 分段式 `3D 视角 / 2D 视角` 徽章（当前模式实心填色，
+  结算页「最高倍率」不变）；底部中央 = 分段式 `3D 视角 / 2D 视角` 徽章（当前模式实心填色，
   `dimensionBlend` 在切点直接 0 / 1 翻转）+ `下次切换 X.Xs`；车道指示、常驻操作提示、底部重复速度与全部 `backdrop-filter` 已删除。
   smoke 依赖 `.hud-pickup-value`×2、`.hud-score .hud-number` 与 `.hud` 文本 `总分 / 距离 / 下次切换`（且不含「倍率」）；`p6b` 以 `hudMultiplierRemoved` 断言倍率已移除。
 - **换维预警**：切换前 1.5s 在**画面下方中部**（`top: 40%`、`translate(-50%, -50%)`，第十六批由顶部中央下移）出现高对比横幅
@@ -426,9 +426,10 @@ lowBar / pillar / slow / gapHole / gapEdge）。路面顶面、地板侧壁、�
   每个逻辑步先 `update(dt, probe)`（推进世界时间与动态障碍），再在访问 `solids / hazards / lethalHazards / triggers`
   时从激活 chunk 的障碍实例收集盒（2D 模式下车道障碍投影到中央车道宽；相位层按模式过滤）。
   断崖（`gap`）与崩塌平台（`crumble`）表现为 `groundHeightAt` 的空窗，不进碰撞列表。
+  **高台 `high_platform`**（第二十三批）是单向支撑：`HighPlatform` 不推实体盒，只通过 `CollisionSink.pushPlatformTop` 推支撑盒到 `ChunkWorld.platformTopsList`（`SolverWorld.platformTops` 同理），按模式投影（2D 投影到中央车道宽 2.5m）。`groundHeightAt(x, z, feetY?)` 传 `feetY` 时返回基础地面与 `maxY ≤ feetY + 0.05` 的高台顶面中最高者；不传只返回基础地面。`PlayerController` / `ChunkSolver.advance` 每步用当前脚底高度查询，并在支撑面比脚底低超过 0.05m 时进入下落（保留土狼时间）。
 - **换维**：切点吸附到真实 chunk 边界，且必须落在出口斜率为 0 的直线边界（否则先补衔接 chunk）；
   切点前净空靠追加 6.6m 无障碍进场段、切点后净空靠剔除落地窗内障碍，**由构造保证**而非选点扫描。详见 §5.1。
-- **可复现**：固定种子；同一种子 `reset(startDistance)` 后 chunk 序列与切点完全可复现（无 `Math.random()`），重开回到同一条轨道。
+- **可复现与每局随机**：`ChunkSpawner.reset(startDistance, seed?)` / `ProjectileSpawner.reset(seed?)` / `PickupManager.reset(seed?)` 可传入种子；正式游玩 `App.beginRun` 每局调用 `randomSeed()`（`core/rng.ts`）换一条新轨道（轨道、高台、导弹时序、拾取物布局都变），测试仍显式传固定种子保证可复现。
 - **难度导演与主题变体**（P6 第三段）：每个 chunk 提交前依次做主题变体（`applyThemeVariant`）与难度阶梯 / 滑窗兜底（`DifficultyDirector.thin`），
   每 500m（500、1000、1500m…）放一段 35m 无障碍喘息段；详见 §6.3。
 - 第二段（已提交并推送 `6f63431`）：三种主题外观、路侧元素、远景与路面细节见 §5.4；对象复用上，当前每个 chunk 新建运行时，
@@ -462,6 +463,7 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
   「上一步就已经在这个障碍里」用**上一步的胶囊 × 上一步该障碍的盒**判断（每步快照 hazard 列表）：
   动态障碍这一步的盒已经移走或移来，用它当前的位置会把「刚被扫到」误判成「早就在里面」而漏掉首次命中。
 - **弹跳板**：`trigger` 层；玩家站在触发盒上即按 `jumpPadLaunchSpeed()` 弹起（`jumpsUsed = 1`，仍可二段跳）。
+- **高台 `high_platform`**（第二十三批，`obstacles/HighPlatform.ts`；第二十五批单跳可登 + 加长）：可选地形，`passAction = 'none'`（校验器不参与净距配对）；`create` 只推 `platformTops` 支撑盒（厚 0.02m、`maxY = 2.0m`），`boxes: []`，下方照常跑过；`groundHeightAt(x, z, feetY?)` 多层支撑面与 `STEP_DOWN_TOLERANCE = 0.05` 走出边缘下落。台面顶面 2.0m（首跳 2.204m 单跳可落上）、板厚 0.2m（底面 1.8m）、长度 14–18m（缺省 16m）；校验器对高台放宽 `depth` 上限至 `highPlatform.maxLength`。3D 清单在 `straight-weave` / `straight-slide`（中道）与 `straight-saw`（右道）各放一个 14m 高台；3D 与 2D 分别由 `ChunkSpawner.maybeAddPlatform3d` / `maybeAddPlatform2d` 用独立随机流随机投放（第二十四批：3D 首个可放置 chunk 必出、之后 60% 概率随机单车道；2D 50% 概率中道；第二十五批：长度 / 车道随机打乱、0.5m 步进全区间扫描合法位置再随机取点，长平台也能可靠放下；第三十一批：`landingClearance` 升到 2.0m，3D 增加平台末端到落地窗前的自由落体高度检查（防止 1.7m 细铁架等轻障碍藏在平台下把落下的玩家阴到），2D 单中道改为先选「需清障碍最少」的位置再清掉占位与下落走廊内的障碍，避免高台与障碍叠放；清单里 `straight-weave` / `straight-slide` 的 spike 后移、`straight-saw` 高台 z 13→12.5 以让出落地走廊；约束见 `docs/CHUNK_FORMAT.md` §6 / §7）；`DifficultyDirector.thin` 不把高台计入密度候选 / 历史 / 抽稀，只按 `stage` 门楣保留。表现见 `ObstacleView.buildHighPlatform` 与 `obstacleModels.highPlatformGeometries`；**第二十八批修复**：曾用克隆透明材质在玩家位于台面下方 / 附近时淡出（opacity 0.2）以避让 4.2m 追尾相机，但会导致玩家靠近或跳上高台时台面几乎不可见；现移除此淡出逻辑，恢复与其他障碍一致的共享不透明材质，`ChunkView.update(time)` / `ObstacleView.update(time)` 恢复单参；同时把顶面甲板由奶油色改为 `shade(p.platform, 1.28)` 浅蓝色，与奶油色车道形成明显对比，3D 高台始终清晰可见。台面金币由 `PickupManager` 沿台面排布。护盾表现由 `PlayerView` 的棱晶护盾球绘制；磁铁表现为多环磁场组 `magnet-field`（地面脉冲环 + 两个倾斜陀螺环 + 24 枚螺旋向心菱形晶片 InstancedMesh + 柔光 Sprite，使用独立克隆材质 / 加色混合）。
 - **规则校验 vs 无头求解**：`ChunkValidator` 只做规则层（参数范围、几何自洽、反应净距、弹跳板落地区）；
   `ChunkSolver` 在一组「进入车道 × 进入状态（落地 / 跳到一半 / 滑到一半）× 三个周期相位」下搜索无伤动作序列
   （深度优先 + 状态记忆），并把求得的序列交给真实的 `PlayerController` + `ChunkWorld` 回放作为第二重验证。
@@ -490,19 +492,24 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
   注意 `proxyRayCore` / `proxyBandRay` 是普通子 Mesh（不带 `rotation.y = −π/2`）：父平面已旋转到 ZY 平面，子节点再转一次会变成正对 z 的薄片、侧视下看不见。
   导弹尾翼高度 = 判定盒高度（三种高度都是 0.45m），弹体中心 = 判定盒中心，射线 / 准星 / 定位光线都随 `projectile.y` 升降，「画出来的就是判定的」。
 
-**拾取物**（`src/gameplay/pickups/PickupManager.ts`）：
+**拾取物与道具**（`src/gameplay/pickups/PickupManager.ts`）：
 
 - 程序化生成（用户 2026-12-14 选择，不写进 chunk JSON）：`generatePickups(chunk)` 按 chunk 序号播种，
   从障碍的通过动作推出四类排法——跳越弧线（沿首跳抛物线；全宽障碍最高点放星星）、弹跳板弧线（最高点放星星）、
   滑铲引导线（低梁 / 激光门 / 上带相位墙 / 悬空移动块下方 0.45m）、变道引导线（高柱前斜向相邻车道），再在最长空地放一条直线。
+  高台分支沿台面排一列金币（站在台面上才吃得到）。
+- **稀有道具（第二十四批；第二十五批独立出现；第二十九批 3D 保底 + 专属车道；第三十一批运行种子）**：每个 chunk 生成时按 `pickups.specialChance`（**0.3**）掷一次（3D 保底时 force 跳过概率），命中后按 `specialWeights`（宝石 0.40 / 护盾 0.28 / 磁铁 0.32）选一种，**不再替换金币**，放入 `placeSpecialPickup`：3D 按（车道内已有拾取物数量升序，并列优先中道）选一条专属车道（避开有 `high_platform` 的车道），该车道上的其它拾取物会被清空，再把道具单独放在这条车道上（独占整条车道）；2D 单中道在距其它拾取物 ≥ `specialIsolation`（4m）的位置；同时避开障碍碰撞盒 / 同车道障碍占位（断崖 / 崩塌平台 / 高台 / 弹跳板飞行区）并满足 3D 双车道规则；统一放在 `specialHeight = 1.15m`，选与最近拾取物距离最大的合法点。`generatePickups(chunk, { forceSpecial, seed })` 把运行种子混入 chunk 序号播种（`PickupManager.reset(seed)` 每局换种子），同种子可复现；`PickupManager.sync` 维护 3D 保底状态（`first3dSpecialDone` / `chunks3dWithoutSpecial`）：本局首个 3D chunk 必出，之后连续 3 个 3D chunk 未出则下一个强制出；`reset()` 清零。
 - 2D chunk 一律生成在中道；最后剔除落在障碍碰撞盒内、彼此小于 1.2m、超出 chunk 的拾取物。
-- `PickupManager.sync(chunks)` 随 chunk 出现 / 回收增删；`update(capsule, mode)` 做收集判定（2D 下 x 投影到中道），只收一次。
-  `PickupView` 用两个实例化网格每帧重写实例矩阵。
+- `PickupManager.sync(chunks)` 随 chunk 出现 / 回收增删；`update(capsule, mode, dt)` 做收集判定（2D 下 x 投影到中道），只收一次；
+  `dt` 同时推进磁铁倒计时并在激活时吸附半径内**金币 / 星星**（`activateMagnet` / `magnetRemaining`，`CONFIG.powerUps`：持续 8s、半径 7m、吸附速度 24 m/s；**宝石 / 护盾 / 磁铁等道具不会被吸附或自动收集**）。
+  `PickupView` 用五个实例化网格（金币 / 星星 / 宝石 / 护盾 / 磁铁）每帧重写实例矩阵。
+- **护盾（第二十四批，`PlayerController`）**：`grantShield()` 授予常驻护盾、无时间限制（第三十批改为一直持续到撞上障碍物，`shieldActive` 不再倒计时；`shieldRemaining` 对有护盾返回 `Infinity`、无护盾返回 0）；护盾期间轻障碍不触发受击减速；导弹 / 致命障碍命中（含实体阻挡 + hazard）时 `breakShield()` 消耗护盾并免死，给予 1.2s 无敌穿透（`advanceForward` 跳过实体阻挡、`checkHazards` 跳过全部障碍伤害，坠落仍结算）；HUD / `PlayerView` 读取 `shieldRemaining / invulnerableRemaining` 显示护盾球与残影（HUD 护盾显示「持续」）。
+- **宝石**：`ScoreManager.addGem()`，+200 × 当前倍率，单独计数（`gems`），不增加星星数 / 倍率。
 
-**计分**（`src/gameplay/ScoreManager.ts`，纯类）：距离分按玩家实际前进的米数 × 当前倍率累加；金币 / 星星按收集瞬间的倍率计分；
-每 5 颗星倍率 +0.5，封顶 5.0×；总分只增不减。现行 HUD（2026-12-19 极简纸雕风，见 §5.6）：左上单张卡片显示总分 + 金币 / 星星 + 距离 / 速度（**不显示倍率**），底部中央维度徽章 + 下次切换倒计时；减速面板与结算页仍显示倍率数据。
+**计分**（`src/gameplay/ScoreManager.ts`，纯类）：距离分按玩家实际前进的米数 × 当前倍率累加；金币 / 星星 / 宝石按收集瞬间的倍率计分；
+每 5 颗星倍率 +0.5，封顶 5.0×；总分只增不减。现行 HUD（2026-12-19 极简纸雕风 + 第二十四批道具 + 第三十批护盾常驻）：左上单张卡片显示总分 + 金币 / 星星 / 宝石 + 距离 / 速度，护盾激活时卡片内显示「持续」、磁铁激活时显示剩余秒数（**不显示倍率**），底部中央维度徽章 + 下次切换倒计时；结算页显示金币 / 星星 / 宝石 / 最高倍率等。
 
-**事件**：`pickup.collected`、`projectile.spawned`。
+**事件**：`pickup.collected`、`player.shieldBreak`、`projectile.spawned`。
 
 ### 6.3 难度导演、喘息段与主题变体（P6 第三段）
 
@@ -518,6 +525,7 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
      任意 100m 区间里障碍最多的那个区间都能右移到「右端压在某个障碍上」而不减少障碍数，所以这条检查覆盖所有窗口。
      超限时先剔除本阶段新增的障碍，核心阶梯不动。
   `history` 是已保留障碍的世界 z，由 `ChunkSpawner` 持有（随 `reset` 清空）；结果只取决于生成顺序，与玩家推进节奏无关。
+  可选地形 `high_platform` 不进入密度候选 / `history`、不被抽稀，只按 `stage ?? 0 ≤ 当前阶段` 保留（第二十三批）。
 - 清单的阶梯（平均每 chunk）：3D 3.00 / 4.87 / 6.87 / 7.87，2D 3.00 / 3.88 / 4.50 / 4.63；
   阶段 0 只简单类型，阶段 1 放开激光 / 移动块 / 相位墙 / 弹跳板 / 崩塌，阶段 2 放开摆锤锯并出现组合，阶段 3 换成更多组合。
   实测曲线与「实际密度低于上限的结构性原因」见 `docs/BALANCE.md` §12。
@@ -534,6 +542,13 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
   碰撞、表现、拾取物与无头求解用同一份参数；`chunkSolver.test.ts` 对纸雕白昼变体逐个求解，`themeVariant.test.ts` 锁定数值与清单重校验。
 
 实测密度与上限见 `docs/BALANCE.md` §12。
+
+### 6.4 音效与配乐（第二十五批）
+
+- `src/audio/AudioManager.ts`：浏览器 `HTMLAudioElement` 池方案，全部素材 CC0（见 `public/audio/CREDITS.txt`）。BGM 两轨（主菜单 `title-screen.mp3` 循环，游戏 `level1.mp3` 循环）；20 种 SFX 映射为 `SFX_DEFINITIONS`（每项带相对增益与同时播放池大小，金币等高频音效可叠 2–3 个）；`MUSIC_DEFINITIONS` 带音乐增益。
+- 自动播放解锁：首次 `pointerdown` / `keydown` 之前只记录目标曲目、不调用 `play()`；解锁后按 `musicTrack` 启动；切轨时暂停旧轨并重置新轨进度；`setPaused` 用于游戏暂停；`setMasterVolume` 实时缩放全部音量。
+- App 接入：`onStateChange` 统一 `syncAudioForState`（menu/howto/settings → 标题曲；playing/results → 游戏曲；paused → 暂停；boot → 静音）；玩家 `onJump` / `onLand` / `onStumble` / `onShieldBreak` / `onDeath`、拾取回调、导弹生成、换维预警 / 转场、按钮点击、开局、新纪录分别触发对应 SFX；设置页 `masterVolume` 修改实时调用 `setMasterVolume`。无 `window` 环境（单测）下所有方法安全空转。
+- 资源文件：`public/audio/bgm/*.mp3`（标题曲 294KB、游戏曲 1.6MB，80.4s）与 `public/audio/sfx/*.ogg|wav`（20 个短音效，均 6–18KB）。
 
 ---
 
@@ -576,12 +591,12 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 
 | 入口                        | 说明                                                                                               |
 | --------------------------- | -------------------------------------------------------------------------------------------------- |
-| F1                          | 调试面板：FPS、绘制调用、FOV、yaw / pitch、距离 / 速度 / 车道、x、维度 / 混合、切换点、预警 / 保护、当前 `chunk <id>` / 碰撞体数、当前主题、得分 / 金币 / 星星 / 拾取物数、飞行物数量与明细（类型@车道、距玩家多远、会合点距玩家多远）、难度阶段 / 密度上限 / 下一次喘息段排期点、界面状态 / 当前外观 |
+| F1                          | **已禁用**（第三十批完全移除调试面板）：`Input` 拦截并 `preventDefault()`，不触发任何功能，也不弹浏览器帮助窗口 |
 | `?startDistance=240`        | **仅 dev**：从指定距离起跑，用于验证下一次维度切换；发布构建忽略                                 |
 | `?god=1`                    | 仅 dev：不判定障碍（空碰撞世界），用于在浏览器里跑完整条 chunk 轨道                           |
 | `?forceNoWebGL2=1`          | 仅 dev：WebGL2 兜底页                                                                              |
-| `scripts/smoke-browser.ts`  | `basic` 页面状态 / F1 / 控制台 / 截图；`p4`（自动加 `?god=1&startDistance=240`）两段式换维 / 登场屏位 / 2D 锁中道 / 速度连续；`p5`（`?god=1`）chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`p6`（`?god=1`）每进入一个新 chunk 截一张图，供人工核对 12 类障碍外观；`p6b`（`?god=1`）计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图；`p6c`（`?god=1&startDistance=440`）难度阶段在 500m 切换与喘息段 chunk；`p7` 完整界面流程（主菜单 → 设置 / 说明 → 开始 → 暂停冻结 → 结算字段 → R 重试 → 主菜单 → 刷新恢复存档，含 `menuNoAppearanceEntry`，16 项 checks）。`p5-theme` 已随主题收敛删除 |
-| `scripts/smoke-throttle.ts` | CPU 降速 6×，验证固定步长钳制                                                                      |
+| `scripts/smoke-browser.ts`  | `basic` 页面状态 / 控制台 / 截图；`p4`（自动加 `?god=1&startDistance=240`）两段式换维 / 登场屏位 / 2D 锁中道 / 速度连续；`p5`（`?god=1`）chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`p6`（`?god=1`）每进入一个新 chunk 截一张图，供人工核对 12 类障碍外观；`p6b`（`?god=1`）计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图；`p6c`（`?god=1&startDistance=440`）难度阶段在 500m 切换与喘息段 chunk；`p7` 完整界面流程（主菜单 → 设置 / 说明 → 开始 → 暂停冻结 → 结算字段 → R 重试 → 主菜单 → 刷新恢复存档，含 `menuNoAppearanceEntry`，16 项 checks）。`p5-theme` 已随主题收敛删除。**注**：第三十批移除 F1 调试面板后，p4 / p5 / p6b / p6c 等仍读取 `.debug-panel` 文本的旧场景解析已失效，仅 p7 及页面状态检查可直接使用；如需恢复需改用 `window.__app.uiState` / dev-only 快照 |
+| `scripts/smoke-throttle.ts` | CPU 降速 6×，验证固定步长钳制（原通过 F1 面板「逻辑步」采样，第三十批后同样待改用 dev-only 快照） |
 
 浏览器冒烟测试用无头 Chrome + DevTools 协议（零依赖）；无头环境是软件渲染，FPS 不具参考性。
 
@@ -602,7 +617,7 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
   | medium | 1.25       | 0    | 有     | 1/4 分辨率 | 关       | 1024²、隔帧        | 2.1M     |
   | low    | 1          | 0    | 无（直接渲染到屏幕） | — | — | 不更新（初始即低档时关投影 / shadowMap） | 2.4M |
 
-- 后期链（取代原 `EffectComposer → RenderPass → UnrealBloomPass(5 级 mip) → ShaderPass → OutputPass`，不再依赖 `UnrealBloomPass`）：场景 → 离屏 HalfFloat 目标（high 带 MSAA 2x）→ 亮部提取（4 点下采样 + `smoothstep(0.78, 1.06, luma)` 软阈值，1/2 或 1/4 分辨率）→ 可分离高斯模糊 H / V（5 次采样线性近似 9 抽头）→ **单次合成**（泛光 ×0.36 叠加 + 饱和度 1.08 + 亮暖暗冷 + 纸纤维颗粒 0.022 + 暗角 0.58 + 高速径向拉伸 3 采样（仅 high）+ 受击红晕 + 手写 `NeutralToneMapping`（exposure 1.05，与 three 公式一致）+ sRGB）。`webgl.info.autoReset = false`，每帧 `info.reset()`，F1 的绘制调用 / 三角面为整帧累计。
+- 后期链（取代原 `EffectComposer → RenderPass → UnrealBloomPass(5 级 mip) → ShaderPass → OutputPass`，不再依赖 `UnrealBloomPass`）：场景 → 离屏 HalfFloat 目标（high 带 MSAA 2x）→ 亮部提取（4 点下采样 + `smoothstep(0.78, 1.06, luma)` 软阈值，1/2 或 1/4 分辨率）→ 可分离高斯模糊 H / V（5 次采样线性近似 9 抽头）→ **单次合成**（泛光 ×0.36 叠加 + 饱和度 1.08 + 亮暖暗冷 + 纸纤维颗粒 0.022 + 暗角 0.58 + 高速径向拉伸 3 采样（仅 high）+ 受击红晕 + 手写 `NeutralToneMapping`（exposure 1.05，与 three 公式一致）+ sRGB）。（原为 F1 调试面板累计绘制调用 / 三角面而设置的 `webgl.info.autoReset = false` 与每帧 `info.reset()` 已随第三十批调试面板移除。）
 - `setGradeState({ speed, damage })`（2026-12-18 第四批修复）：原实现写的是 `UniformsUtils.clone` 出来的对象且被 `ShaderPass` 再克隆一次（值从未生效）；现在直接写合成材质的 `uSpeed` / `uDamage` uniform。`App.render` 用 `speedRatioAt(cameraSpeed)`（仅 playing）与 `player.hurtFlash > 0` 做 `damp` 指数平滑后每帧下发，重开 `damageFx` 清零。
 - 实时阴影：`PCFShadowMap`（three r187 已移除 PCFSoftShadowMap）；**`shadowMap.autoUpdate = false`**，由 `App` 按档位节奏调用 `Renderer.requestShadowUpdate()`（high 每帧 2048² / medium 隔帧 1024² / low 不更新且 `sun.shadow.intensity = 0`；若开局即 low 则 `sun.castShadow = false` + `shadowMap.enabled = false`，避免空采样）；`App.applyShadowQuality(preset)` 处理贴图尺寸切换（释放旧贴图）与回调；太阳方向光正交 ±26m（2048² 每纹素约 2.5cm）、near 1 / far 120、bias −0.0006 / normalBias 0.04；`App.render` 把光位设为「锚点 + (16, 30, −4)」、目标「锚点 + (0, 0, 14)」（锚点 = `centerline(cameraZ)`，z = `cameraZ − 4` / `+14`）。
 - 补光（画质 2.0；第十六批调暖调亮）：`SceneBuilder` 新增 `fill` 冷色方向光（`0xb8d2ff`、强度 0.52，从左前上方照、不投影），压低阴影面死黑，形成冷暖对比。
@@ -633,7 +648,7 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 
 ### 卡帧修复与逐帧热点（2026-12-18 第四批）
 
-- **实测**：本机集显 Intel UHD Graphics（headed Chrome，1266×626 CSS / DPR 1.5）改前默认 high 仅 **24.9 FPS**（p50 38ms / p95 48.8ms；氛围：`nobloom` 34.5 / `nomsaa` 37.4 / 无后期 69.5）；改后自适应 **auto → medium 80.9 FPS**（p50 12.1ms / p95 18.6ms），强制 low 117 FPS；ego lite（1377×751 / DPR 1.65）默认 medium，F1 面板 `画质 medium | 像素比 1.25`。无头软件渲染（SwiftShader）自动落 low。
+- **实测**：本机集显 Intel UHD Graphics（headed Chrome，1266×626 CSS / DPR 1.5）改前默认 high 仅 **24.9 FPS**（p50 38ms / p95 48.8ms；氛围：`nobloom` 34.5 / `nomsaa` 37.4 / 无后期 69.5）；改后自适应 **auto → medium 80.9 FPS**（p50 12.1ms / p95 18.6ms），强制 low 117 FPS；ego lite（1377×751 / DPR 1.65）默认 medium（当时 F1 面板实测 `画质 medium | 像素比 1.25`，该面板已于第三十批移除）。无头软件渲染（SwiftShader）自动落 low。
 - **HUD 去掉 `backdrop-filter`**：`hud.css` 5 个面板原带 `backdrop-filter: blur(4px)`（覆盖逐帧变化的 WebGL 画布，合成器每帧回读模糊很贵）→ 改更高不透明度纸面底色（86% / 90% 等）+ 边框 + 投影；`Hud.update` 只在值变化时写 DOM（`setText` / 缓存 `lastIs2d / lastFlashOpacity / lastLane / lastWarning`；闪光在 0 时不再每帧写样式）。
 - **逻辑步热点**：`PickupManager.sync(chunks, revision)` 传 `spawner.revision`，版本未变直接返回（原每个 1/60s 逻辑步都新建 `Set` + `flatMap` 列表）；`PickupView` 无拾取物时不重传实例矩阵（原每帧上传 512 × 16 float）；`ChunkView.setView2d` 只在值变化时遍历槽位（原每帧对所有障碍设可见性 / 触发 `update(0)` 复位）；`Renderer.setGradeState` 修复失效 uniform（见上）。
 - **验证**：`tests/unit/render/qualityGovernor.test.ts` 锁定三档预设 / GPU 初档 / 连续慢窗降档 / 高帧不降 / 预热期忽略 / 卡顿帧计慢窗 / 超大间隔丢窗 / `lock` 锁定 / medium→low；`docs/PHASES.md` 头部「当前进度与交接」记录第四批验收数据。

@@ -3,7 +3,7 @@
  * 纯数据 + 应用逻辑，存储由 SaveStore 负责；本模块只做字段校验与默认值合并。
  */
 export interface Settings {
-  /** 主音量 0..1（音效在 P8 接入 AudioManager；本阶段只保存与展示） */
+  /** 主音量 0..1（第二十五批起接入 AudioManager：同时缩放背景音乐与音效） */
   readonly masterVolume: number;
   /** 屏幕震动开关 */
   readonly screenShake: boolean;

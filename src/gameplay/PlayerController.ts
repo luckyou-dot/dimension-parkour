@@ -23,6 +23,8 @@ const HURT_FLASH_DURATION = 0.25;
  * 容差只用于「上一帧已命中的同一个障碍」，不扩大到新障碍，避免提前吞掉下一次进入。
  */
 const HAZARD_ENTRY_TOLERANCE = 0.02;
+/** 走出高台边缘 / 地面塌陷的高度差容差（m）：支撑面比脚底低超过该值即进入下落 */
+const STEP_DOWN_TOLERANCE = 0.05;
 
 /** 将 AABB 向四周扩张 amount（米），仅用于同一障碍的进入/离开判定 */
 function expandAabb(box: Aabb, amount: number): Aabb {
@@ -46,8 +48,11 @@ function sameObstacle(a: Aabb, b: Aabb): boolean {
  * P3 由临时调试轨道实现；P5 起由 chunk 生成器提供。
  */
 export interface CollisionWorld {
-  /** 脚下支撑面高度（m）；没有地面返回 null（断崖 / 空洞） */
-  groundHeightAt(x: number, z: number): number | null;
+  /**
+   * 脚下支撑面高度（m）；没有地面返回 null（断崖 / 空洞）。
+   * 传入 `feetY` 时包含不高于脚底（+容差）的高台顶面（多层支撑面）；不传则只算基础地面。
+   */
+  groundHeightAt(x: number, z: number, feetY?: number): number | null;
   /** world 层实体（地面以外）：既是头顶阻挡 / 天花板，也是前进阻挡 */
   readonly solids: readonly Aabb[];
   /** hazard 层实体，命中触发 Stumble */
@@ -88,6 +93,8 @@ export interface PlayerControllerCallbacks {
   onJump?: (kind: 'first' | 'double' | 'pad') => void;
   onLand?: () => void;
   onStumble?: () => void;
+  /** 护盾挡下致命一击并破碎（第二十四批，仅表现 / 事件） */
+  onShieldBreak?: () => void;
   onDeath?: (reason: PlayerDeathReason) => void;
 }
 
@@ -135,6 +142,10 @@ export class PlayerController {
   private heightValue: number = CONFIG.player.standHeight;
   /** 受击闪红剩余时间（s），仅表现；不是无敌 */
   private hurtFlashRemaining = 0;
+  /** 是否有护盾：护盾不随时间失效，只在挡下致命障碍 / 导弹时破碎 */
+  private shieldActive = false;
+  /** 护盾破碎后的短暂无敌 / 穿透时间（s） */
+  private invulnerableRemainingTime = 0;
   private deathElapsed = 0;
   private dead = false;
   private deathReason: PlayerDeathReason | null = null;
@@ -210,6 +221,26 @@ export class PlayerController {
     return this.hurtFlashRemaining;
   }
 
+  /** 护盾状态（HUD  / PlayerView 显示用）：有护盾时为 Infinity，无护盾为 0 */
+  get shieldRemaining(): number {
+    return this.shieldActive ? Number.POSITIVE_INFINITY : 0;
+  }
+
+  /** 护盾破碎后的无敌 / 穿透剩余时间（s）；仅表现与判定用 */
+  get invulnerableRemaining(): number {
+    return this.invulnerableRemainingTime;
+  }
+
+  get hasShield(): boolean {
+    return this.shieldActive;
+  }
+
+  /** 拾取护盾：护盾一直持续到挡下致命障碍 / 导弹（重复拾取只是保持有护盾） */
+  grantShield(): void {
+    if (this.dead) return;
+    this.shieldActive = true;
+  }
+
   get isDead(): boolean {
     return this.dead;
   }
@@ -241,10 +272,6 @@ export class PlayerController {
       );
     }
     return this.deathElapsed >= CONFIG.death.resultsDelay;
-  }
-
-  get stateLabel(): string {
-    return this.state.label;
   }
 
   requestJump(): void {
@@ -289,11 +316,12 @@ export class PlayerController {
       return;
     }
 
-    const groundY = context.world.groundHeightAt(context.laneX, this.playerZ);
+    const groundY = context.world.groundHeightAt(context.laneX, this.playerZ, this.bottomY);
 
-    // 走出地面边缘：进入下落，并保留土狼时间
-    if (this.grounded && groundY === null) {
+    // 走出地面 / 高台边缘（或地面塌陷）：进入下落，并保留土狼时间
+    if (this.grounded && (groundY === null || groundY < this.bottomY - STEP_DOWN_TOLERANCE)) {
       this.grounded = false;
+      this.verticalVelocity = 0;
       this.coyoteRemaining = CONFIG.jump.coyoteTime;
       this.jumpsUsed = Math.max(this.jumpsUsed, 1);
       this.lastJumpWasDouble = false;
@@ -344,6 +372,8 @@ export class PlayerController {
     this.slideElapsed = 0;
     this.heightValue = CONFIG.player.standHeight;
     this.hurtFlashRemaining = 0;
+    this.shieldActive = false;
+    this.invulnerableRemainingTime = 0;
     this.deathElapsed = 0;
     this.dead = false;
     this.deathReason = null;
@@ -372,6 +402,7 @@ export class PlayerController {
 
   private tickTimers(step: number): void {
     this.hurtFlashRemaining = Math.max(0, this.hurtFlashRemaining - step);
+    this.invulnerableRemainingTime = Math.max(0, this.invulnerableRemainingTime - step);
     this.coyoteRemaining = Math.max(0, this.coyoteRemaining - step);
     this.jumpBufferRemaining = Math.max(0, this.jumpBufferRemaining - step);
   }
@@ -458,7 +489,8 @@ export class PlayerController {
         this.verticalVelocity = 0;
       }
     } else {
-      const groundY = context.world.groundHeightAt(context.laneX, this.playerZ);
+      // 用下落前脚底高度查询支撑面：只落在脚底以下（含当前所在高台顶面）的那一层
+      const groundY = context.world.groundHeightAt(context.laneX, this.playerZ, previousBottom);
       if (groundY !== null && nextBottom <= groundY && previousBottom >= groundY - EPSILON) {
         nextBottom = groundY;
         this.verticalVelocity = 0;
@@ -482,15 +514,22 @@ export class PlayerController {
    * 撞上横梁或立柱都会立即进入失败慢镜头。
    */
   private advanceForward(step: number, context: PlayerUpdateContext): void {
+    const speed = context.forwardSpeedOverride ?? this.run.speed;
+    this.advanceSpeed = speed;
+    const desiredZ = this.playerZ + speed * step;
+    // 护盾破碎后的短暂无敌：穿透实体障碍，避免刚挡下致命一击却被卡在原地
+    if (this.invulnerableRemainingTime > 0) {
+      this.playerZ = desiredZ;
+      this.blocked = false;
+      return;
+    }
+
     const currentCapsule = this.capsuleAt(context.laneX, this.playerZ);
     if (this.overlapsSolids(currentCapsule, context.world)) {
       this.blocked = true;
       return;
     }
 
-    const speed = context.forwardSpeedOverride ?? this.run.speed;
-    this.advanceSpeed = speed;
-    const desiredZ = this.playerZ + speed * step;
     const contactZ = this.findForwardContact(context.laneX, this.playerZ, desiredZ, context.world);
     if (contactZ !== null) {
       this.playerZ = Math.max(this.playerZ, contactZ);
@@ -584,6 +623,13 @@ export class PlayerController {
       topY: this.lastBottomY + this.lastHeight,
     };
 
+    // 护盾破碎后的短暂无敌：穿透实体并跳过一切障碍伤害（坠落仍由 checkDeath 结算）
+    if (this.invulnerableRemainingTime > 0) {
+      this.lastHazard = null;
+      return;
+    }
+    const shielded = this.shieldActive;
+
     // 飞行物（导弹）碰到即失败死亡：与普通轻障碍的 Stumble / 连续受击无关，任何接触都直接结算
     for (const box of context.world.projectileHazards ?? []) {
       if (
@@ -596,6 +642,10 @@ export class PlayerController {
           box,
         )
       ) {
+        if (shielded) {
+          this.breakShield();
+          return;
+        }
         this.die('hitProjectile');
         return;
       }
@@ -613,6 +663,10 @@ export class PlayerController {
           box,
         )
       ) {
+        if (shielded) {
+          this.breakShield();
+          return;
+        }
         this.die('hitObstacle');
         return;
       }
@@ -659,11 +713,19 @@ export class PlayerController {
         )
       ) {
         // 立柱 / 相位墙 / 移动块：同一步里既被实体挡住、又接触 hazard → 撞上即失败，
-        // 镜头照常继续前进把角色甩出画面（结算为「被甩出画面」）
+        // 镜头照常继续前进把角色甩出画面（结算为「被甩出画面」）；
+        // 有护盾时改为消耗护盾并进入短暂穿透，不结算失败
         if (this.blocked) {
+          if (shielded) {
+            this.breakShield();
+            return;
+          }
           this.die('leftBehind');
           return;
         }
+
+        // 护盾期间轻障碍不触发受击减速（保留护盾，用以抵挡致命一击）
+        if (shielded) continue;
 
         // 速度仍在恢复期时再次命中轻障碍：不再重复减速，直接判连续受击失败
         if (this.run.isStumbling) {
@@ -684,6 +746,14 @@ export class PlayerController {
     if (this.lastHazard !== null && !stillInside) {
       this.lastHazard = null;
     }
+  }
+
+  /** 护盾挡下致命一击：消耗护盾，进入短暂无敌穿透，并通知表现层播放破碎效果 */
+  private breakShield(): void {
+    this.shieldActive = false;
+    this.invulnerableRemainingTime = CONFIG.powerUps.shieldBreakInvincible;
+    this.lastHazard = null;
+    this.callbacks.onShieldBreak?.();
   }
 
   private checkDeath(): void {

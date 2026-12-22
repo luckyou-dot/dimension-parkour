@@ -10,6 +10,7 @@
     { "type": "guardrail", "lane": 1, "z": 19, "stage": 3 },
     { "type": "guardrail", "lane": 2, "z": 26, "stage": 1 },
     { "type": "pillar", "lane": 1, "z": 26, "stage": 2 },
-    { "type": "spike", "lane": 0, "z": 33 }
+    { "type": "spike", "lane": 0, "z": 33 },
+    { "type": "high_platform", "lane": 2, "z": 12.5, "depth": 14, "stage": 1 }
   ]
 }

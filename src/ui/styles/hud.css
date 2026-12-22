@@ -85,6 +85,16 @@
   transform: rotate(45deg);
 }
 
+/* 第二十四批：宝石（紫色折面菱形） */
+.hud-pickup-icon.is-gem {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: linear-gradient(135deg, #e08bff, #9a3dff);
+  box-shadow: 0 0 7px rgb(196 107 255 / 70%);
+  transform: rotate(45deg) scale(0.92);
+}
+
 .hud-pickup-value {
   min-width: 1.2em;
   font-size: 15px;
@@ -92,6 +102,62 @@
   line-height: 1;
   color: var(--color-text);
   text-align: right;
+}
+
+/* 第二十四批：主动道具状态行（仅激活时出现，极简纸片风格） */
+.hud-buffs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 7px;
+  border-top: 1px solid rgb(43 33 24 / 10%);
+}
+
+.hud-buffs[hidden] {
+  display: none;
+}
+
+.hud-buff {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px 2px 6px;
+  border-radius: 999px;
+  background: rgb(43 33 24 / 6%);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--color-ink-soft);
+}
+
+.hud-buff[hidden] {
+  display: none;
+}
+
+.hud-buff-icon {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: none;
+}
+
+.hud-buff-icon.is-shield {
+  border-radius: 50% 50% 50% 50% / 42% 42% 58% 58%;
+  background: #4fb8ff;
+  box-shadow: 0 0 6px rgb(79 184 255 / 65%);
+}
+
+.hud-buff-icon.is-magnet {
+  border-radius: 2px 2px 0 0;
+  border: 2px solid #ff5a6e;
+  border-bottom: none;
+  background: transparent;
+  box-shadow: 0 0 5px rgb(255 90 110 / 55%);
+}
+
+.hud-buff-value {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
 }
 
 .hud-label {

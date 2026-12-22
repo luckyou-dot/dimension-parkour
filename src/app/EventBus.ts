@@ -15,12 +15,14 @@ export interface GameEventMap {
   'dimension.warn': { readonly mode: '2d' | '3d' };
   /** 维度过渡开始（两段式：转镜 + 登场） */
   'dimension.switch': { readonly mode: '2d' | '3d' };
-  /** 拾取金币 / 星星：score 为拾取后的总分，multiplier 为拾取后的倍率 */
+  /** 拾取金币 / 星星 / 宝石 / 护盾 / 磁铁：score 为拾取后的总分，multiplier 为拾取后的倍率 */
   'pickup.collected': {
-    readonly kind: 'coin' | 'star';
+    readonly kind: 'coin' | 'star' | 'gem' | 'shield' | 'magnet';
     readonly score: number;
     readonly multiplier: number;
   };
+  /** 护盾挡下致命一击并破碎（第二十四批） */
+  'player.shieldBreak': { readonly distance: number };
   /** 飞行物生成（预警开始）：lane 为生成车道（2D 下恒为中道） */
   'projectile.spawned': { readonly kind: ProjectileKind; readonly lane: number };
 }

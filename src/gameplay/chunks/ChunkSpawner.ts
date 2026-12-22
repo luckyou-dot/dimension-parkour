@@ -10,10 +10,12 @@ import {
   type StagedChunk,
 } from '../switchSafety';
 import { applyThemeVariant } from '../themeVariant';
+import { fallDistance } from '../jumpMetrics';
 import { createChunkRuntime, type ChunkRuntime } from './ChunkRuntime';
-import type { ChunkDefinition, ChunkManifest, RawChunk } from './ChunkTypes';
+import type { ChunkDefinition, ChunkManifest, ChunkObstacleDef, RawChunk } from './ChunkTypes';
 import { validateChunk } from './ChunkValidator';
 import { ChunkWorld } from './ChunkWorld';
+import { obstacleHalfSpan, obstacleLanes } from './obstacles/ObstacleRegistry';
 import { breatherDefinition, connectorDefinition, safeChunkDefinition } from './SafeChunks';
 
 const DEFAULT_SEED = 20261213;
@@ -21,6 +23,41 @@ const DEFAULT_SEED = 20261213;
 const MAX_STEPS = 64;
 /** 切点前净空不足时追加的无障碍直线进场段 */
 const SWITCH_APPROACH_ID = 'switch-approach';
+
+/** 障碍顶部高度（m）：用于判断从高台末端下落时是否会被该障碍（含轻障碍）碰到 */
+function obstacleTopHeight(obstacle: ChunkObstacleDef): number {
+  const o = CONFIG.obstacle;
+  switch (obstacle.type) {
+    case 'low_bar':
+      return o.lowBarBottom + o.lowBarHeight;
+    case 'pillar':
+      return obstacle.variant === 'tall' ? o.pillarTallHeight : o.pillarShortHeight;
+    case 'iron_frame':
+      return o.ironFrameHeight;
+    case 'guardrail':
+      return o.guardrailBottom + o.guardrailHeight;
+    case 'gap':
+      return 0;
+    case 'crumble':
+      return 0.2;
+    case 'spike':
+      return o.spikeHeight;
+    case 'laser_gate':
+      return o.laser.bottom + o.laser.height;
+    case 'saw':
+      return o.saw.pivotHeight;
+    case 'phase_wall':
+      return obstacle.variant === 'upper' ? o.phaseWall.upperTop : o.phaseWall.lowerTop;
+    case 'moving_block':
+      return obstacle.variant === 'high'
+        ? o.movingBlock.highBottom + o.movingBlock.height
+        : o.movingBlock.height;
+    case 'jump_pad':
+      return o.jumpPad.height;
+    case 'high_platform':
+      return o.highPlatform.topY;
+  }
+}
 
 /** 切点是怎么选出来的：候选边界直接定案 / 补衔接 chunk 或进场段后定案 */
 export type SwitchAdjustment = 'normal' | 'deferred';
@@ -66,10 +103,16 @@ export class ChunkSpawner {
   public readonly world = new ChunkWorld();
 
   private readonly pools: Readonly<Record<DimensionMode, readonly ChunkDefinition[]>>;
-  private readonly seed: number;
+  private seed: number;
   private readonly difficulty = new DifficultyDirector();
 
   private rng: Rng;
+  /** 2D 随机高台专用随机流：不占用主干 rng，保持同种子下既有轨道与难度曲线不变 */
+  private platformRng: Rng;
+  /** 3D 随机高台专用随机流（第二十四批）：与 2D 分开，互不扰动 */
+  private platform3dRng: Rng;
+  /** 3D 是否已经投放过高台：首个可放置的 3D chunk 必定投放，保证进入 3D 后能见到 */
+  private platform3dIntroduced = false;
   private active: ChunkRuntime[] = [];
   private plans: SwitchPlan[] = [];
   private nextIndex = 0;
@@ -97,6 +140,8 @@ export class ChunkSpawner {
       '2d': this.loadPool(options.manifest['2d']),
     };
     this.rng = createRng(this.seed);
+    this.platformRng = createRng((this.seed ^ 0x9e3779b9) >>> 0);
+    this.platform3dRng = createRng((this.seed ^ 0x51ed270b) >>> 0);
     this.reset(0);
   }
 
@@ -115,9 +160,13 @@ export class ChunkSpawner {
     return this.plans[0] ?? null;
   }
 
-  /** 从 startDistance 重新开始：同一种子下内容与排期完全一致 */
-  reset(startDistance = 0): void {
+  /** 从 startDistance 重新开始：同一种子下内容与排期完全一致；传入新 seed 可开始一条新轨道 */
+  reset(startDistance = 0, seed = this.seed): void {
+    this.seed = seed;
     this.rng = createRng(this.seed);
+    this.platformRng = createRng((this.seed ^ 0x9e3779b9) >>> 0);
+    this.platform3dRng = createRng((this.seed ^ 0x51ed270b) >>> 0);
+    this.platform3dIntroduced = false;
     this.active = [];
     this.plans = [];
     this.nextIndex = 0;
@@ -247,7 +296,217 @@ export class ChunkSpawner {
     );
     if (candidates.length === 0) return connectorDefinition(slope);
     const fresh = candidates.filter((definition) => definition.id !== lastId);
-    return randomPick(this.rng, fresh.length > 0 ? fresh : candidates);
+    const picked = randomPick(this.rng, fresh.length > 0 ? fresh : candidates);
+    if (mode === '2d') return this.maybeAddPlatform2d(picked);
+    return this.maybeAddPlatform3d(picked);
+  }
+
+  /**
+   * 3D 随机高台（2026-12-20 第二十四批，用户「我 3D 维度下的高台呢」）：与 2D 的单中道不同，
+   * 3D 高台必须只落在**某一条车道**上。每个 3D chunk 选中后：
+   * - 清单里已有高台（straight-weave / straight-slide / straight-moving）直接沿用并记为已投放；
+   * - 否则第一个可放置的 3D chunk 必定投放（优先中道），之后按 `highPlatform.spawnChance3d` 掷骰；
+   * - 长度在 `minLength–maxLength` 随机、z 0.5m 步进（全区间扫描合法位置后再随机取一个，
+   *   长平台也能在有限空档里可靠放下），用独立随机流 `platform3dRng`（reset 同步复位，不扰动主干 rng）；
+   * - 安全约束：含 `jump_pad` 的 chunk 跳过；所选车道内平台占位区间不能压到其它障碍，
+   *   末端自然落地点（末端 + `fallDistance(topY)`）前后 `landingClearance` 内无障碍，
+   *   末端给切点前净空留出余量（`computeSwitchApproachLength`）。
+   * 同一 chunk 只放一个高台；同一种子可重放。
+   */
+  private maybeAddPlatform3d(definition: ChunkDefinition): ChunkDefinition {
+    if (definition.dimension !== '3d') return definition;
+    const existing = definition.obstacles.find((obstacle) => obstacle.type === 'high_platform');
+    if (existing !== undefined) {
+      // 仅当清单高台在阶段 0 就会放出时，才算「3D 已经见过高台」（否则它会被阶段门楣过滤）
+      if ((existing.stage ?? 0) === 0) this.platform3dIntroduced = true;
+      return definition;
+    }
+    const cfg = CONFIG.obstacle.highPlatform;
+    if (this.platform3dIntroduced && this.platform3dRng() >= cfg.spawnChance3d) return definition;
+    if (definition.obstacles.some((obstacle) => obstacle.type === 'jump_pad')) return definition;
+
+    const halfSpans = definition.obstacles.map((obstacle) => obstacleHalfSpan(obstacle));
+    const occupied = definition.obstacles.map((obstacle) => obstacleLanes(obstacle));
+    const drop = fallDistance(cfg.topY);
+    const landingClearance = cfg.landingClearance;
+    const entry = CONFIG.chunk.entryClearance;
+    const exit = CONFIG.chunk.exitClearance;
+    const approach = computeSwitchApproachLength();
+    const laneCount = CONFIG.world.laneCenters.length;
+    const preferredLane = Math.floor(laneCount / 2);
+    const lanes: number[] = [];
+    for (let lane = 0; lane < laneCount; lane += 1) lanes.push(lane);
+    if (this.platform3dIntroduced) {
+      for (let i = lanes.length - 1; i > 0; i -= 1) {
+        const j = randomInt(this.platform3dRng, 0, i);
+        const a = lanes[i];
+        const b = lanes[j];
+        if (a !== undefined && b !== undefined) {
+          lanes[i] = b;
+          lanes[j] = a;
+        }
+      }
+    } else {
+      // 首个高台优先中道，方便玩家直接跳上去体验
+      const target = lanes.indexOf(preferredLane);
+      if (target > 0) lanes.unshift(...lanes.splice(target, 1));
+    }
+    // 长度也随机打乱尝试顺序：优先尝试某个随机长度，不满足再换其它长度
+    const lengths: number[] = [];
+    for (let length = cfg.minLength; length <= cfg.maxLength; length += 1) lengths.push(length);
+    for (let i = lengths.length - 1; i > 0; i -= 1) {
+      const j = randomInt(this.platform3dRng, 0, i);
+      const a = lengths[i];
+      const b = lengths[j];
+      if (a !== undefined && b !== undefined) {
+        lengths[i] = b;
+        lengths[j] = a;
+      }
+    }
+
+    for (const lane of lanes) {
+      for (const length of lengths) {
+        const minCenter = entry + length / 2;
+        const maxCenter = definition.length - exit - approach - length / 2;
+        if (maxCenter < minCenter) continue;
+        const steps = Math.floor((maxCenter - minCenter) / 0.5);
+        const valid: number[] = [];
+        for (let step = 0; step <= steps; step += 1) {
+          const z = minCenter + step * 0.5;
+          const start = z - length / 2;
+          const end = z + length / 2;
+          const landing = end + drop;
+          let conflict = false;
+          for (let i = 0; i < definition.obstacles.length; i += 1) {
+            const occupies = occupied[i];
+            const half = halfSpans[i];
+            const obstacle = definition.obstacles[i];
+            if (obstacle === undefined || half === undefined || occupies === undefined) continue;
+            if (!occupies.includes(null) && !occupies.includes(lane)) continue;
+            const near = obstacle.z - half;
+            const far = obstacle.z + half;
+            // 1) 平台占位区间（同一车道 / 全宽障碍）不能压到任何障碍
+            if (far > start - 0.3 && near < end + 0.3) {
+              conflict = true;
+              break;
+            }
+            // 2) 落地点前后 landingClearance 内不能有障碍（含断崖 / 崩塌平台等地面缺失）
+            if (far > landing - landingClearance && near < landing + landingClearance) {
+              conflict = true;
+              break;
+            }
+            // 3) 平台末端到落地窗口之前的下落路径：按自由落体检查障碍顶部是否高于当时脚底高度，
+            //    避免高轻障碍（如 1.7m 的细铁架）藏在平台末端下方，落下途中把玩家阴到
+            if (far > end - 0.3 && near < landing - landingClearance) {
+              const d = Math.max(0, far + CONFIG.player.radius - end);
+              const t = d / CONFIG.run.speed;
+              const feetY = cfg.topY - 0.5 * CONFIG.jump.gravity * t * t;
+              if (obstacleTopHeight(obstacle) > feetY + 0.02) {
+                conflict = true;
+                break;
+              }
+            }
+          }
+          if (!conflict) valid.push(z);
+        }
+        if (valid.length === 0) continue;
+        const z = valid[randomInt(this.platform3dRng, 0, valid.length - 1)] ?? 0;
+        this.platform3dIntroduced = true;
+        const platform: ChunkObstacleDef = { type: 'high_platform', lane, z, depth: length };
+        return { ...definition, obstacles: [...definition.obstacles, platform] };
+      }
+    }
+    return definition;
+  }
+
+  /**
+   * 2D 随机高台（2026-12-20 第二十三批；第三十一批修正与障碍叠放 / 落下被阴）：
+   * 2D 侧视是单中道，高台以「随机出现」加入——每个 2D chunk 生成时按 `highPlatform.spawnChance2d` 掷一次，
+   * 长度在 `minLength–maxLength` 内随机、位置 0.5m 步进全区间扫描，用独立随机流 `platformRng`。
+   * 第三十一批：单中道没有第二条车道可绕开障碍，平台若与障碍叠在一起（如压着 crumble / 高处移动块 / 锯片），
+   * 或落下走廊里藏着低矮轻障碍，玩家会莫名其妙被阴。因此 2D 投放改为：
+   * - 在所有合法位置里选「需要清掉的障碍最少」的那批（并列随机取一个）；
+   * - 清掉与平台占位 `[start−0.3, end+0.3]` 或下落走廊 `[end−0.3, landing + landingClearance]`
+   *   重叠的障碍（`landing = end + fallDistance(topY)`），把这块变成干净的高台跑道；
+   * - 给切点前净空留出余量（`computeSwitchApproachLength`），不落在 chunk 末端的换维进场区；
+   * - 含弹跳板或已有高台的 chunk 不投放。
+   * 同一种子可重放。
+   */
+  private maybeAddPlatform2d(definition: ChunkDefinition): ChunkDefinition {
+    if (definition.dimension !== '2d') return definition;
+    const cfg = CONFIG.obstacle.highPlatform;
+    if (this.platformRng() >= cfg.spawnChance2d) return definition;
+    if (definition.obstacles.some((obstacle) => obstacle.type === 'jump_pad')) return definition;
+    if (definition.obstacles.some((obstacle) => obstacle.type === 'high_platform')) return definition;
+
+    const halfSpans = definition.obstacles.map((obstacle) => obstacleHalfSpan(obstacle));
+    const drop = fallDistance(cfg.topY);
+    const landingClearance = cfg.landingClearance;
+    const entry = CONFIG.chunk.entryClearance;
+    const exit = CONFIG.chunk.exitClearance;
+    // 给切点前净空留出余量：2D 随机高台不会落在 chunk 末端换维进场区的范围内
+    const approach = computeSwitchApproachLength();
+    const lane = Math.floor(CONFIG.world.laneCenters.length / 2);
+    const lengths: number[] = [];
+    for (let length = cfg.minLength; length <= cfg.maxLength; length += 1) lengths.push(length);
+    for (let i = lengths.length - 1; i > 0; i -= 1) {
+      const j = randomInt(this.platformRng, 0, i);
+      const a = lengths[i];
+      const b = lengths[j];
+      if (a !== undefined && b !== undefined) {
+        lengths[i] = b;
+        lengths[j] = a;
+      }
+    }
+
+    for (const length of lengths) {
+      const minCenter = entry + length / 2;
+      const maxCenter = definition.length - exit - approach - length / 2;
+      if (maxCenter < minCenter) continue;
+      const steps = Math.floor((maxCenter - minCenter) / 0.5);
+      let bestCost = Infinity;
+      const best: number[] = [];
+      for (let step = 0; step <= steps; step += 1) {
+        const z = minCenter + step * 0.5;
+        const start = z - length / 2;
+        const end = z + length / 2;
+        const landing = end + drop;
+        let cost = 0;
+        for (let i = 0; i < definition.obstacles.length; i += 1) {
+          const obstacle = definition.obstacles[i];
+          const half = halfSpans[i];
+          if (obstacle === undefined || half === undefined) continue;
+          const near = obstacle.z - half;
+          const far = obstacle.z + half;
+          const inFootprint = far > start - 0.3 && near < end + 0.3;
+          const inCorridor = far > end - 0.3 && near < landing + landingClearance;
+          if (inFootprint || inCorridor) cost += 1;
+        }
+        if (cost < bestCost) {
+          bestCost = cost;
+          best.length = 0;
+          best.push(z);
+        } else if (cost === bestCost) {
+          best.push(z);
+        }
+      }
+      if (best.length === 0) continue;
+      const z = best[randomInt(this.platformRng, 0, best.length - 1)] ?? 0;
+      const start = z - length / 2;
+      const end = z + length / 2;
+      const landing = end + drop;
+      const keptObstacles = definition.obstacles.filter((obstacle) => {
+        const half = obstacleHalfSpan(obstacle);
+        const near = obstacle.z - half;
+        const far = obstacle.z + half;
+        const inFootprint = far > start - 0.3 && near < end + 0.3;
+        const inCorridor = far > end - 0.3 && near < landing + landingClearance;
+        return !inFootprint && !inCorridor;
+      });
+      const platform: ChunkObstacleDef = { type: 'high_platform', lane, z, depth: length };
+      return { ...definition, obstacles: [...keptObstacles, platform] };
+    }
+    return definition;
   }
 
   private append(definition: ChunkDefinition): ChunkRuntime {

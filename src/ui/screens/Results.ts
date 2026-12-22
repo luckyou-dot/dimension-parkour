@@ -12,6 +12,8 @@ export interface ResultsSnapshot {
   readonly distance: number;
   readonly coins: number;
   readonly stars: number;
+  /** 宝石数（第二十四批） */
+  readonly gems: number;
   readonly maxMultiplier: number;
   readonly score: number;
   readonly bestScore: number;
@@ -21,13 +23,20 @@ export interface ResultsSnapshot {
   readonly newRecord: boolean;
 }
 
-/** 完整结算（P7）：本轮距离 / 金币 / 星星 / 最高倍率 / 总分，历史最高分 / 最远距离；重试 / 主菜单。 */
+/** 完整结算（P7）：本轮距离 / 金币 / 星星 / 宝石 / 最高倍率 / 总分，历史最高分 / 最远距离；重试 / 主菜单。 */
 export class ResultsScreen {
   private readonly element: HTMLDivElement;
   private readonly reason: HTMLParagraphElement;
   private readonly recordBadge: HTMLSpanElement;
   private readonly fields: Record<
-    'distance' | 'coins' | 'stars' | 'maxMultiplier' | 'score' | 'bestScore' | 'bestDistance',
+    | 'distance'
+    | 'coins'
+    | 'stars'
+    | 'gems'
+    | 'maxMultiplier'
+    | 'score'
+    | 'bestScore'
+    | 'bestDistance',
     HTMLSpanElement
   >;
 
@@ -56,6 +65,7 @@ export class ResultsScreen {
       score: this.createField(grid, TEXTS.results.score, ''),
       coins: this.createField(grid, TEXTS.results.coins, ''),
       stars: this.createField(grid, TEXTS.results.stars, ''),
+      gems: this.createField(grid, TEXTS.results.gems, ''),
       maxMultiplier: this.createField(grid, TEXTS.results.maxMultiplier, TEXTS.hud.units.times),
       bestScore: this.createField(grid, TEXTS.results.bestScore, '', false, true),
       bestDistance: this.createField(grid, TEXTS.results.bestDistance, TEXTS.hud.units.meter, false, true),
@@ -83,6 +93,7 @@ export class ResultsScreen {
     this.fields.score.textContent = Math.floor(snapshot.score).toString();
     this.fields.coins.textContent = snapshot.coins.toString();
     this.fields.stars.textContent = snapshot.stars.toString();
+    this.fields.gems.textContent = snapshot.gems.toString();
     this.fields.maxMultiplier.textContent = snapshot.maxMultiplier.toFixed(1);
     this.fields.bestScore.textContent = Math.floor(snapshot.bestScore).toString();
     this.fields.bestDistance.textContent = Math.floor(snapshot.bestDistance).toString();

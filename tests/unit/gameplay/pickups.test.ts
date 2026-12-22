@@ -110,6 +110,19 @@ describe('拾取物：程序化生成', () => {
     }
   });
 
+  it('运行种子参与拾取物生成：同种子可复现，不同种子会改变布局', () => {
+    let differs = false;
+    for (let index = 0; index < 20 && !differs; index += 1) {
+      const runtime = createChunkRuntime(chunkOf('3d', []), index, index * 40, 0);
+      const a = generatePickups(runtime, { seed: 11 });
+      const b = generatePickups(runtime, { seed: 11 });
+      const c = generatePickups(runtime, { seed: 22 });
+      expect(a).toEqual(b);
+      if (JSON.stringify(a) !== JSON.stringify(c)) differs = true;
+    }
+    expect(differs).toBe(true);
+  });
+
   it('没有任何拾取物落在障碍的碰撞盒里（多个时刻采样，含动态障碍）', () => {
     for (const chunk of runtimes) {
       const pickups = generatePickups(chunk);
@@ -269,11 +282,16 @@ describe('拾取物：程序化生成', () => {
     expect(star.y).toBeCloseTo(CONFIG.obstacle.jumpPad.height, 6);
   });
 
-  it('无障碍 chunk 只有一条地面直线', () => {
+  it('无障碍 chunk 只有一条地面直线（最多有一枚稀有道具替换其中一枚金币）', () => {
     const chunk = createChunkRuntime(chunkOf('3d', []), 0, 0, 0);
     const pickups = generatePickups(chunk);
     expect(pickups).toHaveLength(CONFIG.pickups.lineCount);
+    const specials = pickups.filter(
+      (pickup) => pickup.kind === 'gem' || pickup.kind === 'shield' || pickup.kind === 'magnet',
+    );
+    expect(specials.length).toBeLessThanOrEqual(1);
     for (const pickup of pickups) {
+      if (pickup.kind === 'gem' || pickup.kind === 'shield' || pickup.kind === 'magnet') continue;
       expect(pickup.kind).toBe('coin');
       expect(pickup.y).toBe(CONFIG.pickups.lineHeight);
     }
@@ -287,8 +305,9 @@ describe('拾取物：收集', () => {
     const manager = new PickupManager({ onCollect: (pickup) => collected.push(pickup) });
     manager.sync([chunk]);
     const pickups = manager.pickups;
-    expect(pickups).toHaveLength(CONFIG.pickups.lineCount);
-    const first = pickups[0];
+    const coins = pickups.filter((pickup) => pickup.kind === 'coin');
+    expect(coins).toHaveLength(CONFIG.pickups.lineCount);
+    const first = coins[0];
     expect(first).toBeDefined();
     if (first === undefined) return;
 

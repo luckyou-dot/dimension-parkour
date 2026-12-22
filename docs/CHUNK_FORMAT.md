@@ -1,7 +1,7 @@
 # chunk 数据格式（CHUNK_FORMAT）
 
 > 《折界跑酷 / Dimension Dash》的 chunk JSON 格式、校验规则与当前清单。
-> P6 第一段：12 类障碍的字段、判定语义与 2D / 3D 解法定稿；格式由 `validateChunk` 强制执行，
+> P6 第一段：12 类障碍 + 第二十三批新增可选高台 `high_platform`（共 13 类）的字段、判定语义与 2D / 3D 解法定稿；格式由 `validateChunk` 强制执行，
 > 「有没有无伤路线」由 `ChunkSolver` 的无头求解验证（单测对清单逐个求解）。
 > P6 第三段：JSON 是创作内容（authored）；生成器在创建运行时实例前会按主题改写两个参数、按难度阶段取变体并用滑窗兜底（§7），不改判定类型。
 > 管线与设计取舍见 `docs/TECH_DESIGN.md` §4 / §5，数值依据见 `docs/BALANCE.md`。
@@ -82,7 +82,7 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 `lane` 的约束按类型分三种（`ObstacleDefinition.laneMode`）：
 
 - **必须 `null`**：`low_bar` / `gap` / `crumble`（横跨整条赛道）；
-- **必须指定车道**：`pillar` / `iron_frame` / `guardrail` / `saw` / `moving_block`；
+- **必须指定车道**：`pillar` / `iron_frame` / `guardrail` / `saw` / `moving_block` / `high_platform`；
 - **可全宽可占道**：`spike` / `laser_gate` / `phase_wall` / `jump_pad`。
 
 类型专属字段（`variant` / `phase` / `period` / `onRatio` / `phaseOffset` / `pivotHeight` / `armLength` /
@@ -109,8 +109,11 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 | `phase_wall`   | 0.4          | `phase2d` / `phase3d` + `hazard`：撞上即失败                          | `variant: lower \| upper`（lower）、`phase`（**必填**，须与 chunk 维度一致） | 下带（0–1.1m）跳过；上带（1.1–3.5m）滑铲 | 跳过 / 滑铲；只占 1–2 条车道时变道绕开 |
 | `jump_pad`     | 1.4          | `trigger`：踩上后固定弹到 4m                                          | —                                                            | 自动弹起（不是障碍）                              | 自动弹起                                  |
 | `moving_block` | 1            | `world` + `hazard`：撞上即失败；在 `lane` ↔ `laneTo` 之间横移         | `variant: low \| high`（low）、`period` 2.4、`phaseOffset` 0、`laneTo`（往中道；中道往 0 号道） | low 跳过；high（下沿 1.1m）滑铲；投影后恒在中道、始终会撞上 | 跳 / 滑；或预判它当前所在车道变道绕开 |
+| `high_platform` | 16（由 `depth` 指定，14–18） | **单向支撑**：不推任何实体盒（`boxes: []`），只推 `platformTops` 支撑面（顶面 y = **2.0m**，板厚 0.2m 仅表现，底面 1.8m） | `depth`（必填或取缺省 16，整数 14–18，台长） | **单跳**（脚底最高约 2.204m）即可落上台面小跑一段（14–18m 约 1.3–1.6s），从末端跑出落回地面；不跳从台面下方直接跑过；2D 随机投放（每 2D chunk 50%） | 3D 只落在 `lane` 指定的那一条车道上（其它车道从下方 / 旁边通过）；清单里 `straight-weave` 中道 / `straight-slide` 中道 / `straight-saw` 右道各一个 14m 高台，其余 3D chunk 还会随机投放 |
 
 说明：
+
+- `high_platform` 是**可选地形**：`passAction = 'none'`，不参与校验器的相邻净距配对，也不计入难度导演的密度滑窗与抽稀；不站在台面上也能正常通过，因此不会形成必死组合。支撑查询按「不高于脚底 + 0.05m 容差」取最高面（多层支撑面）：站在台面上走到末端或边缘外，支撑面低于脚底超过 0.05m 即进入下落（保留土狼时间）；跳跃下落时脚底穿过 2.0m 即被台面接住。2D 投影到中道宽 2.5m（x ∈ [-1.25, 1.25]），3D 下只有指定车道的 x 范围内有支撑。台面上沿前进方向排一列金币，站在台面上即可吃到；稀有道具不再放在台面 / 金币直线上，而是独立出现在单独位置（见 §6）。
 
 - 2D 下所有车道障碍在 x 上投影到中央车道宽（`projectBox2d`），碰撞与显示共用同一份投影；全宽障碍保持原样。
 - 切点之后 2D 段的障碍，在 3D 视图里也一律居中显示（不按车道、移动块不横移）：3D 里看到的就是切到 2D 后要面对的样子。
@@ -129,7 +132,7 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 2. **取值范围**：`id` 非空；`dimension ∈ {3d, 2d, safe}`；`length ∈ [20, 40]`；
    `lane` 按 §2.2 的三种约束；`depth ∈ (0, 12]`；`z` 为有限数值；类型专属字段只允许出现在认识它的类型上。
 3. **类型专属**：
-   - `gap`：`depth ≤ 7.5`；`crumble`：`depth ∈ [7.2, 7.8]`；
+   - `gap`：`depth ≤ 7.5`；`crumble`：`depth ∈ [7.2, 7.8]`；`high_platform`：`depth` 必须是 14–18 的整数（缺省 16；第二十五批加长，校验器对高台允许超过普通障碍 12m 厚度上限）；
    - `pillar`：`tall` 禁止出现在 2d chunk；
    - `phase_wall`：`phase` 必填且与 chunk 维度一致；
    - `saw`：几何自洽——最低点 ≥ 0.3m（不扫地面）、高点下沿 ≤ 1.7m（站立过不去）且 ≥ 1.2m（滑铲过得去）、
@@ -142,6 +145,7 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
    - 通过动作为「跳」的障碍（`pillar / iron_frame / guardrail / gap / spike / crumble / phase_wall lower / moving_block low`）之后需要 `clearanceAfterJump = 8m`；
    - 通过动作为「滑」的障碍（`low_bar / laser_gate / saw / phase_wall upper / moving_block high`）之后需要 `clearanceAfterSlide = 6.5m`；
    - `jump_pad` 之后按 §2.3 的落地区规则；
+   - `high_platform`（`passAction = 'none'`）不参与净距配对，也不更新前一个障碍的远端；
    - `3d`：三条车道中**至少一条**的路线可通行（可借变道换道；`moving_block` 同时占用 `lane` 与 `laneTo`）；
    - `2d`：投影后的中道路线必须可通行（跳 / 滑组合不能必死）。
 
@@ -186,7 +190,11 @@ x(t) = dx · (3t² − 2t³) + length · (entrySlope · (t³ − 2t² + t) + exi
 **2d（8）**：`hop` / `slide` / `mix` / `saw` / `crumble` / `phase` / `pad` / `moving`
 
 障碍数按阶段阶梯（P6 第三段）：3d 每 chunk 3 / 5 / 7 / 8 个，2d 每 chunk 3 / 4 / 4–5 / 5 个（`stage` 标签，缺省 0）；
-chunk 长度 36–40m。两个池覆盖全部 12 类障碍（高柱只在 3D）。
+chunk 长度 36–40m。两个池覆盖全部 12 类基础障碍（高柱只在 3D），另有 2026-12-20 第二十三批新增的可选高台 `high_platform`：
+- **3D 清单**（3 个 chunk，分别落在不同车道，第二十五批加长到 14m）：`straight-weave` lane 1 z 20 depth 14 stage 0、`straight-slide` lane 1 z 21 depth 14 stage 1、`straight-saw` lane 2 z 12.5 depth 14 stage 1；第三十一批让三个高台落地走廊留足 2m（`straight-weave` spike z 33→35.5、`straight-slide` spike z 34→36.5、`straight-saw` 高台 z 13→12.5）；
+- **3D 随机投放（第二十四批，第二十五批扩展扫描，第三十一批加强下落走廊安全）**：`ChunkSpawner.maybeAddPlatform3d` 用独立随机流 `platform3dRng` 对 3D chunk 追加高台——清单已有高台则沿用；否则**首个可放置的 3D chunk 必定投放**（优先中道 lane 1），之后每个 3D chunk 按 `highPlatform.spawnChance3d`（0.6）掷一次，随机落单条车道（0/1/2）、长度 14–18m 整数（长度与车道都随机打乱探测顺序）；对每个长度在合法中心区间内按 0.5m 步进**全区间扫描**，跳过含 `jump_pad` 的 chunk；所选车道内平台占位区间不能压到任何同车道 / 全宽障碍；落地点（末端 + `fallDistance(2.0)` ≈ +4.02m）前后 `landingClearance`（**2.0m**）内无障碍；平台末端到落地窗前按自由落体公式检查障碍顶部不得高于当时脚底高度（由 `obstacleTopHeight` 计算，防止 1.7m 细铁架等轻障碍藏在平台下把落下的玩家阴到）；末端留出换维进场余量；在所有合法位置中随机取一个。高台不占难度密度、不被抽稀，只按 `stage` 门楣放出（程序化投放 stage 0）。
+- **2D 不写进 JSON**：由 `ChunkSpawner.maybeAddPlatform2d` 在每次选中 2D chunk 时随机投放（独立随机流 `platformRng`，不影响主干选池与换维序列）——每个 2D chunk 按 `highPlatform.spawnChance2d`（0.5）掷一次；长度 14–18m 与位置 0.5m 步进全部候选扫描后，挑「需要清掉的障碍最少」的那批随机取点；**第三十一批**：清掉与平台占位 `[start−0.3, end+0.3]` 或下落走廊 `[end−0.3, landing + landingClearance]`（`landing = end + fallDistance(2.0)`，`landingClearance = 2.0m`）重叠的所有障碍，避免高台与障碍叠放、或落下后被藏在下面的轻障碍阴到；跳过含 `jump_pad` / 已有高台的 chunk；末端留出换维进场余量（`computeSwitchApproachLength()` + `exitClearance`）；同一种子可重放。
+- **稀有道具（第二十五批；第二十九批 3D 保底 + 专属车道；第三十一批运行种子）**：`PickupManager.generatePickups` 每个 chunk 按 `pickups.specialChance`（0.3）掷一次，按权重（宝石 0.40 / 护盾 0.28 / 磁铁 0.32）选一种，单独放在 `specialHeight = 1.15m`，不替换金币 / 高台台面金币；3D 按（车道内现有拾取物数量升序，并列优先中道）选一条无 `high_platform` 的**专属道具车道**，清空该车道本 chunk 的其它拾取物后把道具单独放上去（独占整条车道）；`generatePickups(chunk, { forceSpecial, seed })` 把每局运行种子混入 chunk 序号播种（`PickupManager.reset(seed)`），同种子可复现、不同局随机；`PickupManager.sync` 另加 3D 保底：本局**首个 3D chunk 必出**，之后最多连续 3 个 3D chunk 无道具（第 4 个强制出），`reset()` 清零；2D 单中道时放在距其它拾取物 ≥ `specialIsolation`（4m）的独立位置；磁铁只吸金币 / 星星。
 
 ---
 
@@ -206,4 +214,6 @@ chunk 长度 36–40m。两个池覆盖全部 12 类障碍（高柱只在 3D）�
 
 子集自动合法：删障碍不会产生新的必死组合，所以完整 chunk 只需过一次 `validateChunk` 与 `verifyChunk`。
 单测对纸雕白昼主题变体（唯一主题）重新跑 `validateChunk` 与 `verifyChunk`，并对抽稀后的 chunk 跑 `verifyChunk`。
+
+**高台在运行时改写之前注入**：`ChunkSpawner.pick` 选中 2D chunk 后先调用 `maybeAddPlatform2d`，选中 3D chunk 后调用 `maybeAddPlatform3d` 追加 `high_platform`（2D 高台完全不写进 JSON；3D 除清单 3 个手放高台外也可程序化追加），随后 `append` 仍按上面的主题变体 → 难度阶梯两步处理；`DifficultyDirector.thin` 把 `high_platform` 排除在候选 / 历史 / 抽稀之外，只按 `stage` 门楣保留（`stage ?? 0 ≤ 当前阶段`）。
 数值与实测曲线见 `docs/BALANCE.md` §12。

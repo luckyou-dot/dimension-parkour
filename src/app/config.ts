@@ -91,9 +91,13 @@ export const CONFIG = {
   },
 
   dimension: {
-    /** 距上次切换的最小 / 最大距离（随机整数，m）：实际切点吸附到最近的真实 chunk 边界 */
-    minInterval: 60,
-    maxInterval: 90,
+    /**
+     * 距上次切换的最小 / 最大距离（随机整数，m）：实际切点吸附到最近的真实 chunk 边界。
+     * 2026-12-20 第二十四批按用户「维度切换有点太快了，变慢些」拉长：60–90 → 90–130m
+     * （11 m/s 下每个维度可停留约 8.2–11.8s）。
+     */
+    minInterval: 90,
+    maxInterval: 130,
     /**
      * 落地反应余量（s）：换维保护结束后，玩家还需要一小段时间对正前方障碍做出反应（跳 / 滑 / 变道）。
      * 落地安全窗长度 = 速度 × 保护时长 + 速度 × 该值；0.4s（约 4.4m）。
@@ -164,6 +168,7 @@ export const CONFIG = {
       phase_wall: 0.4,
       jump_pad: 1.4,
       moving_block: 1,
+      high_platform: 16,
     },
     /** 三车道低梁：致命，只能滑铲通过 */
     lowBarBottom: 1.0,
@@ -232,6 +237,28 @@ export const CONFIG = {
     },
     /** 断崖长度上限（m）：单跳约 8.4m，留出起跳与落地余量 */
     maxGapLength: 7.5,
+    /**
+     * 高台（跳跃平台，2026-12-20 第二十三批；第二十五批改为单跳可登并加长）：
+     * 玩家一次起跳即可落上台面、沿平台小跑一段，再从末端落回地面。
+     * - topY：平台顶面高度（m）= **2.0m**：首跳脚底最高约 2.204m，单跳可达（余量约 0.2m）；
+     * - thickness：板厚（m，仅表现 0.2m），底面 = topY − thickness = 1.8m = 站立身高，可从下方直接跑过；
+     *   台面为单向支撑：只有从上方落下时接住，不阻挡下方跑过 / 起跳；
+     * - minLength / maxLength：平台长度范围（m）**14–18m**（第二十五批由 8–12m 加长）；11 m/s 下约 1.27–1.64s 的小跑；
+     * - spawnChance2d：2D 侧视下每个 2D chunk 生成时随机投放高台的概率；
+     * - spawnChance3d：3D 下每个 3D chunk 生成时随机投放高台的概率（第二十四批：首个可放置的 3D chunk 必定投放，
+     *   保证进入 3D 后一定能见到高台；之后按该概率随机出现在某一条车道上）；
+     * - landingClearance：平台末端到落地点再到落地后这段下落走廊末端额外留出的无障碍距离（m）；
+     *   3D 随机投放要求整条走廊无同车道 / 全宽障碍；2D 随机投放会清掉平台占位与走廊内的障碍，避免平台与障碍叠放或落下被阴。
+     */
+    highPlatform: {
+      topY: 2.0,
+      thickness: 0.2,
+      minLength: 14,
+      maxLength: 18,
+      spawnChance2d: 0.5,
+      spawnChance3d: 0.6,
+      landingClearance: 2,
+    },
   },
 
   camera: {
@@ -313,12 +340,26 @@ export const CONFIG = {
   score: {
     coinScore: 10,
     starScore: 50,
+    /** 宝石（第二十四批）：高分稀有拾取物，按收集瞬间的倍率计分，不增加星星数 / 倍率 */
+    gemScore: 200,
     /** 每收集多少颗星提升一次倍率 */
     starsPerMultiplierStep: 5,
     multiplierStep: 0.5,
     maxMultiplier: 5.0,
     /** 距离分：每前进 1m 得 1 分 × 当前倍率 */
     distanceScorePerMeter: 1,
+  },
+
+  /** 主动道具效果（第二十四批：护盾 / 磁铁；宝石的高分在 score.gemScore） */
+  powerUps: {
+    /** 护盾不随时间失效：持续到致命障碍 / 导弹命中时破碎免死；破碎后进入短暂无敌 / 穿透（s）脱离障碍 */
+    shieldBreakInvincible: 1.2,
+    /** 磁铁持续时间（s） */
+    magnetDuration: 8,
+    /** 磁铁吸附半径（m）：以玩家胶囊中心为球心，3D 空间距离；2D 下按中道投影距离 */
+    magnetRadius: 7,
+    /** 磁铁把拾取物拉向玩家的速度（m/s） */
+    magnetPullSpeed: 24,
   },
 
   difficulty: {
@@ -425,5 +466,25 @@ export const CONFIG = {
      */
     maxSimultaneousLanes: 2,
     laneWindow: 2,
+    /**
+     * 稀有道具（第二十四批：宝石 / 护盾 / 磁铁）：每个 chunk 生成时按 `specialChance` 掷一次，
+     * 命中后按 `specialWeights` 选一种。第二十五批调整：
+     * - 出现频率由 0.5 降到 **0.3**（用户反馈略高）；
+     * - 不再替换金币，而是**单独出现**：3D 下放在一条没有其它拾取物的独立车道上，
+     *   2D 单中道下放在与其它拾取物明显分开的独立位置（四周留出 clear 距离）；
+     * - 道具统一悬浮在 `specialHeight`（m）高度，不与地面金币混在一起。
+     */
+    specialChance: 0.3,
+    specialWeights: {
+      gem: 0.4,
+      shield: 0.28,
+      magnet: 0.32,
+    },
+    /** 稀有道具中心高度（m） */
+    specialHeight: 1.15,
+    /** 稀有道具与同车道最近拾取物的最小距离（m） */
+    specialIsolation: 4,
+    /** 稀有道具与其它车道拾取物的最小 z 间距（m）：避免不同车道在视觉上混成一排 */
+    specialOtherLaneGap: 1.5,
   },
 } as const;

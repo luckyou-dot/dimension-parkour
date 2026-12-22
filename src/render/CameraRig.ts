@@ -120,17 +120,17 @@ export class CameraRig {
     this.update(0);
   }
 
-  /** 当前 3D 竖直 FOV（度）；调试面板用 */
+  /** 当前 3D 竖直 FOV（度）；测试与表现查询用 */
   get fov(): number {
     return this.camera.fov;
   }
 
-  /** 当前 2D 正交半高；调试面板用 */
+  /** 当前 2D 正交半高；测试与表现查询用 */
   get orthoSize(): number {
     return CONFIG.camera.side.orthoSize;
   }
 
-  /** 0 = 纯透视，1 = 纯正交；调试面板用 */
+  /** 0 = 纯透视，1 = 纯正交；测试与表现查询用 */
   get projectionBlend(): number {
     return this.blendValue;
   }

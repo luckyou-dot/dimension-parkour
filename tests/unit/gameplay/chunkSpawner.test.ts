@@ -192,6 +192,22 @@ describe('ChunkSpawner', () => {
     expect(secondChunks).toEqual(firstChunks);
   });
 
+  it('reset 可传入新种子换一条轨道（每局随机）；不传种子沿用原种子重放', () => {
+    const spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST, seed: SEED });
+    const trackSignature = (): string =>
+      spawner.chunks.map((chunk) => `${chunk.definition.id}@${chunk.startZ}`).join('|');
+    const runTo = (toZ: number): string => {
+      for (let z = 0; z <= toZ; z += 5) spawner.update(z);
+      return trackSignature();
+    };
+    const first = runTo(800);
+    spawner.reset(0);
+    expect(runTo(800)).toBe(first);
+
+    spawner.reset(0, SEED + 1);
+    expect(runTo(800)).not.toBe(first);
+  });
+
   it('chunk 首尾相接、中心线 C1 连续', () => {
     const spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST, seed: SEED });
     advance(spawner, 0, 900, 7);

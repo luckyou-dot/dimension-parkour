@@ -37,10 +37,6 @@ export class LaneSystem {
     return this.currentX;
   }
 
-  get targetLaneX(): number {
-    return this.targetX;
-  }
-
   get isChanging(): boolean {
     return this.elapsed < CONFIG.lane.changeDuration;
   }

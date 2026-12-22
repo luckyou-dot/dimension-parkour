@@ -4,7 +4,11 @@ import { DifficultyDirector } from '../../../src/gameplay/DifficultyDirector';
 import { ChunkSpawner } from '../../../src/gameplay/chunks/ChunkSpawner';
 import type { ChunkRuntime } from '../../../src/gameplay/chunks/ChunkRuntime';
 import { verifyChunk } from '../../../src/gameplay/chunks/ChunkSolver';
-import type { ChunkDefinition, ObstacleKind } from '../../../src/gameplay/chunks/ChunkTypes';
+import {
+  OBSTACLE_KINDS,
+  type ChunkDefinition,
+  type ObstacleKind,
+} from '../../../src/gameplay/chunks/ChunkTypes';
 import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
 import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
 
@@ -12,7 +16,7 @@ const SEED = 20261213;
 const WINDOW = CONFIG.difficulty.densityWindow;
 const STAGE_COUNT = CONFIG.difficulty.stages.length;
 
-/** 阶段 0 只允许的简单类型（立柱 / 护栏杆 / 地刺 / 细铁架 / 低梁 / 断崖） */
+/** 阶段 0 只允许的简单类型（立柱 / 护栏杆 / 地刺 / 细铁架 / 低梁 / 断崖 + 可选高台） */
 const SIMPLE_KINDS: readonly ObstacleKind[] = [
   'pillar',
   'guardrail',
@@ -20,6 +24,7 @@ const SIMPLE_KINDS: readonly ObstacleKind[] = [
   'iron_frame',
   'low_bar',
   'gap',
+  'high_platform',
 ];
 
 /** 把生成器推进到 toZ，收集沿途出现过的全部 chunk（按生成序号去重） */
@@ -151,10 +156,10 @@ describe('内容阶梯（清单）', () => {
     }
     expect(kindsAt(1).has('saw')).toBe(false);
     expect(kindsAt(2).has('saw')).toBe(true);
-    expect(kindsAt(STAGE_COUNT - 1).size).toBe(12);
+    expect(kindsAt(STAGE_COUNT - 1).size).toBe(OBSTACLE_KINDS.length);
   });
 
-  it('每个 chunk 的阶梯逐阶段不减：3D 平均 3 / 5 / 7 / 8，2D 平均 3 / 4 / 4–5 / 5', () => {
+  it('每个 chunk 的阶梯逐阶段不减：3D 平均约 3.07 / 5 / 7 / 8，2D 平均 3 / 4 / 4–5 / 5', () => {
     for (const mode of ['3d', '2d'] as const) {
       const pool = chunks.filter((chunk) => chunk.dimension === mode);
       for (const chunk of pool) {
@@ -170,13 +175,14 @@ describe('内容阶梯（清单）', () => {
         return total / pool.length;
       });
       if (mode === '3d') {
-        expect(averages[0]).toBeCloseTo(3, 5);
-        expect(averages[1]).toBeGreaterThanOrEqual(4.5);
-        expect(averages[1]).toBeLessThanOrEqual(5);
-        expect(averages[2]).toBeGreaterThanOrEqual(6.5);
-        expect(averages[2]).toBeLessThanOrEqual(7);
-        expect(averages[3]).toBeGreaterThanOrEqual(7.5);
-        expect(averages[3]).toBeLessThanOrEqual(8);
+        // straight-weave 的高台是 stage 0（+1/15 个/ chunk），straight-slide 高台 stage 1，straight-moving 高台 stage 2
+        expect(averages[0]).toBeCloseTo(3 + 1 / 15, 5);
+        expect(averages[1]).toBeGreaterThanOrEqual(4.6);
+        expect(averages[1]).toBeLessThanOrEqual(5.2);
+        expect(averages[2]).toBeGreaterThanOrEqual(6.6);
+        expect(averages[2]).toBeLessThanOrEqual(7.3);
+        expect(averages[3]).toBeGreaterThanOrEqual(7.6);
+        expect(averages[3]).toBeLessThanOrEqual(8.3);
       } else {
         expect(averages[0]).toBeCloseTo(3, 5);
         expect(averages[1]).toBeGreaterThanOrEqual(3.5);
@@ -192,9 +198,13 @@ describe('内容阶梯（清单）', () => {
 
 describe('难度导演驱动的正式轨道', () => {
   const director = new DifficultyDirector();
-  const chunks = track(3500);
+  // 第二十四批拉长换维间隔后同距离内 chunk 数变少，样本延长到 4500m 以覆盖全部类型
+  const chunks = track(4500);
+  // 密度统计只算必躲 / 必用障碍；高台是可选地形（不计入难度密度，见 DifficultyDirector）
   const obstacles = chunks.flatMap((chunk) =>
-    chunk.obstacles.map((obstacle) => ({ z: obstacle.z, kind: obstacle.kind })),
+    chunk.obstacles
+      .filter((obstacle) => obstacle.kind !== 'high_platform')
+      .map((obstacle) => ({ z: obstacle.z, kind: obstacle.kind })),
   );
 
   /** 各距离段的实际密度（组 / 100m） */
@@ -205,7 +215,9 @@ describe('难度导演驱动的正式轨道', () => {
   it('任意 100m 窗口内的障碍数不超过窗口终点所在阶段的上限（多种子）', () => {
     for (const seed of [SEED, SEED + 1, SEED + 2, SEED + 3, SEED + 4]) {
       const all = track(3500, seed).flatMap((chunk) =>
-        chunk.obstacles.map((obstacle) => obstacle.z),
+        chunk.obstacles
+          .filter((obstacle) => obstacle.kind !== 'high_platform')
+          .map((obstacle) => obstacle.z),
       );
       expect(all.length, `seed ${seed}`).toBeGreaterThan(200);
       for (const end of all) {
@@ -262,17 +274,23 @@ describe('难度导演驱动的正式轨道', () => {
     }
   });
 
-  it('0–500m 只出现简单类型；1500m 之后 12 类都出现过', () => {
+  it('0–500m 只出现简单类型；1500m 之后全部类型都出现过', () => {
     const early = new Set(
-      obstacles.filter((obstacle) => obstacle.z < 500).map((obstacle) => obstacle.kind),
+      chunks
+        .flatMap((chunk) => chunk.obstacles)
+        .filter((obstacle) => obstacle.z < 500)
+        .map((obstacle) => obstacle.kind),
     );
     for (const kind of early) {
       expect(SIMPLE_KINDS, `0–500m 出现了 ${kind}`).toContain(kind);
     }
     const late = new Set(
-      obstacles.filter((obstacle) => obstacle.z >= 1500).map((obstacle) => obstacle.kind),
+      chunks
+        .flatMap((chunk) => chunk.obstacles)
+        .filter((obstacle) => obstacle.z >= 1500)
+        .map((obstacle) => obstacle.kind),
     );
-    expect(late.size).toBe(12);
+    expect(OBSTACLE_KINDS.filter((kind) => !late.has(kind))).toEqual([]);
   });
 
   it('抽稀与推进节奏无关：不同步长下 chunk 与障碍序列完全一致', () => {

@@ -61,6 +61,8 @@ export interface StaticObstacleInit {
   readonly halfSpan?: number;
   readonly boxes: readonly StaticBox[];
   readonly lethal?: readonly Aabb[];
+  /** 高台顶面支撑盒（maxY = 可站立高度），由收集器单独存放 */
+  readonly platformTops?: readonly Aabb[];
 }
 
 /** 静态障碍：盒在创建时算好，之后不再变化（2D 投影与相位层激活由收集器处理） */
@@ -80,6 +82,7 @@ export function createStaticObstacle(init: StaticObstacleInit): ObstacleRuntime 
     collect(sink: CollisionSink): void {
       for (const item of init.boxes) sink.push(item.layer, item.box, init.id);
       for (const box of lethal) sink.pushLethal(box, init.id);
+      for (const box of init.platformTops ?? []) sink.pushPlatformTop?.(box, init.id);
     },
     isGroundMissing(): boolean {
       return false;

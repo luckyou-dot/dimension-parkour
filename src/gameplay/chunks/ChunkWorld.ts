@@ -8,6 +8,7 @@ import {
 import type { Aabb } from '../../core/collision/shapes';
 import type { CollisionWorld } from '../PlayerController';
 import type { ChunkRuntime } from './ChunkRuntime';
+import { PLATFORM_FEET_TOLERANCE } from './obstacles/HighPlatform';
 import { projectBox2d } from './obstacleGeometry';
 import type { CollisionSink, CollisionSource, PlayerProbe } from './obstacles/ObstacleTypes';
 
@@ -32,6 +33,8 @@ export class ChunkWorld implements CollisionWorld, CollisionSink {
   private readonly lethalList: Aabb[] = [];
   private readonly projectileList: Aabb[] = [];
   private readonly triggersList: Aabb[] = [];
+  /** 高台顶面支撑盒（maxY = 可站立高度；2D 投影后居中道） */
+  private readonly platformTopsList: Aabb[] = [];
 
   sync(chunks: readonly ChunkRuntime[]): void {
     this.chunks = chunks;
@@ -88,6 +91,10 @@ export class ChunkWorld implements CollisionWorld, CollisionSink {
     this.projectileList.push(this.place(box, obstacleId));
   }
 
+  pushPlatformTop(box: Aabb, obstacleId: number): void {
+    this.platformTopsList.push(this.place(box, obstacleId));
+  }
+
   get solids(): readonly Aabb[] {
     this.rebuild();
     return this.solidsList;
@@ -114,15 +121,32 @@ export class ChunkWorld implements CollisionWorld, CollisionSink {
     return this.triggersList;
   }
 
-  groundHeightAt(_x: number, z: number): number | null {
+  /**
+   * 脚下支撑面高度：基础地面（断崖 / 崩塌平台缺口为 null）与高台顶面中，
+   * 取不高于 `feetY + PLATFORM_FEET_TOLERANCE` 的最高一层。
+   * 不传 `feetY` 时只返回基础地面（兼容旧调用：阴影 / 粒子等只用地面）。
+   */
+  groundHeightAt(x: number, z: number, feetY?: number): number | null {
+    let base: number | null = CONFIG.world.groundY;
     for (const chunk of this.chunks) {
       if (z < chunk.startZ || z > chunk.endZ) continue;
       for (const obstacle of chunk.obstacles) {
-        if (z >= obstacle.start && z <= obstacle.end && obstacle.isGroundMissing(z)) return null;
+        if (z >= obstacle.start && z <= obstacle.end && obstacle.isGroundMissing(z)) {
+          base = null;
+          break;
+        }
       }
       break;
     }
-    return CONFIG.world.groundY;
+    if (feetY === undefined) return base;
+    this.rebuild();
+    let support = base;
+    for (const box of this.platformTopsList) {
+      if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) continue;
+      if (box.maxY > feetY + PLATFORM_FEET_TOLERANCE) continue;
+      if (support === null || box.maxY > support) support = box.maxY;
+    }
+    return support;
   }
 
   private place(box: Aabb, obstacleId: number): Aabb {
@@ -138,6 +162,7 @@ export class ChunkWorld implements CollisionWorld, CollisionSink {
     this.lethalList.length = 0;
     this.projectileList.length = 0;
     this.triggersList.length = 0;
+    this.platformTopsList.length = 0;
     for (const chunk of this.chunks) {
       for (const obstacle of chunk.obstacles) obstacle.collect(this, this.mode);
     }

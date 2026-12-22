@@ -756,6 +756,61 @@ export function jumpPadGeometries(
   return { primary, accent: merge(parts) };
 }
 
+/**
+ * 高台（两段跳高度平台，2026-12-20 第二十三批）：蓝色板体 + 奶油纸甲板 + 琥珀前进箭头 +
+ * 侧边奶油条 / 菱形灯钉 + 板底纵肋。topY 为顶面高度（与碰撞支撑面一致），几何以车道中心 x = 0 为基准。
+ */
+export function highPlatformGeometries(
+  width: number,
+  depth: number,
+  topY: number,
+  thickness: number,
+  p: ObstaclePalette,
+): ObstacleGeometries {
+  const bottom = topY - thickness;
+  const midY = bottom + thickness / 2;
+  const primary = merge([
+    boxPart(width - 0.16, thickness - 0.1, depth - 0.16, 0, midY + 0.01, 0),
+    ...([-1, 1] as const).flatMap((side) => [
+      boxPart(0.1, thickness, depth, side * (width / 2 - 0.05), midY, 0),
+      boxPart(width, thickness, 0.1, 0, midY, side * (depth / 2 - 0.05)),
+    ]),
+  ]);
+  const parts: GeometryPart[] = [
+    // 浅蓝纸甲板（第二十八批：与奶油色车道形成明显对比，高台一眼可辨）
+    boxPart(width - 0.26, 0.06, depth - 0.28, 0, topY - 0.03, 0, shade(p.platform, 1.28)),
+    // 两侧奶油细条 + 菱形灯钉
+    ...([-1, 1] as const).flatMap((side) => [
+      boxPart(0.02, 0.07, depth - 0.48, side * (width / 2 + 0.004), midY, 0, T.cream),
+      ...[-0.32, 0, 0.32].map(
+        (t): GeometryPart =>
+          diamondPart(0.14, 0.14, 0.03, side * (width / 2 + 0.012), midY, t * depth, T.amber, [
+            0,
+            Math.PI / 2,
+            0,
+          ]),
+      ),
+    ]),
+    // 板底纵肋
+    ...([-1, 1] as const).map((side): GeometryPart =>
+      boxPart(0.16, 0.06, depth - 0.5, side * (width * 0.28), bottom + 0.03, 0, shade(p.platform, 0.62)),
+    ),
+  ];
+  // 顶面前进箭头（指向 +z）：首尾与中间交替琥珀 / 奶油
+  const arrowCount = Math.max(2, Math.round(depth / 2.6));
+  for (let i = 0; i < arrowCount; i += 1) {
+    const z = -depth / 2 + 1.1 + ((depth - 2.2) * i) / (arrowCount - 1);
+    parts.push(
+      chevronPart(width * 0.48, 0.42, 0.1, 0.03, 0, topY + 0.004, z, i % 2 === 0 ? T.amber : T.cream, [
+        Math.PI / 2,
+        0,
+        0,
+      ]),
+    );
+  }
+  return { primary, accent: merge(parts) };
+}
+
 /** 移动块：纸雕方块 + 红白警示 + 双向箭头（高块带顶部吊杆） */
 export function movingBlockGeometries(
   bottom: number,

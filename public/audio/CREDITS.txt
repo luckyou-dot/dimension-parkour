@@ -1,0 +1,60 @@
+折界跑酷 / Dimension Dash — 音频素材来源与许可
+
+【背景音乐 BGM】（CC0 1.0）
+来源：Juhani Junkala (SubspaceAudio) — 5 Chiptunes (Action)
+https://opengameart.org/content/5-chiptunes-action
+- bgm/title-screen.mp3 ← title screen.mp3
+- bgm/level1.mp3       ← level1.mp3
+
+【音效 SFX】
+
+1) 跳跃 / 二段跳（CC0 1.0）
+"Plumber Jump" — Aeva（OpenGameArt，CC0 1.0）
+https://opengameart.org/content/plumber-jump
+- jump.ogg        ← jump_0.ogg（截取前 0.42s + 淡出，干净的下行扫频经典跳跃音）
+- double-jump.ogg ← jump_0.ogg（升调 1.28× 截取 0.30s，二段跳更短更高）
+
+2) 金币 / 星星 / 滑铲 / 轻障碍受击（CC0 1.0）
+SaturaLabs CC0 Game Jam Sound Pack（12 个原创 WAV，CC0 1.0）
+https://www.saturalabs.com/audio-workflow-kits/game-jam-sounds
+- coin.ogg    ← pickup-1.wav（裁短 0.30s + 高通，清脆短促）
+- star.ogg    ← pickup-2.wav（裁短 0.37s + 高通，更高音色的清脆提示）
+- slide.ogg   ← long-whoosh.wav（裁剪 0.60s 作滑铲气流声）
+- stumble.ogg ← wood-impact.wav（+8dB，轻障碍撞击木质闷响）
+
+3) 道具专属声乐（CC0 1.0）
+gem / magnet：Joth — 7 Assorted Sound Effects (Menu / Level Up)
+https://opengameart.org/content/7-assorted-sound-effects-menu-level-up
+- gem.ogg    ← Level Up.mp3（裁剪前 1.1s，奖励上行乐句）
+- magnet.ogg ← Ability Learn.mp3（裁剪前 0.98s，魔法感上行乐句）
+shield：Kenney Interface Sounds（Kenney.nl，CC0 1.0）
+https://kenney.nl/assets/interface-sounds
+镜像：https://github.com/mge372585-png/kenney-audio-packs
+- shield.ogg ← confirmation_002.ogg（0.54s 确认和弦）
+
+4) 致命撞击 / 护盾破碎（CC0 1.0）
+Kenney Impact Sounds（Kenney.nl，CC0 1.0）
+https://kenney.nl/assets/impact-sounds
+镜像：https://github.com/mge372585-png/kenney-audio-packs
+- hit.ogg          ← impactPunch_heavy_000.ogg（0.65s 重拳撞击）
+- shield-break.ogg ← impactGlass_heavy_001.ogg（0.43s 玻璃碎裂）
+
+5) 其他音效（CC0 1.0）
+Kenney Digital Audio（Kenney.nl，CC0 1.0）
+https://kenney.nl/assets/digital-audio
+镜像：https://github.com/Boyquotes/kenney-digital-audio-for-godot
+- jump-pad.ogg      ← phaser_up_3.ogg
+- land.ogg          ← low_down.ogg
+- lane.ogg          ← tone_1.ogg
+- missile-warn.ogg  ← laser_1.ogg
+- dimension-warn.ogg ← two_tone_1.ogg
+- dimension-switch.ogg ← high_up.ogg
+- start.ogg         ← power_up_10.ogg
+- record.ogg        ← power_up_12.ogg
+
+Kenney UI Audio（Kenney.nl，CC0 1.0）
+https://kenney.nl/assets/ui-audio
+镜像：https://github.com/Calinou/kenney-ui-audio
+- click.wav ← click1.wav
+
+说明：本目录内音频仅用于本项目表现层；全部音效经短音效池播放，浏览器自动播放受限时静默忽略。

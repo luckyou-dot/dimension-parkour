@@ -6,7 +6,7 @@ const CAPACITY = 128;
 /** 重力（m/s²，仅表现） */
 const GRAVITY = 11;
 
-export type BurstKind = 'coin' | 'star' | 'land' | 'hit';
+export type BurstKind = 'coin' | 'star' | 'gem' | 'shield' | 'magnet' | 'land' | 'hit';
 
 interface Particle {
   x: number;
@@ -28,6 +28,9 @@ interface Particle {
 const PALETTES: Record<BurstKind, readonly number[]> = {
   coin: [0xffd45a, 0xffe9a3, 0xffb300, 0xfff4c9],
   star: [0x9be9ff, 0xffffff, 0x5fd6ff, 0xe0fbff],
+  gem: [0xe08bff, 0xffc4ff, 0xb23dff, 0xffffff],
+  shield: [0x7bd8ff, 0xffffff, 0x4fb8ff, 0xd8f4ff],
+  magnet: [0xff6b7d, 0xffd3d8, 0xff3b55, 0xffffff],
   land: [0xf6ecd8, 0xe9dcc3, 0xd3c1a0, 0xfff8ea],
   hit: [0xe76f51, 0xd62828, 0xffd166, 0xf2b544],
 };
@@ -35,6 +38,9 @@ const PALETTES: Record<BurstKind, readonly number[]> = {
 const BURST_COUNTS: Record<BurstKind, number> = {
   coin: 7,
   star: 12,
+  gem: 14,
+  shield: 14,
+  magnet: 12,
   land: 6,
   hit: 10,
 };

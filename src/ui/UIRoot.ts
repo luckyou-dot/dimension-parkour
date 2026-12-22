@@ -77,9 +77,6 @@ export class UIRoot {
   showResults(snapshot: ResultsSnapshot): void {
     this.results.show(snapshot);
   }
-  hideResults(): void {
-    this.results.hide();
-  }
 
   /** 隐藏全部界面（进入游戏时，加载页除外） */
   hideOverlays(): void {

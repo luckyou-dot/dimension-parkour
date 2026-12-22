@@ -5,6 +5,7 @@ import { CONFIG } from '../app/config';
  * - 距离分：每前进 1m 得 `distanceScorePerMeter × 当前倍率`；
  * - 金币：`coinScore × 当前倍率`；
  * - 星星：`starScore × 当前倍率`；每 `starsPerMultiplierStep` 颗星倍率 +`multiplierStep`，封顶 `maxMultiplier`；
+ * - 宝石（第二十四批）：`gemScore × 当前倍率`（高于金币 / 星星），单独计数，不增加星星数 / 倍率；
  * - 总分只增不减：受击、被实体挡住、失败都不扣分，也不清倍率。
  *
  * 星星自己的得分按**收集瞬间的倍率**（升级前）计算，升级从下一份得分开始生效。
@@ -15,6 +16,7 @@ export class ScoreManager {
   private lastDistance = 0;
   private coinCount = 0;
   private starCount = 0;
+  private gemCount = 0;
 
   /** 总分（未取整的精确值；HUD 显示时向下取整） */
   get score(): number {
@@ -27,6 +29,10 @@ export class ScoreManager {
 
   get stars(): number {
     return this.starCount;
+  }
+
+  get gems(): number {
+    return this.gemCount;
   }
 
   /** 当前倍率：1.0 起，每 5 颗星 +0.5，最高 5.0 */
@@ -56,11 +62,17 @@ export class ScoreManager {
     this.starCount += 1;
   }
 
+  addGem(): void {
+    this.total += CONFIG.score.gemScore * this.multiplier;
+    this.gemCount += 1;
+  }
+
   reset(): void {
     this.total = 0;
     this.lastDistance = 0;
     this.coinCount = 0;
     this.starCount = 0;
+    this.gemCount = 0;
   }
 
   /**

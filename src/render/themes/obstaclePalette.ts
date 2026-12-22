@@ -7,7 +7,7 @@ import type { ThemeId } from './types';
  * 语义色（2026-12-20 第二十一批：全部避开「车道色系」——暖米色纸砖路面 / 米白路缘 / 棕褐地板侧壁 /
  * 赭橙 V 形速度带 / 砖红边轨 / 藏青车道虚线，换成高饱和冷色或玫红，保证与车道有明确区分度）：
  * - 致命的东西（低梁 / 立柱 / 实体墙 / 断崖警示边 / 激光束）：2D 警示玫红（配墨黑条带）、3D 洋红；
- * - 轻障碍（减速）：亮冷青；辅助物：弹跳板翠绿、崩塌平台亮紫；发射架 / 洞口：墨紫黑；
+ * - 轻障碍（减速）：亮冷青；辅助物：弹跳板翠绿、高台亮天蓝、崩塌平台亮紫；发射架 / 洞口：墨紫黑；
  * - 2D 仍使用场景街景（奶油墙 / 朱红顶 / 绿树 / 木棕）里不出现的「墨黑 + 警示色」体系，
  *   叠加 ObstacleView 的厚奶油白描边与贴地警示带，同时避开 2D 街景与车道颜色。
  */
@@ -28,6 +28,8 @@ export interface ObstaclePalette {
   readonly frame: number;
   /** 弹跳板（辅助） */
   readonly pad: number;
+  /** 高台（两段跳高度平台，辅助地形，2026-12-20 第二十三批） */
+  readonly platform: number;
   /** 崩塌平台（踩上后坠落） */
   readonly crumble: number;
   /** 断崖洞口 */
@@ -46,6 +48,7 @@ const PAPER_3D: ObstaclePalette = {
   beam: 0xd81e86,
   frame: 0x443858,
   pad: 0x28b477,
+  platform: 0x2a72f2,
   crumble: 0x8460dc,
   gap: 0x2b2118,
   gapEdge: 0xd81e86,
@@ -65,6 +68,7 @@ const PAPER_2D: ObstaclePalette = {
   beam: 0xff4ba0,
   frame: 0x2b2233,
   pad: 0x2ecf7a,
+  platform: 0x2f7bff,
   crumble: 0x9a6be0,
   gap: 0x17121f,
   gapEdge: 0xff2e88,

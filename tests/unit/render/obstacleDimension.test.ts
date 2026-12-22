@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
+import { CONFIG } from '../../../src/app/config';
 import { OBSTACLE_KINDS, type ChunkObstacleDef } from '../../../src/gameplay/chunks/ChunkTypes';
 import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
 import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
@@ -28,6 +29,7 @@ const SAMPLES: Record<string, ChunkObstacleDef> = {
   phase_wall: { type: 'phase_wall', lane: 1, z: 10, variant: 'upper', phase: '3d' },
   jump_pad: { type: 'jump_pad', lane: 1, z: 10 },
   moving_block: { type: 'moving_block', lane: 1, z: 10, variant: 'high' },
+  high_platform: { type: 'high_platform', lane: 1, z: 10, depth: 16 },
 };
 
 function isMesh(node: THREE.Object3D): node is THREE.Mesh {
@@ -62,11 +64,11 @@ function runtimeOf(kind: string): ObstacleRuntime {
 describe('障碍维度双风格', () => {
   const factory = new ObstacleViewFactory([]);
 
-  it('纸雕白昼（唯一主题）的 2D / 3D 调色板逐键不同、共 11 个角色', () => {
+  it('纸雕白昼（唯一主题）的 2D / 3D 调色板逐键不同、共 12 个角色', () => {
     const keys = Object.keys(OBSTACLE_THEME_STYLES.paper['3d']) as Array<
       keyof (typeof OBSTACLE_THEME_STYLES)['paper']['3d']
     >;
-    expect(keys).toHaveLength(11);
+    expect(keys).toHaveLength(12);
     expect(THEME_IDS).toEqual(['paper']);
     for (const theme of THEME_IDS) {
       for (const key of keys) {
@@ -194,6 +196,7 @@ describe('障碍维度双风格', () => {
     expect(p2.gapEdge).toBe(0xff2e88);
     expect(p2.slow).toBe(0x17b6d9);
     expect(p2.pad).toBe(0x2ecf7a);
+    expect(p2.platform).toBe(0x2f7bff);
     expect(p2.crumble).toBe(0x9a6be0);
 
     // 第二十一批：障碍语义色必须与车道色系（暖米 / 赭橙 / 砖红 / 藏青虚线 / 棕褐地板侧壁）拉开距离
@@ -220,6 +223,7 @@ describe('障碍维度双风格', () => {
         palette.slow,
         palette.beam,
         palette.pad,
+        palette.platform,
         palette.crumble,
         palette.gapEdge,
       ]) {
@@ -346,7 +350,22 @@ describe('障碍维度双风格', () => {
     const kinds2d = kinds(pool2d);
     for (const kind of OBSTACLE_KINDS) {
       expect(kinds3d.has(kind), `3d 池缺少 ${kind}`).toBe(true);
-      if (kind !== 'pillar') expect(kinds2d.has(kind), `2d 池缺少 ${kind}`).toBe(true);
+      // 高柱只在 3D；高台在 3D 由 chunk JSON 放在某条车道上，2D 由 ChunkSpawner 随机投放（不写进清单）
+      if (kind !== 'pillar' && kind !== 'high_platform') {
+        expect(kinds2d.has(kind), `2d 池缺少 ${kind}`).toBe(true);
+      }
+    }
+    expect(kinds2d.has('high_platform')).toBe(false);
+    // 3D 池里的高台都落在某一条车道上（lane 非 null），长度在合法范围内
+    const platforms3d = pool3d.flatMap((chunk) =>
+      chunk.obstacles.filter((obstacle) => obstacle.type === 'high_platform'),
+    );
+    expect(platforms3d.length).toBeGreaterThan(0);
+    for (const platform of platforms3d) {
+      expect(platform.lane).not.toBeNull();
+      const depth = platform.depth ?? 0;
+      expect(depth).toBeGreaterThanOrEqual(CONFIG.obstacle.highPlatform.minLength);
+      expect(depth).toBeLessThanOrEqual(CONFIG.obstacle.highPlatform.maxLength);
     }
     expect(
       pool3d.some((chunk) =>

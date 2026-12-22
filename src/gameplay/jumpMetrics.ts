@@ -15,6 +15,11 @@ export function jumpDistance(speed: number): number {
   return CONFIG.run.speed * jumpAirtime(speed);
 }
 
+/** 从 height 高度自由落回地面的水平前进距离（m，按当前巡航速度）：高台末端落点用 */
+export function fallDistance(height: number): number {
+  return CONFIG.run.speed * Math.sqrt((2 * height) / CONFIG.jump.gravity);
+}
+
 /** 首跳最高点（m） */
 export function firstJumpHeight(): number {
   return jumpApexHeight(CONFIG.jump.firstJumpSpeed);

@@ -8,7 +8,7 @@ export type ChunkDimension = DimensionMode | 'safe';
  * - 致命：low_bar（撞上障碍）、pillar / phase_wall / moving_block（实体，撞上即被甩出画面）；
  * - 轻障碍（碰到 Stumble，不阻挡）：iron_frame / guardrail / spike / laser_gate / saw；
  * - 地面：gap（坠落）、crumble（踩上后崩塌）；
- * - 辅助：jump_pad（弹跳板）。
+ * - 辅助：jump_pad（弹跳板）、high_platform（两段跳高度平台，可落上去小跑一段，下方可直接跑过）。
  */
 export const OBSTACLE_KINDS = [
   'low_bar',
@@ -23,6 +23,7 @@ export const OBSTACLE_KINDS = [
   'phase_wall',
   'jump_pad',
   'moving_block',
+  'high_platform',
 ] as const;
 export type ObstacleKind = (typeof OBSTACLE_KINDS)[number];
 

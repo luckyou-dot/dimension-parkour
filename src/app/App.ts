@@ -1,9 +1,10 @@
 import { smoothStep, speedDipRatio } from '../core/easing';
 import { damp, lerp } from '../core/math';
+import { randomSeed } from '../core/rng';
 import type { DimensionMode } from '../core/collision/layers';
-import { DifficultyDirector } from '../gameplay/DifficultyDirector';
 import { DimensionManager, type DimensionPhase } from '../gameplay/DimensionManager';
 import { LaneSystem } from '../gameplay/LaneSystem';
+import { AudioManager } from '../audio/AudioManager';
 import { PickupManager } from '../gameplay/pickups/PickupManager';
 import { PlayerController, type CollisionWorld } from '../gameplay/PlayerController';
 import { ProjectileSpawner } from '../gameplay/projectiles/ProjectileSpawner';
@@ -34,7 +35,6 @@ import { ThemeManager } from '../render/ThemeManager';
 import { UIRoot } from '../ui/UIRoot';
 import type { UIActions } from '../ui/uiKit';
 import { CONFIG } from './config';
-import { DebugPanel, type DebugStats } from './DebugPanel';
 import { EventBus, type GameEventBus } from './EventBus';
 import { GameLoop } from './GameLoop';
 import { Input, type InputAction, type InputPhase } from './Input';
@@ -104,6 +104,7 @@ interface ResultsSummary {
   readonly distance: number;
   readonly coins: number;
   readonly stars: number;
+  readonly gems: number;
   readonly maxMultiplier: number;
   readonly score: number;
 }
@@ -116,6 +117,7 @@ interface ResultsSummary {
  */
 export class App {
   private readonly events: GameEventBus = new EventBus();
+  private readonly audio = new AudioManager();
   private readonly ui: UIRoot;
   private readonly renderer: Renderer;
   private readonly scene: GameScene;
@@ -132,12 +134,15 @@ export class App {
   private readonly run = new RunManager();
   private readonly lanes = new LaneSystem();
   private readonly dimension = new DimensionManager();
-  private readonly difficulty = new DifficultyDirector();
   private readonly godMode = parseGodMode();
   private readonly spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST });
   private readonly startDistance = parseStartDistance();
   private readonly player = new PlayerController(this.run, {
+    onJump: (kind) =>
+      this.audio.playSfx(kind === 'first' ? 'jump' : kind === 'double' ? 'doubleJump' : 'jumpPad'),
+    onLand: () => this.audio.playSfx('land'),
     onStumble: () => {
+      this.audio.playSfx('stumble');
       this.events.emit('player.stumble', { speed: this.run.speed });
       // 受击纸屑（仅表现）
       this.particles.burst(
@@ -147,19 +152,41 @@ export class App {
         this.player.z,
       );
     },
-    onDeath: (reason) => this.events.emit('player.death', { distance: this.player.z, reason }),
+    onShieldBreak: () => {
+      this.audio.playSfx('shieldBreak');
+      this.events.emit('player.shieldBreak', { distance: this.player.z });
+      // 护盾破碎纸屑（仅表现）
+      this.particles.burst(
+        'shield',
+        this.centerline(this.player.z) + this.currentX,
+        this.player.y + 1.0,
+        this.player.z,
+      );
+    },
+    onDeath: (reason) => {
+      this.audio.playSfx('hit');
+      this.events.emit('player.death', { distance: this.player.z, reason });
+    },
   });
   private readonly score = new ScoreManager();
   private readonly pickups = new PickupManager({
     onCollect: (pickup) => {
       if (pickup.kind === 'star') this.score.addStar();
+      else if (pickup.kind === 'gem') this.score.addGem();
+      else if (pickup.kind === 'shield') this.player.grantShield();
+      else if (pickup.kind === 'magnet') this.pickups.activateMagnet();
       else this.score.addCoin();
+      if (pickup.kind === 'coin') this.audio.playSfx('coin');
+      else if (pickup.kind === 'star') this.audio.playSfx('star');
+      else if (pickup.kind === 'gem') this.audio.playSfx('gem');
+      else if (pickup.kind === 'shield') this.audio.playSfx('shield');
+      else if (pickup.kind === 'magnet') this.audio.playSfx('magnet');
       this.events.emit('pickup.collected', {
         kind: pickup.kind,
         score: this.score.score,
         multiplier: this.score.multiplier,
       });
-      // 拾取纸屑（仅表现）：金币金色、星星青白
+      // 拾取纸屑（仅表现）：金币金色、星星青白、宝石紫、护盾蓝、磁铁玫红
       this.particles.burst(
         pickup.kind,
         this.centerline(pickup.z) + pickup.x,
@@ -169,8 +196,10 @@ export class App {
     },
   });
   private readonly projectiles = new ProjectileSpawner({
-    onSpawn: (projectile) =>
-      this.events.emit('projectile.spawned', { kind: projectile.kind, lane: projectile.lane }),
+    onSpawn: (projectile) => {
+      this.audio.playSfx('missileWarn');
+      this.events.emit('projectile.spawned', { kind: projectile.kind, lane: projectile.lane });
+    },
   });
   private readonly projectileView: ProjectileView;
   private readonly pickupView: PickupView;
@@ -185,7 +214,6 @@ export class App {
   /** 上一逻辑步是否在地面（落地瞬间触发灰尘纸屑） */
   private wasGrounded = true;
   private readonly loop: GameLoop;
-  private readonly debug: DebugPanel | null;
   private firstFrameRendered = false;
   /** 首帧后的启动：WebGL 首帧 → 隐藏加载页并进入主菜单 */
   private booted = false;
@@ -233,7 +261,15 @@ export class App {
   constructor(appRoot: HTMLElement, uiRoot: HTMLElement) {
     this.save = new SaveStore(browserStorage(), SAVE_KEY);
     this.appearanceId = this.save.data.appearance;
+    this.audio.setMasterVolume(this.save.data.settings.masterVolume);
     this.ui = new UIRoot(uiRoot, this.createActions());
+    // 菜单 / 设置按钮点击音（首次 pointerdown 已由 AudioManager 解锁）
+    uiRoot.addEventListener('click', (event) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('button') !== null) {
+        this.audio.playSfx('click');
+      }
+    });
     this.renderer = new Renderer(appRoot);
     this.scene = new GameScene();
     // 自适应画质：档位变化时由 App 调整太阳阴影贴图尺寸与更新节奏
@@ -277,10 +313,6 @@ export class App {
     this.renderer.onResize = (width, height) => {
       this.cameraRig.setAspect(width / height);
     };
-
-    this.debug = import.meta.env.DEV
-      ? new DebugPanel(uiRoot, () => this.collectDebugStats())
-      : null;
 
     this.loop = new GameLoop({
       fixedUpdate: (dt) => this.fixedUpdate(dt),
@@ -326,7 +358,14 @@ export class App {
   }
 
   private enterResults(): void {
-    const summary = this.results ?? { distance: 0, coins: 0, stars: 0, maxMultiplier: 1, score: 0 };
+    const summary = this.results ?? {
+      distance: 0,
+      coins: 0,
+      stars: 0,
+      gems: 0,
+      maxMultiplier: 1,
+      score: 0,
+    };
     this.ui.showResults({
       ...summary,
       bestScore: this.save.data.bestScore,
@@ -336,8 +375,38 @@ export class App {
     });
   }
 
+  /** 状态机变化时同步音乐 / 暂停（第二十五批） */
+  private syncAudioForState(to: AppState, from: AppState): void {
+    if (to === 'paused') {
+      this.audio.setPaused(true);
+      return;
+    }
+    if (to === 'boot') {
+      this.audio.setMusic('none');
+      return;
+    }
+    if (to === 'playing' || to === 'results') {
+      this.audio.setMusic('game');
+      this.audio.setPaused(false);
+      return;
+    }
+    if (to === 'menu') {
+      this.audio.setPaused(false);
+      this.audio.setMusic('menu');
+      return;
+    }
+    // 主菜单上的说明 / 设置覆盖页保持标题曲；暂停菜单打开的覆盖页保持暂停
+    if (to === 'howto' || to === 'settings') {
+      if (from !== 'paused') {
+        this.audio.setPaused(false);
+        this.audio.setMusic('menu');
+      }
+    }
+  }
+
   /** 状态机事件 → 界面显隐 + 循环启停 */
   private readonly onStateChange = (to: AppState, from: AppState): void => {
+    this.syncAudioForState(to, from);
     switch (to) {
       case 'menu':
         this.enterMenu();
@@ -424,6 +493,7 @@ export class App {
     const current = this.save.data.settings;
     const next = withSetting(current, key, value as never);
     this.save.update({ settings: next });
+    if (key === 'masterVolume') this.audio.setMasterVolume(next.masterVolume);
   }
 
   private resumeFromPause(): void {
@@ -524,6 +594,7 @@ export class App {
     if (switchTo !== null && !this.player.isDead) {
       this.dimension.beginSwitch(switchTo, this.lanes.x);
       if (switchTo === '2d') this.lanes.snapToCenter();
+      this.audio.playSfx('dimensionSwitch');
       this.events.emit('dimension.switch', { mode: switchTo });
     }
     this.dimension.update(dt);
@@ -612,6 +683,7 @@ export class App {
           topY: this.player.y + this.player.height,
         },
         this.dimension.mode,
+        dt,
       );
       this.score.advanceTo(this.player.z);
       this.maxMultiplierSeen = Math.max(this.maxMultiplierSeen, this.score.multiplier);
@@ -626,6 +698,7 @@ export class App {
         ? plan.mode
         : null;
     if (warning !== null && this.dimensionWarning === null) {
+      this.audio.playSfx('dimensionWarn');
       this.events.emit('dimension.warn', { mode: warning });
     }
     if (plan !== null) {
@@ -650,10 +723,12 @@ export class App {
     this.save.recordRun({ score: scored, distance, coins: this.score.coins });
     this.maxMultiplierSeen = Math.max(this.maxMultiplierSeen, this.score.multiplier);
     this.newRecord = scored > beforeBest || Math.floor(distance) > beforeDistance;
+    if (this.newRecord) this.audio.playSfx('record');
     this.results = {
       distance,
       coins: this.score.coins,
       stars: this.score.stars,
+      gems: this.score.gems,
       maxMultiplier: this.maxMultiplierSeen,
       score: this.score.score,
     };
@@ -686,11 +761,10 @@ export class App {
     );
   }
 
-  private render(alpha: number, frameDelta: number, logicSteps: number): void {
+  private render(alpha: number, frameDelta: number, _logicSteps: number): void {
     if (this.stateMachine.current === 'boot') {
       // 加载页：先渲染首帧证明 WebGL 可用，再进主菜单
       this.renderer.render(this.scene.scene, this.cameraRig.camera, frameDelta);
-      this.debug?.update(frameDelta, logicSteps, alpha);
       if (!this.firstFrameRendered) {
         this.firstFrameRendered = true;
         this.events.emit('app:ready', { timestampMs: performance.now() });
@@ -745,8 +819,11 @@ export class App {
         y,
         z,
         height: this.player.height,
-        groundY: this.world.groundHeightAt(x, z),
+        groundY: this.world.groundHeightAt(x, z, y),
         hurtFlashRemaining: this.player.hurtFlash,
+        shieldRemaining: this.player.shieldRemaining,
+        invulnerableRemaining: this.player.invulnerableRemaining,
+        magnetRemaining: this.pickups.magnetRemaining,
       },
       frameDelta,
     );
@@ -803,6 +880,9 @@ export class App {
           multiplier: this.score.multiplier,
           coins: this.score.coins,
           stars: this.score.stars,
+          gems: this.score.gems,
+          shieldRemaining: this.player.shieldRemaining,
+          magnetRemaining: this.pickups.magnetRemaining,
           secondsToSwitch:
             this.switchCountdownZ === null ? Infinity : (this.switchCountdownZ - z) / this.run.speed,
         },
@@ -820,7 +900,6 @@ export class App {
     this.damageFx = damp(this.damageFx, targetDamage, 16, frameDelta);
     this.renderer.setGradeState({ speed: this.speedFx, damage: this.damageFx });
     this.renderer.render(this.scene.scene, this.cameraRig.camera, frameDelta);
-    this.debug?.update(frameDelta, logicSteps, alpha);
   }
 
   /**
@@ -863,7 +942,10 @@ export class App {
     // S 是一次性动作：按下触发一次滑铲，松开重新允许下一次
     if (action === 'slide') {
       if (phase === 'press') {
-        if (state === 'playing' && !this.player.isDead) this.player.requestSlide();
+        if (state === 'playing' && !this.player.isDead) {
+          if (this.player.isGrounded && !this.player.isSliding) this.audio.playSfx('slide');
+          this.player.requestSlide();
+        }
       } else {
         this.player.releaseSlide();
       }
@@ -892,8 +974,8 @@ export class App {
     if ((action === 'laneLeft' || action === 'laneRight') && !this.dimension.laneInputEnabled) {
       return;
     }
-    if (action === 'laneLeft') this.lanes.moveLeft();
-    if (action === 'laneRight') this.lanes.moveRight();
+    if (action === 'laneLeft' && this.lanes.moveLeft()) this.audio.playSfx('lane');
+    if (action === 'laneRight' && this.lanes.moveRight()) this.audio.playSfx('lane');
   };
 
   private handleEscape(): void {
@@ -918,15 +1000,18 @@ export class App {
 
   /** 重置所有玩法系统并开始新一轮（从主菜单、重试、暂停重开都要走这里） */
   private beginRun(): void {
+    this.audio.playSfx('start');
+    // 每局换一个随机种子：轨道、高台、导弹时序与拾取物都不再每局一模一样
+    const seed = randomSeed();
     this.run.reset();
     this.lanes.reset();
     this.player.reset();
     this.score.reset();
-    this.pickups.reset();
-    this.projectiles.reset();
+    this.pickups.reset(seed);
+    this.projectiles.reset(seed);
     this.cameraRig.reset();
     this.dimension.reset();
-    this.spawner.reset(this.startDistance);
+    this.spawner.reset(this.startDistance, seed);
     this.theme.reset();
     // dev-only 起跑距离在重开时仍然生效，方便反复验证维度切换
     if (this.startDistance > 0) {
@@ -958,89 +1043,6 @@ export class App {
     this.ui.hideOverlays();
     this.ui.hud.element.hidden = false;
     this.loop.start();
-  }
-
-  private collectDebugStats(): DebugStats {
-    const stats = this.renderer.getStats();
-    const plan = this.spawner.upcomingSwitch;
-    const chunk = this.spawner.chunkAt(this.player.z);
-    const colliders = this.spawner.world;
-    const stage = this.difficulty.stageAt(this.player.z);
-    return {
-      drawCalls: stats.drawCalls,
-      triangles: stats.triangles,
-      distance: this.player.z,
-      speed: this.player.forwardSpeed,
-      worldDistance: this.run.z,
-      worldSpeed: this.run.speed,
-      lag: this.player.lead,
-      blocked: this.player.blockedBySolid,
-      lane: this.lanes.index,
-      x: this.currentX,
-      fov: this.cameraRig.fov,
-      orthoSize: this.cameraRig.orthoSize,
-      projectionBlend: this.cameraRig.projectionBlend,
-      cameraYaw: this.cameraRig.yawDeg,
-      cameraPitch: this.cameraRig.pitchDeg,
-      dimension: this.dimension.mode === '2d' ? '2D' : '3D',
-      dimensionBlend: this.view2d ? 1 : 0,
-      transitionPhase:
-        this.dimension.phase === 'rotate'
-          ? '转镜'
-          : this.dimension.phase === 'entrance'
-            ? '登场'
-            : '无',
-      entranceProgress: this.dimension.entranceProgress,
-      screenX: this.cameraRig.screenXOf(
-        this.centerline(this.player.z) + this.currentX,
-        this.player.y + this.player.height / 2,
-        this.player.z,
-      ),
-      nextDimensionDistance: plan?.distance,
-      nextDimensionMode: plan === null ? undefined : plan.mode === '2d' ? '2D' : '3D',
-      dimensionWarning: this.dimensionWarning !== null,
-      protection: this.dimension.isProtected,
-      score: this.score.score,
-      multiplier: this.score.multiplier,
-      coins: this.score.coins,
-      stars: this.score.stars,
-      projectiles: this.projectiles.activeCount,
-      projectileInfo: this.projectiles.slots
-        .filter((projectile) => projectile.active)
-        .map(
-          (projectile) =>
-            `${projectile.kind}@${projectile.lane} 距+${(projectile.z - this.player.z).toFixed(1)} 会合+${(projectile.meetZ - this.player.z).toFixed(1)}`,
-        )
-        .join('，'),
-      pickups: this.pickups.pickups.reduce(
-        (count, pickup) => count + (pickup.collected ? 0 : 1),
-        0,
-      ),
-      chunk: chunk?.definition.id,
-      theme: this.theme.label,
-      difficultyStage: stage.index,
-      densityCap: stage.maxGroups,
-      nextBreatherAt: this.difficulty.nextBreatherAt(this.player.z),
-      colliders: colliders.solids.length + colliders.hazards.length,
-      playerState: this.player.stateLabel,
-      playerY: this.player.y,
-      playerHeight: this.player.height,
-      verticalSpeed: this.player.verticalSpeed,
-      grounded: this.player.isGrounded,
-      stumblePhase: this.run.stumblePhase,
-      appState: this.stateMachine.current,
-      appearance: this.playerView.currentAppearance,
-      quality: `${this.renderer.qualityPreset.tier} | 像素比 ${this.renderer.qualityPreset.pixelRatioCap}`,
-    };
-  }
-
-  /** 供后续阶段读取配置与事件总线的入口 */
-  get config(): typeof CONFIG {
-    return CONFIG;
-  }
-
-  get eventBus(): GameEventBus {
-    return this.events;
   }
 
   /** dev-only 冒烟辅助（发布构建里不存在）：直接触发一次坠落失败，让界面走完整结算流程 */

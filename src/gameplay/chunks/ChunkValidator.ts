@@ -155,6 +155,8 @@ function isRoutePassable(obstacles: readonly ChunkObstacleDef[]): boolean {
     const near = obstacle.z - half;
     const far = obstacle.z + half;
     const action = obstaclePassAction(obstacle);
+    // 不需要动作的障碍（高台：可从下方直接跑过，也可二段跳落上去）不参与净距配对
+    if (action === 'none') continue;
 
     if (previousAction === 'jump' || previousAction === 'slide') {
       const required =
@@ -298,14 +300,16 @@ function parseObstacles(
     }
 
     const depth = entry.depth;
+    // 高台是长条平台（14–18m），不受普通障碍 12m 厚度上限约束；范围由 HighPlatform.parseParams 校验
+    const maxDepth =
+      type === 'high_platform'
+        ? CONFIG.obstacle.highPlatform.maxLength
+        : CONFIG.chunk.maxObstacleDepth;
     if (
       depth !== undefined &&
-      (typeof depth !== 'number' ||
-        !Number.isFinite(depth) ||
-        depth <= 0 ||
-        depth > CONFIG.chunk.maxObstacleDepth)
+      (typeof depth !== 'number' || !Number.isFinite(depth) || depth <= 0 || depth > maxDepth)
     ) {
-      errors.push(`${field}.depth 必须是 0–${CONFIG.chunk.maxObstacleDepth} 的正数`);
+      errors.push(`${field}.depth 必须是 0–${maxDepth} 的正数`);
       continue;
     }
 

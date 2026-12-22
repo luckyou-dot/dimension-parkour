@@ -20,6 +20,8 @@ const STAGES = CONFIG.difficulty.stages;
  *   完整 chunk 是最难的变体，只校验 / 求解一次，子集自动合法（删障碍不会产生新的必死组合）。
  * - **密度上限**：任意 `densityWindow`（100m）内障碍数不超过当前阶段上限，2500m 后封顶；
  *   超限时按「stage 标签由高到低」兜底剔除，也就是先去掉本阶段新增的障碍，核心阶梯不动。
+ * - **高台不计入密度**：`high_platform` 是可选地形（可从下方直接跑过 / 二段跳上去小跑），
+ *   不占难度名额、永不被抽稀，只按 `stage` 门楣放出（缺省 0）。
  *
  * 无状态：所有查询都是距离的纯函数；抽稀结果只取决于生成顺序（与玩家推进节奏无关，可重放）。
  */
@@ -81,10 +83,14 @@ export class DifficultyDirector {
         z: startZ + obstacle.z,
         stage: obstacle.stage ?? 0,
       }))
+      .filter((candidate) => candidate.obstacle.type !== 'high_platform')
       .filter((candidate) => candidate.stage <= stage)
       .sort((a, b) => a.stage - b.stage || a.z - b.z || a.index - b.index);
 
-    const kept: boolean[] = definition.obstacles.map(() => false);
+    // 高台是可选地形：不参与密度配对、不会被抽稀，只按阶段门楣放出
+    const kept: boolean[] = definition.obstacles.map(
+      (obstacle) => obstacle.type === 'high_platform' && (obstacle.stage ?? 0) <= stage,
+    );
     for (const candidate of candidates) {
       history.push(candidate.z);
       if (this.withinDensity(history)) {

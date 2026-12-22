@@ -2,6 +2,7 @@ import type { ChunkObstacleDef, ObstacleKind } from '../ChunkTypes';
 import { Crumble } from './Crumble';
 import { Gap } from './Gap';
 import { Guardrail } from './Guardrail';
+import { HighPlatform } from './HighPlatform';
 import { IronFrame } from './IronFrame';
 import { JumpPad } from './JumpPad';
 import { LaserGate } from './LaserGate';
@@ -27,6 +28,7 @@ export const OBSTACLE_REGISTRY: Readonly<Record<ObstacleKind, ObstacleDefinition
   phase_wall: PhaseWall,
   jump_pad: JumpPad,
   moving_block: MovingBlock,
+  high_platform: HighPlatform,
 };
 
 /** 创建运行时实例；z 为世界 z（障碍中心） */

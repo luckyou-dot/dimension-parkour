@@ -25,6 +25,11 @@ export interface CollisionSink {
    * 缺省时调用方退回 pushLethal；ChunkWorld 单独收集到 projectileHazards。
    */
   pushProjectileLethal?(box: Aabb, obstacleId: number): void;
+  /**
+   * 追加高台顶面支撑盒（仅高台障碍使用）：`box` 的 maxY 即可站立高度、XZ 投影为可站立区域。
+   * 收集器按当前维度做 2D 投影后保存，供地面查询按脚底高度取多层支撑面。
+   */
+  pushPlatformTop?(box: Aabb, obstacleId: number): void;
 }
 
 /** 与 chunk 无关的碰撞源（飞行物）：ChunkWorld 每步重建时与 chunk 障碍一并收集 */
@@ -55,8 +60,8 @@ export interface ObstacleRuntime {
   isGroundMissing(z: number): boolean;
 }
 
-/** 通过障碍所需的动作：决定同一路线上连续障碍之间需要的净距 */
-export type PassAction = 'jump' | 'slide' | 'pad';
+/** 通过障碍所需的动作：决定同一路线上连续障碍之间需要的净距；`none` = 不需要动作（如高台可从下方跑过） */
+export type PassAction = 'jump' | 'slide' | 'pad' | 'none';
 
 /** 类型专属字段名（chunk JSON 里除 type / lane / z / depth 之外的键） */
 export type ObstacleParamKey =

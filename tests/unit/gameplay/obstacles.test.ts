@@ -135,6 +135,7 @@ describe('类型表：每类障碍的 2D / 3D 解法', () => {
         name: '悬空移动块 moving_block high',
         obstacle: { type: 'moving_block', lane: 1, variant: 'high' },
       },
+      { name: '高台 high_platform', obstacle: { type: 'high_platform', lane: 1, z: 15, depth: 16 } },
     ];
 
   for (const row of rows) {

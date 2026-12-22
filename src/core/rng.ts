@@ -30,3 +30,8 @@ export function randomPick<T>(rng: Rng, items: readonly T[]): T {
   }
   return item;
 }
+
+/** 随机 32 位种子（每局新开时使用；测试与复现仍可显式传入固定种子） */
+export function randomSeed(): number {
+  return (Math.random() * 0x100000000) >>> 0;
+}

@@ -6,7 +6,6 @@ import {
   QualityGovernor,
   pickInitialTier,
   type QualityPreset,
-  type QualityTier,
 } from './QualityGovernor';
 
 /**
@@ -23,11 +22,6 @@ function parseFxMode(): FxMode {
     return raw;
   }
   return 'auto';
-}
-
-export interface RenderStats {
-  drawCalls: number;
-  triangles: number;
 }
 
 /** 泛光强度（加在纸雕调色之前，线性 HDR 空间）：2026-12-19 画风升级稍提高，让阳光与暖色灯笼更有光感 */
@@ -173,7 +167,7 @@ export class Renderer {
   /** 画质档位变化回调（App 据此调整阴影贴图尺寸 / 更新节奏） */
   public onQualityChange: ((preset: QualityPreset) => void) | null = null;
 
-  /** 当前 GPU 渲染器字符串（调试面板用；可能为空） */
+  /** 当前 GPU 渲染器字符串（初始画质档位判定用；可能为空） */
   public readonly gpuName: string;
 
   private width = 1;
@@ -214,8 +208,6 @@ export class Renderer {
     this.webgl.outputColorSpace = THREE.SRGBColorSpace;
     // 2D 切片裁剪改用材质级 localClipping：只裁赛道装饰 / 障碍
     this.webgl.localClippingEnabled = true;
-    // 后期链有多个 pass：手动 reset，让 F1 的绘制调用 / 三角面统计累计整帧
-    this.webgl.info.autoReset = false;
 
     this.gpuName = this.detectGpuRenderer();
     this.fxMode = parseFxMode();
@@ -239,11 +231,6 @@ export class Renderer {
 
   get aspect(): number {
     return this.width / this.height;
-  }
-
-  /** 当前画质档位 */
-  get quality(): QualityTier {
-    return this.currentPreset.tier;
   }
 
   /** 当前生效的画质预设（含 dev-only 覆盖） */
@@ -425,7 +412,6 @@ export class Renderer {
   render(scene: THREE.Scene, camera: THREE.Camera, frameDelta = 0): void {
     this.updateQuality(frameDelta);
     const preset = this.currentPreset;
-    this.webgl.info.reset();
 
     if (!preset.post) {
       this.webgl.setRenderTarget(null);
@@ -482,11 +468,6 @@ export class Renderer {
     quad.material = composite;
     this.webgl.setRenderTarget(null);
     quad.render(this.webgl);
-  }
-
-  getStats(): RenderStats {
-    const { calls, triangles } = this.webgl.info.render;
-    return { drawCalls: calls, triangles };
   }
 
   /** 每帧由 App 设置的分级动态参数：速度感 0..1 / 受击 0..1（会钳制，不影响玩法） */

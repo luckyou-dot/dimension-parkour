@@ -60,6 +60,11 @@ export class Input {
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    // 第三十批：F1 完全屏蔽（不触发任何游戏功能，也阻止浏览器弹出帮助窗口）
+    if (event.key === 'F1' || event.code === 'F1') {
+      event.preventDefault();
+      return;
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     const action = KEY_BINDINGS[event.code];
     if (action === undefined) return;

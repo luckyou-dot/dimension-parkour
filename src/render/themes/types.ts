@@ -51,7 +51,7 @@ export interface BackdropLayer {
 
 export interface ThemeDefinition {
   readonly id: ThemeId;
-  /** 调试面板显示用的中文名 */
+  /** 主题中文显示名 */
   readonly label: string;
   readonly palette: ThemePalette;
   readonly roadside: readonly RoadsideElement[];

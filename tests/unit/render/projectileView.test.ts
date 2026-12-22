@@ -308,23 +308,32 @@ describe('飞行物外观', () => {
 });
 
 describe('拾取物外观', () => {
-  it('实例数量 = 未收集的金币 / 星星数；收集后不再绘制', () => {
+  it('实例数量 = 未收集的金币 / 星星 / 宝石 / 护盾 / 磁铁数；收集后不再绘制', () => {
     const scene = new THREE.Scene();
     const view = new PickupView(scene, []);
     const pickups = [
       { id: 0, kind: 'coin' as const, x: 0, y: 0.9, z: 5, chunkIndex: 0, collected: false },
       { id: 1, kind: 'coin' as const, x: 2.5, y: 0.9, z: 7, chunkIndex: 0, collected: false },
       { id: 2, kind: 'star' as const, x: 0, y: 2.2, z: 20, chunkIndex: 0, collected: false },
+      { id: 3, kind: 'gem' as const, x: 0, y: 4.3, z: 22, chunkIndex: 0, collected: false },
+      { id: 4, kind: 'shield' as const, x: 0, y: 0.9, z: 24, chunkIndex: 0, collected: false },
+      { id: 5, kind: 'magnet' as const, x: 0, y: 0.9, z: 26, chunkIndex: 0, collected: false },
     ];
     view.update(pickups, () => 0, 0);
-    const [coins, stars] = scene.children as THREE.InstancedMesh[];
+    const [coins, stars, gems, shields, magnets] = scene.children as THREE.InstancedMesh[];
     expect(coins?.count).toBe(2);
     expect(stars?.count).toBe(1);
+    expect(gems?.count).toBe(1);
+    expect(shields?.count).toBe(1);
+    expect(magnets?.count).toBe(1);
 
     const second = pickups[1];
     if (second !== undefined) second.collected = true;
     view.update(pickups, () => 0, 0);
     expect(coins?.count).toBe(1);
     expect(stars?.count).toBe(1);
+    expect(gems?.count).toBe(1);
+    expect(shields?.count).toBe(1);
+    expect(magnets?.count).toBe(1);
   });
 });

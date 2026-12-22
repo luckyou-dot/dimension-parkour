@@ -54,10 +54,6 @@ export class GameLoop {
 
   constructor(private readonly handlers: LoopHandlers) {}
 
-  get running(): boolean {
-    return this.rafId !== null;
-  }
-
   start(): void {
     if (this.rafId !== null) return;
     this.lastTimestampMs = null;

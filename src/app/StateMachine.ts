@@ -51,14 +51,6 @@ export class StateMachine {
     return this.state === 'playing';
   }
 
-  get isPaused(): boolean {
-    return this.state === 'paused';
-  }
-
-  get isResults(): boolean {
-    return this.state === 'results';
-  }
-
   /** 覆盖页返回时要回到的状态（设置 / 说明页的「返回」按钮） */
   get overlayOrigin(): OverlayOrigin {
     return this._overlayOrigin;

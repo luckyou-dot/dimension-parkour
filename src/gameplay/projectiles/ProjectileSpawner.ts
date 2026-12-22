@@ -128,10 +128,13 @@ export class ProjectileSpawner {
   private cooldown: number = CONFIG.projectiles.intervalMin;
   private serial = 0;
 
+  private seed: number;
+
   constructor(
     private readonly callbacks: ProjectileSpawnerCallbacks = {},
-    private readonly seed: number = DEFAULT_SEED,
+    seed: number = DEFAULT_SEED,
   ) {
+    this.seed = seed;
     this.rng = createRng(seed);
     this.slots = Array.from({ length: CONFIG.projectiles.poolSize }, () => idleProjectile());
   }
@@ -140,7 +143,9 @@ export class ProjectileSpawner {
     return this.slots.reduce((count, projectile) => count + (projectile.active ? 1 : 0), 0);
   }
 
-  reset(): void {
+  /** 重新开始：传入新 seed 可换一套导弹时序，否则按当前种子重放 */
+  reset(seed = this.seed): void {
+    this.seed = seed;
     this.rng = createRng(this.seed);
     this.cooldown = CONFIG.projectiles.intervalMin;
     this.serial = 0;

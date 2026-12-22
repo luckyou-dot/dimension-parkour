@@ -18,17 +18,17 @@ import {
 } from '../jumpMetrics';
 import { CENTER_LANE, laneCenterAt } from '../LaneSystem';
 
-export type PickupKind = 'coin' | 'star';
+export type PickupKind = 'coin' | 'star' | 'gem' | 'shield' | 'magnet';
 
 export interface Pickup {
   readonly id: number;
   readonly kind: PickupKind;
-  /** 相对中心线的车道偏移 */
-  readonly x: number;
+  /** 相对中心线的车道偏移（磁铁吸附时会移动，故非只读） */
+  x: number;
   /** 中心高度（m） */
-  readonly y: number;
+  y: number;
   /** 世界 z */
-  readonly z: number;
+  z: number;
   /** 所属 chunk 的生成序号 */
   readonly chunkIndex: number;
   collected: boolean;
@@ -154,11 +154,18 @@ function lanesReachedBy(x: number): number[] {
  * 最多 `maxSimultaneousLanes` 条车道有拾取物；一条弧线 / 引导线 / 直线里只要有一枚会撞上就整组不要，
  * 按「全宽障碍的引导 → 占道障碍的引导 → 地面直线」的优先级取舍。
  */
-export function generatePickups(chunk: ChunkRuntime): Pickup[] {
+export function generatePickups(
+  chunk: ChunkRuntime,
+  options: { readonly forceSpecial?: boolean; readonly seed?: number } = {},
+): Pickup[] {
   const { lineHeight, slideLineHeight, lineSpacing, lineCount, minSpacing, lineMargin } =
     CONFIG.pickups;
   const is2d = chunk.definition.dimension === '2d';
-  const rng: Rng = createRng(0x9e3779b9 ^ (chunk.index * 7919 + 17));
+  // 每局种子混入 chunk 序号：同一局内可复现，不同开局布局不同（默认 seed=0 保持单测的旧序列）
+  const runSeed = options.seed ?? 0;
+  const rng: Rng = createRng(
+    (0x9e3779b9 ^ (chunk.index * 7919 + 17) ^ Math.imul(runSeed, 0x9e3779b1)) >>> 0,
+  );
   const obstacles = [...chunk.obstacles].sort((a, b) => a.z - b.z);
   const groups: PickupGroup[] = [];
 
@@ -187,7 +194,15 @@ export function generatePickups(chunk: ChunkRuntime): Pickup[] {
       group.push(make(kind, x, y, z));
     };
 
-    if (action === 'pad') {
+    if (obstacle.kind === 'high_platform') {
+      // 高台：沿台面排一列金币（站在台上才吃得到），引导玩家跳上去小跑一段
+      const top = CONFIG.obstacle.highPlatform.topY;
+      const count = Math.max(3, Math.floor((obstacle.depth - 2.4) / lineSpacing) + 1);
+      const span = (count - 1) * lineSpacing;
+      for (let i = 0; i < count; i += 1) {
+        add('coin', laneX, top + lineHeight, obstacle.z - span / 2 + i * lineSpacing);
+      }
+    } else if (action === 'pad') {
       // 弹跳板：沿弹射抛物线（4m 高、约 11.4m）排金币，最高点放星星
       const speed = jumpPadLaunchSpeed();
       const airtime = jumpAirtime(speed);
@@ -321,7 +336,170 @@ export function generatePickups(chunk: ChunkRuntime): Pickup[] {
     if (!crowded) kept.push(...accepted);
   }
 
+  // 稀有道具（第二十五批）：独立出现，不与金币 / 星星混在一起。
+  // 第二十九批修复：3D 若三条车道都有金币也常常找不到「空车道」导致 3D 几乎见不到道具；
+  // 改为选一条车道作为专属道具车道——清空该车道本 chunk 的其它拾取物，再把道具单独放在这条车道上。
+  const specialKind = rollSpecialPickup(rng, options.forceSpecial === true);
+  if (specialKind !== null) {
+    const placed = placeSpecialPickup({
+      chunk,
+      is2d,
+      obstacles,
+      collectorBoxes: collector.boxes,
+      kept,
+      kind: specialKind,
+      make,
+    });
+    if (placed !== null) {
+      if (!is2d) {
+        const laneX = laneCenterAt(placed.lane);
+        for (let i = kept.length - 1; i >= 0; i -= 1) {
+          const existing = kept[i];
+          if (existing !== undefined && Math.abs(existing.x - laneX) < 1) kept.splice(i, 1);
+        }
+      }
+      kept.push(placed.pickup);
+    }
+  }
+
   return kept.map((pickup, i) => ({ ...pickup, id: chunk.index * PICKUP_ID_STRIDE + i }));
+}
+
+/** 稀有道具寻找独立位置所需的输入 */
+interface SpecialPlacementInput {
+  readonly chunk: ChunkRuntime;
+  readonly is2d: boolean;
+  readonly obstacles: readonly ObstacleRuntime[];
+  readonly collectorBoxes: readonly Aabb[];
+  readonly kept: readonly Candidate[];
+  readonly kind: PickupKind;
+  readonly make: (kind: PickupKind, x: number, y: number, z: number) => Candidate;
+}
+
+interface SpecialPlacement {
+  readonly pickup: Candidate;
+  readonly lane: number;
+}
+
+/**
+ * 为稀有道具寻找一个「单独出现」的位置：
+ * - 3D：选一条专属车道（优先拾取物最少 / 空车道；避开有高台的车道以免清掉台面金币），
+ *   该车道上的其它拾取物稍后会被清空，道具独占整条车道；2D：只有中道，放在距其它拾取物 ≥ `specialIsolation` 的位置；
+ * - 位置必须在 chunk 范围内、不撞障碍碰撞盒、不落在该车道的障碍占位 / 断崖 / 崩塌平台 / 高台上方；
+ * - 与其它车道拾取物保持 `specialOtherLaneGap` 的 z 间距，并满足 3D 同一位置最多 `maxSimultaneousLanes` 条车道有拾取物；
+ * - 在选定车道的所有合法位置中选「与最近拾取物距离最大」的一个。
+ */
+function placeSpecialPickup(input: SpecialPlacementInput): SpecialPlacement | null {
+  const { chunk, is2d, obstacles, collectorBoxes, kept, kind, make } = input;
+  const { specialHeight, specialIsolation, specialOtherLaneGap, maxSimultaneousLanes, laneWindow } =
+    CONFIG.pickups;
+  const laneCount = CONFIG.world.laneCenters.length;
+  const lanes: number[] = is2d ? [CENTER_LANE] : [];
+  if (!is2d) {
+    for (let lane = 0; lane < laneCount; lane += 1) lanes.push(lane);
+    // 避开高台所在车道（该车道有台面金币奖励，不清空它）
+    const platformLanes = new Set<number>();
+    for (const obstacle of obstacles) {
+      if (obstacle.kind !== 'high_platform') continue;
+      for (let lane = 0; lane < laneCount; lane += 1) {
+        if (occupies(obstacle, lane, false)) platformLanes.add(lane);
+      }
+    }
+    const withoutPlatform = lanes.filter((lane) => !platformLanes.has(lane));
+    if (withoutPlatform.length > 0) {
+      lanes.length = 0;
+      lanes.push(...withoutPlatform);
+    }
+    // 优先选空车道 / 拾取物最少的车道（尽量少清掉原有金币）；并列时偏好中道，玩家更容易看到并吃到
+    const centerLane = Math.floor(laneCount / 2);
+    const laneLoad = (lane: number): number => {
+      const x = laneCenterAt(lane);
+      return kept.filter((pickup) => Math.abs(pickup.x - x) < 1).length;
+    };
+    lanes.sort((a, b) => {
+      const diff = laneLoad(a) - laneLoad(b);
+      if (diff !== 0) return diff;
+      if (a === centerLane && b !== centerLane) return -1;
+      if (b === centerLane && a !== centerLane) return 1;
+      return a - b;
+    });
+  }
+
+  const minZ = chunk.startZ + CHUNK_EDGE_MARGIN + 0.5;
+  const maxZ = chunk.endZ - CHUNK_EDGE_MARGIN - 0.5;
+  for (const lane of lanes) {
+    const x = laneCenterAt(lane);
+    // 3D 专属车道上的其它拾取物会被清空；2D 单中道全部保留并做同车道间隔约束
+    const others = is2d ? kept : kept.filter((pickup) => Math.abs(pickup.x - x) >= 1);
+    let best: Candidate | null = null;
+    let bestScore = -Infinity;
+    for (let z = minZ; z <= maxZ + 1e-9; z += 0.5) {
+      const candidate = make(kind, x, specialHeight, z);
+      const box = pickupCollisionBox(candidate);
+      if (collectorBoxes.some((obstacleBox) => boxesOverlap(box, obstacleBox))) continue;
+
+      // 同车道障碍占位（含断崖 / 崩塌平台 / 高台 / 弹跳板飞行区）附近不放
+      let blocked = false;
+      for (const obstacle of obstacles) {
+        if (!occupies(obstacle, lane, is2d)) continue;
+        const near = obstacle.start - 0.8;
+        const far = groundBlockedUntil(obstacle) + 0.8;
+        if (z > near && z < far) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      // 与已有拾取物保持独立间距
+      let ok = true;
+      let nearest = Infinity;
+      for (const other of others) {
+        const dz = Math.abs(other.z - z);
+        if (is2d) {
+          if (dz < specialIsolation - 1e-6) {
+            ok = false;
+            break;
+          }
+        } else if (dz < specialOtherLaneGap - 1e-6) {
+          ok = false;
+          break;
+        }
+        nearest = Math.min(nearest, Math.hypot(other.x - x, other.y - specialHeight, dz));
+      }
+      if (!ok) continue;
+
+      // 3D 三车道限制：同一位置（laneWindow 内）最多 maxSimultaneousLanes 条车道有拾取物
+      if (!is2d) {
+        const lanesNear = new Set<number>(lanesReachedBy(x));
+        for (const other of others) {
+          if (Math.abs(other.z - z) > laneWindow) continue;
+          for (const otherLane of lanesReachedBy(other.x)) lanesNear.add(otherLane);
+        }
+        if (lanesNear.size > maxSimultaneousLanes) continue;
+      }
+
+      if (nearest > bestScore) {
+        bestScore = nearest;
+        best = candidate;
+      }
+    }
+    if (best !== null) return { pickup: best, lane };
+  }
+  return null;
+}
+
+/** 拾取物碰撞盒（与收集 / 过滤口径一致） */
+function pickupCollisionBox(pickup: Candidate): Aabb {
+  const { halfWidth, halfHeight } = CONFIG.pickups;
+  return createAabb(
+    pickup.x,
+    pickup.z,
+    halfWidth * 2,
+    halfHeight * 2,
+    halfWidth * 2,
+    pickup.y - halfHeight,
+  );
 }
 
 /**
@@ -333,12 +511,34 @@ export class PickupManager {
   private list: readonly Pickup[] = [];
   /** 上次同步时的 chunk 集合版本（App 每个逻辑步都会调 sync；版本未变则直接跳过，避免逐帧分配） */
   private syncedRevision: number | null = null;
+  /** 磁铁剩余时间（s）；> 0 时吸附半径内的拾取物飞向玩家 */
+  private magnetRemainingTime = 0;
+  /** 本局是否已经在 3D chunk 放出过稀有道具（保证首个 3D segment 就能见到道具） */
+  private first3dSpecialDone = false;
+  /** 连续多少个 3D chunk 没有出稀有道具（达到阈值强制投放，避免长时间看不到 3D 道具） */
+  private chunks3dWithoutSpecial = 0;
+  /** 本局随机种子：混入拾取物生成，避免每局道具 / 稀有道具种类与位置都一模一样 */
+  private runSeed = 0;
 
   constructor(private readonly callbacks: PickupCallbacks = {}) {}
 
   /** 当前激活 chunk 的全部拾取物（含已收集的；表现层据此绘制） */
   get pickups(): readonly Pickup[] {
     return this.list;
+  }
+
+  /** 磁铁剩余时间（s）；0 表示未激活 */
+  get magnetRemaining(): number {
+    return this.magnetRemainingTime;
+  }
+
+  get isMagnetActive(): boolean {
+    return this.magnetRemainingTime > 0;
+  }
+
+  /** 拾取磁铁：刷新持续时间（重复拾取取较长剩余） */
+  activateMagnet(duration: number = CONFIG.powerUps.magnetDuration): void {
+    this.magnetRemainingTime = Math.max(this.magnetRemainingTime, duration);
   }
 
   /**
@@ -353,7 +553,23 @@ export class PickupManager {
     const alive = new Set<number>();
     for (const chunk of chunks) {
       alive.add(chunk.index);
-      if (!this.byChunk.has(chunk.index)) this.byChunk.set(chunk.index, generatePickups(chunk));
+      if (this.byChunk.has(chunk.index)) continue;
+      const is3d = chunk.definition.dimension === '3d';
+      // 第二十九批：3D 道具保底——第一个 3D chunk 必出；之后连续 3 个 3D chunk 没出则下一个强制出
+      const forceSpecial = is3d && (!this.first3dSpecialDone || this.chunks3dWithoutSpecial >= 3);
+      const generated = generatePickups(chunk, { forceSpecial, seed: this.runSeed });
+      this.byChunk.set(chunk.index, generated);
+      if (is3d) {
+        const hasSpecial = generated.some(
+          (pickup) => pickup.kind === 'gem' || pickup.kind === 'shield' || pickup.kind === 'magnet',
+        );
+        if (hasSpecial) {
+          this.first3dSpecialDone = true;
+          this.chunks3dWithoutSpecial = 0;
+        } else if (this.first3dSpecialDone) {
+          this.chunks3dWithoutSpecial += 1;
+        }
+      }
     }
     for (const index of [...this.byChunk.keys()]) {
       if (!alive.has(index)) this.byChunk.delete(index);
@@ -361,8 +577,17 @@ export class PickupManager {
     this.list = chunks.flatMap((chunk) => this.byChunk.get(chunk.index) ?? []);
   }
 
-  /** 收集判定：玩家胶囊与拾取盒相交即收集 */
-  update(capsule: CapsuleBounds, mode: DimensionMode): void {
+  /**
+   * 收集判定：玩家胶囊与拾取盒相交即收集。
+   * 传入 `dt`（s）时同时推进磁铁倒计时并按半径吸附附近的拾取物；
+   * 旧调用方不传 `dt` 时只做基础收集，行为与之前一致。
+   */
+  update(capsule: CapsuleBounds, mode: DimensionMode, dt = 0): void {
+    const step = Math.max(dt, 0);
+    if (step > 0) {
+      this.magnetRemainingTime = Math.max(0, this.magnetRemainingTime - step);
+      if (this.magnetRemainingTime > 0) this.attract(capsule, mode, step);
+    }
     const reach = CONFIG.player.radius + CONFIG.pickups.halfWidth;
     for (const pickup of this.list) {
       if (pickup.collected) continue;
@@ -374,9 +599,47 @@ export class PickupManager {
     }
   }
 
-  reset(): void {
+  /** 磁铁吸附：半径内的未收集拾取物以固定速度飞向玩家胶囊中心（2D 投影到中道） */
+  private attract(capsule: CapsuleBounds, mode: DimensionMode, dt: number): void {
+    const { magnetRadius, magnetPullSpeed } = CONFIG.powerUps;
+    const targetX = mode === '2d' ? 0 : capsule.x;
+    const targetY = (capsule.bottomY + capsule.topY) / 2;
+    const targetZ = capsule.z;
+    for (const pickup of this.list) {
+      if (pickup.collected) continue;
+      // 第二十五批：磁铁只吸金币与星星，宝石 / 护盾 / 磁铁等道具不会被吸走
+      if (pickup.kind !== 'coin' && pickup.kind !== 'star') continue;
+      const dx = pickup.x - targetX;
+      const dy = pickup.y - targetY;
+      const dz = pickup.z - targetZ;
+      const distance = Math.hypot(dx, dy, dz);
+      if (distance > magnetRadius || distance <= 1e-6) continue;
+      const move = Math.min(distance, magnetPullSpeed * dt);
+      pickup.x -= (dx / distance) * move;
+      pickup.y -= (dy / distance) * move;
+      pickup.z -= (dz / distance) * move;
+    }
+  }
+
+  reset(seed = 0): void {
+    this.runSeed = seed;
     this.byChunk.clear();
     this.list = [];
     this.syncedRevision = null;
+    this.magnetRemainingTime = 0;
+    this.first3dSpecialDone = false;
+    this.chunks3dWithoutSpecial = 0;
   }
+}
+
+/** 稀有道具抽取：force 为 true 时跳过概率判定（保底）；否则先按 specialChance 掷一次 */
+function rollSpecialPickup(rng: Rng, force = false): PickupKind | null {
+  const { specialChance, specialWeights } = CONFIG.pickups;
+  if (!force && rng() >= specialChance) return null;
+  const { gem, shield, magnet } = specialWeights;
+  const total = gem + shield + magnet;
+  const roll = rng() * total;
+  if (roll < gem) return 'gem';
+  if (roll < gem + shield) return 'shield';
+  return 'magnet';
 }

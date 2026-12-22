@@ -15,6 +15,12 @@ export interface PlayerViewState {
   readonly groundY: number | null;
   /** 受击闪红剩余时间（s）；仅表现，不是无敌 */
   readonly hurtFlashRemaining: number;
+  /** 护盾状态（第二十四批；第三十批改为常驻无时限）：有护盾时为 Infinity，> 0 显示棱晶护盾 */
+  readonly shieldRemaining?: number;
+  /** 护盾破碎后的短暂无敌剩余时间（s）：护盾残影闪烁 */
+  readonly invulnerableRemaining?: number;
+  /** 磁铁剩余时间（s，第二十四批）；> 0 时显示吸附磁场环 */
+  readonly magnetRemaining?: number;
 }
 
 type MaterialRole = 'primary' | 'secondary' | 'core' | 'wing' | 'other';
@@ -361,6 +367,16 @@ const SLIDE_DUST_BURST = 7;
 const SLIDE_STREAK_LENGTH = 2.1;
 const SLIDE_STREAK_Y = 0.036;
 
+interface MagnetRing {
+  readonly pivot: THREE.Group;
+  readonly material: THREE.MeshBasicMaterial;
+  readonly spin: number;
+  readonly baseX: number;
+  readonly baseZ: number;
+  readonly baseOpacity: number;
+  readonly phase: number;
+}
+
 interface SlideDustParticle {
   readonly mesh: THREE.Mesh;
   readonly material: THREE.MeshBasicMaterial;
@@ -419,6 +435,18 @@ export class PlayerView {
   private readonly shockMaterial: THREE.MeshBasicMaterial;
   private shockTime = SHOCK_TIME;
   private readonly shockOrigin = new THREE.Vector3();
+  /** 护盾 / 磁铁表现（第二十四批；磁铁特效第二十五批优化）：棱晶护盾球 + 线框、多环磁场 + 螺旋晶片 + 柔光 */
+  private readonly shieldBubble: THREE.Mesh;
+  private readonly shieldBubbleMaterial: THREE.MeshBasicMaterial;
+  private readonly shieldWire: THREE.LineSegments;
+  private readonly shieldWireMaterial: THREE.LineBasicMaterial;
+  private readonly magnetField = new THREE.Group();
+  private readonly magnetRings: MagnetRing[] = [];
+  private readonly magnetGlow: THREE.Sprite;
+  private readonly magnetGlowMaterial: THREE.SpriteMaterial;
+  private readonly magnetSparks: THREE.InstancedMesh;
+  private readonly magnetSparkDummy = new THREE.Object3D();
+  private readonly magnetSparkCount = 24;
   /** 滑铲贴地速度光带（贴地、向后拖）与纸屑尾尘粒子池 */
   private readonly slideStreak: THREE.Mesh;
   private readonly slideStreakMaterial: THREE.MeshBasicMaterial;
@@ -514,6 +542,109 @@ export class PlayerView {
     );
     this.groundRing.renderOrder = 2;
     scene.add(this.groundRing);
+
+    // 棱晶护盾（第二十四批）：半透明折面球体 + 线框，护盾生效时包住角色；破碎后的无敌期闪烁残影
+    const shieldGeometry = new THREE.IcosahedronGeometry(1.04, 1);
+    this.shieldBubbleMaterial = new THREE.MeshBasicMaterial({
+      color: 0x8fe4ff,
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.shieldBubble = new THREE.Mesh(shieldGeometry, this.shieldBubbleMaterial);
+    this.shieldBubble.renderOrder = 2;
+    this.shieldBubble.visible = false;
+    scene.add(this.shieldBubble);
+    this.shieldWireMaterial = new THREE.LineBasicMaterial({
+      color: 0xd8f7ff,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.shieldWire = new THREE.LineSegments(
+      new THREE.WireframeGeometry(shieldGeometry),
+      this.shieldWireMaterial,
+    );
+    this.shieldWire.renderOrder = 2;
+    this.shieldWire.visible = false;
+    scene.add(this.shieldWire);
+
+    // 磁铁磁场（第二十五批优化）：地面脉冲环 + 两个倾斜陀螺环 + 螺旋向心晶片 + 柔光晕
+    this.magnetField.name = 'magnet-field';
+    this.magnetField.visible = false;
+    scene.add(this.magnetField);
+    const addMagnetRing = (
+      radius: number,
+      tube: number,
+      color: number,
+      opacity: number,
+      baseX: number,
+      baseZ: number,
+      spin: number,
+      y: number,
+      phase: number,
+    ): void => {
+      const material = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 6, 44), material);
+      mesh.renderOrder = 2;
+      const pivot = new THREE.Group();
+      pivot.position.y = y;
+      pivot.rotation.order = 'YXZ';
+      pivot.add(mesh);
+      this.magnetField.add(pivot);
+      this.magnetRings.push({ pivot, material, spin, baseX, baseZ, baseOpacity: opacity, phase });
+    };
+    // 地面脉冲环（水平）
+    addMagnetRing(1.28, 0.028, 0xff6b8b, 0.6, Math.PI / 2, 0, 0.4, 0.06, 0);
+    // 两个相反方向旋转的倾斜磁场环（陀螺式包住角色）
+    addMagnetRing(1.02, 0.022, 0xffc2cf, 0.55, 0.72, 0.38, -2.1, 1.02, 1.7);
+    addMagnetRing(1.2, 0.019, 0xff8fa5, 0.48, -0.62, -0.5, 2.5, 0.98, 3.1);
+    // 柔光晕（加色）
+    this.magnetGlowMaterial = new THREE.SpriteMaterial({
+      map: createGlowTexture(),
+      color: 0xff7b93,
+      transparent: true,
+      opacity: 0.2,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.magnetGlow = new THREE.Sprite(this.magnetGlowMaterial);
+    this.magnetGlow.position.y = 1.0;
+    this.magnetGlow.scale.setScalar(2.6);
+    this.magnetGlow.renderOrder = 2;
+    this.magnetField.add(this.magnetGlow);
+    // 螺旋晶片：24 枚小菱形沿螺旋线由外向内、由低向高卷入角色
+    const sparkMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.magnetSparks = new THREE.InstancedMesh(
+      new THREE.OctahedronGeometry(0.075, 0),
+      sparkMaterial,
+      this.magnetSparkCount,
+    );
+    this.magnetSparks.frustumCulled = false;
+    this.magnetSparks.renderOrder = 2;
+    const sparkColor = new THREE.Color();
+    const sparkPalette = [0xffd6df, 0xff7b98, 0xfff2d6, 0xffb3c4];
+    for (let i = 0; i < this.magnetSparkCount; i += 1) {
+      this.magnetSparks.setColorAt(i, sparkColor.setHex(sparkPalette[i % sparkPalette.length] ?? 0xffd6df));
+    }
+    if (this.magnetSparks.instanceColor !== null) this.magnetSparks.instanceColor.needsUpdate = true;
+    this.magnetField.add(this.magnetSparks);
 
     // 速度拖尾：贴地飘带（前宽后窄，近端亮）
     this.trailMaterial = new THREE.MeshBasicMaterial({
@@ -670,7 +801,7 @@ export class PlayerView {
     this.trailMaterial.color.set(appearance.palette.accent);
   }
 
-  /** 当前显示的外观 id（调试面板与冒烟用） */
+  /** 当前显示的外观 id（冒烟快照用） */
   get currentAppearance(): string {
     return this.appearanceId ?? 'none';
   }
@@ -1149,6 +1280,62 @@ export class PlayerView {
       this.groundRing.scale.setScalar(scale);
       this.groundRingMaterial.opacity =
         (0.2 + 0.12 * speedRatio + 0.04 * this.slideBlend) * (grounded ? 1 : 0.45);
+    }
+
+    // 护盾 / 无敌残影（第二十四批）
+    const shieldRemaining = state.shieldRemaining ?? 0;
+    const invulnerable = (state.invulnerableRemaining ?? 0) > 0;
+    const shieldVisible = shieldRemaining > 0 || invulnerable;
+    this.shieldBubble.visible = shieldVisible;
+    this.shieldWire.visible = shieldVisible;
+    if (shieldVisible) {
+      const shieldY = state.y + state.height * 0.56;
+      const shieldScale = 0.94 + 0.05 * Math.sin(this.elapsed * 5.2);
+      this.shieldBubble.position.set(state.x, shieldY, state.z);
+      this.shieldBubble.scale.setScalar(shieldScale);
+      this.shieldBubbleMaterial.opacity =
+        shieldRemaining > 0 ? 0.13 + 0.05 * Math.sin(this.elapsed * 4.4) : 0.04;
+      this.shieldWire.position.copy(this.shieldBubble.position);
+      this.shieldWire.scale.setScalar(shieldScale);
+      this.shieldWire.rotation.set(this.elapsed * 0.45, this.elapsed * 0.8, 0);
+      this.shieldWireMaterial.opacity =
+        shieldRemaining > 0 ? 0.5 : 0.16 + 0.16 * Math.abs(Math.sin(this.elapsed * 26));
+    }
+
+    // 磁铁磁场（第二十五批优化）：多环陀螺 + 螺旋向心晶片 + 柔光；快结束时整体渐隐
+    const magnetRemaining = state.magnetRemaining ?? 0;
+    const magnetActive = magnetRemaining > 0;
+    this.magnetField.visible = magnetActive;
+    if (magnetActive) {
+      this.magnetField.position.set(state.x, state.y, state.z);
+      const fade = clamp01(magnetRemaining / 0.7);
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 7.5);
+      for (const ring of this.magnetRings) {
+        ring.pivot.rotation.set(ring.baseX, this.elapsed * ring.spin, ring.baseZ, 'YXZ');
+        const ringPulse = 1 + 0.07 * Math.sin(this.elapsed * 5.2 + ring.phase);
+        ring.pivot.scale.setScalar(ringPulse);
+        ring.material.opacity =
+          ring.baseOpacity * (0.62 + 0.38 * Math.sin(this.elapsed * 6.4 + ring.phase)) * (0.35 + 0.65 * fade);
+      }
+      this.magnetGlowMaterial.opacity = (0.14 + 0.1 * pulse) * (0.35 + 0.65 * fade);
+      this.magnetGlow.scale.setScalar(2.5 + 0.25 * pulse);
+
+      const dummy = this.magnetSparkDummy;
+      const t = this.elapsed;
+      for (let i = 0; i < this.magnetSparkCount; i += 1) {
+        const phase = (t * (0.68 + (i % 3) * 0.09) + i * 0.137) % 1;
+        const direction = i % 2 === 0 ? 1 : -1;
+        const angle = i * 2.399963 + direction * t * (1.5 + (i % 4) * 0.22);
+        const radius = (1.95 - phase * 1.35) * (0.92 + 0.08 * Math.sin(t * 3 + i));
+        const y = 0.22 + phase * 2.05 + 0.12 * Math.sin(t * 4.2 + i * 1.3);
+        const scale = (0.55 + 0.45 * Math.sin(phase * Math.PI)) * (0.78 + (i % 3) * 0.14);
+        dummy.position.set(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+        dummy.rotation.set(t * 2.1 + i, t * 3.3 + i * 0.6, t * 1.7);
+        dummy.scale.setScalar(scale * (0.35 + 0.65 * fade));
+        dummy.updateMatrix();
+        this.magnetSparks.setMatrixAt(i, dummy.matrix);
+      }
+      this.magnetSparks.instanceMatrix.needsUpdate = true;
     }
 
     // 速度拖尾：贴地飘带，移动 / 高速时显现，腾空时减弱
