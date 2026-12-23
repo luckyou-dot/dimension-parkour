@@ -595,8 +595,11 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 | `?startDistance=240`        | **仅 dev**：从指定距离起跑，用于验证下一次维度切换；发布构建忽略                                 |
 | `?god=1`                    | 仅 dev：不判定障碍（空碰撞世界），用于在浏览器里跑完整条 chunk 轨道                           |
 | `?forceNoWebGL2=1`          | 仅 dev：WebGL2 兜底页                                                                              |
-| `scripts/smoke-browser.ts`  | `basic` 页面状态 / 控制台 / 截图；`p4`（自动加 `?god=1&startDistance=240`）两段式换维 / 登场屏位 / 2D 锁中道 / 速度连续；`p5`（`?god=1`）chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`p6`（`?god=1`）每进入一个新 chunk 截一张图，供人工核对 12 类障碍外观；`p6b`（`?god=1`）计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图；`p6c`（`?god=1&startDistance=440`）难度阶段在 500m 切换与喘息段 chunk；`p7` 完整界面流程（主菜单 → 设置 / 说明 → 开始 → 暂停冻结 → 结算字段 → R 重试 → 主菜单 → 刷新恢复存档，含 `menuNoAppearanceEntry`，16 项 checks）。`p5-theme` 已随主题收敛删除。**注**：第三十批移除 F1 调试面板后，p4 / p5 / p6b / p6c 等仍读取 `.debug-panel` 文本的旧场景解析已失效，仅 p7 及页面状态检查可直接使用；如需恢复需改用 `window.__app.uiState` / dev-only 快照 |
-| `scripts/smoke-throttle.ts` | CPU 降速 6×，验证固定步长钳制（原通过 F1 面板「逻辑步」采样，第三十批后同样待改用 dev-only 快照） |
+| `?autopilot=1` / `?turbo=N` | 仅 dev（P8）：开启自动驾驶（`Autopilot`）；`turbo=N` 每帧连跑 N 个 1/60s 真实固定步（上限 48），用于浏览器 3000m 自测快进 |
+| `window.__app.devSnapshot()` | 仅 dev（P8）：只读运行快照（frame / app / player / world / dimension / difficulty / quality.renderStats / effects / audio / autopilot），冒烟与降速脚本据此断言 |
+| `scripts/smoke-browser.ts`  | `basic` 页面状态 / 控制台 / 截图；`p4`（自动加 `?god=1&startDistance=240`）两段式换维 / 登场屏位 / 2D 锁中道 / 速度连续（17 项 checks）；`p5`（`?god=1`）chunk 标识变化 / 碰撞体 / 弯道 yaw 摆动 / 3D→2D 切换 / 无异常；`p6`（`?god=1`）每进入一个新 chunk 截一张图，供人工核对 12 类障碍外观；`p6b`（`?god=1`）计分 / 金币 / HUD 文本，飞行物在场时按 Esc 定格截图；`p6c`（`?god=1&startDistance=440`）难度阶段在 500m 切换与喘息段 chunk；`p7` 完整界面流程（17 项 checks，含 `menuNoAppearanceEntry` 与 P8 新增 `effectsAppliedFromSettings`）；`p8` 浏览器实跑 ≥3000m（自动加 `?autopilot=1&skipMenu=1&fx=low&turbo=24`，不开启 god，10 项 checks）。`p5-theme` 已随主题收敛删除。P8 起调试文本由 `devSnapshot()` 拼装（与旧 F1 面板同格式），不再读取 `.debug-panel` |
+| `scripts/smoke-throttle.ts` | CPU 降速 6×，验证固定步长钳制（P8 起从 `devSnapshot().frame.logicSteps` 采样） |
+| `scripts/sim-run.ts`        | P8 无头整局模拟命令行入口（`node scripts/sim-run.ts --seed 20261228 --distance 3000`）：零渲染、真实玩法系统 + Autopilot，输出 JSON 与堆内存增量 |
 
 浏览器冒烟测试用无头 Chrome + DevTools 协议（零依赖）；无头环境是软件渲染，FPS 不具参考性。
 
@@ -617,11 +620,11 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
   | medium | 1.25       | 0    | 有     | 1/4 分辨率 | 关       | 1024²、隔帧        | 2.1M     |
   | low    | 1          | 0    | 无（直接渲染到屏幕） | — | — | 不更新（初始即低档时关投影 / shadowMap） | 2.4M |
 
-- 后期链（取代原 `EffectComposer → RenderPass → UnrealBloomPass(5 级 mip) → ShaderPass → OutputPass`，不再依赖 `UnrealBloomPass`）：场景 → 离屏 HalfFloat 目标（high 带 MSAA 2x）→ 亮部提取（4 点下采样 + `smoothstep(0.78, 1.06, luma)` 软阈值，1/2 或 1/4 分辨率）→ 可分离高斯模糊 H / V（5 次采样线性近似 9 抽头）→ **单次合成**（泛光 ×0.36 叠加 + 饱和度 1.08 + 亮暖暗冷 + 纸纤维颗粒 0.022 + 暗角 0.58 + 高速径向拉伸 3 采样（仅 high）+ 受击红晕 + 手写 `NeutralToneMapping`（exposure 1.05，与 three 公式一致）+ sRGB）。（原为 F1 调试面板累计绘制调用 / 三角面而设置的 `webgl.info.autoReset = false` 与每帧 `info.reset()` 已随第三十批调试面板移除。）
-- `setGradeState({ speed, damage })`（2026-12-18 第四批修复）：原实现写的是 `UniformsUtils.clone` 出来的对象且被 `ShaderPass` 再克隆一次（值从未生效）；现在直接写合成材质的 `uSpeed` / `uDamage` uniform。`App.render` 用 `speedRatioAt(cameraSpeed)`（仅 playing）与 `player.hurtFlash > 0` 做 `damp` 指数平滑后每帧下发，重开 `damageFx` 清零。
+- 后期链（取代原 `EffectComposer → RenderPass → UnrealBloomPass(5 级 mip) → ShaderPass → OutputPass`，不再依赖 `UnrealBloomPass`）：场景 → 离屏 HalfFloat 目标（high 带 MSAA 2x）→ 亮部提取（4 点下采样 + `smoothstep(0.78, 1.06, luma)` 软阈值，1/2 或 1/4 分辨率）→ 可分离高斯模糊 H / V（5 次采样线性近似 9 抽头）→ **单次合成**（泛光 ×0.36 叠加 + 饱和度 1.08 + 亮暖暗冷 + 纸纤维颗粒 0.022 + 暗角 0.58 + 高速径向拉伸 3 采样（仅 high）+ 受击红晕 + P8 色差脉冲 `uChromatic` + 手写 `NeutralToneMapping`（exposure 1.05，与 three 公式一致）+ sRGB）。（P8 起恢复 `webgl.info.autoReset = false` 并在 `Renderer.render` 开头 `info.reset()`，用于输出每帧 `renderStats`（sceneCalls / sceneTriangles / calls / triangles / lines / points，含阴影与后期 pass 总计）；F1 面板不回归，仅 `devSnapshot()` 与冒烟脚本读取。）
+- `setGradeState({ speed, damage, chromatic })`（2026-12-18 第四批修复，P8 扩展）：原实现写的是 `UniformsUtils.clone` 出来的对象且被 `ShaderPass` 再克隆一次（值从未生效）；现在直接写合成材质的 `uSpeed` / `uDamage` / `uChromatic` uniform。`App.render` 用 `speedRatioAt(cameraSpeed)`（仅 playing 且未开「减少动态效果」）、`player.hurtFlash > 0` 与 `effects.chromaticLevel` 做 `damp` 指数平滑后每帧下发，重开 `damageFx` 清零。
 - 实时阴影：`PCFShadowMap`（three r187 已移除 PCFSoftShadowMap）；**`shadowMap.autoUpdate = false`**，由 `App` 按档位节奏调用 `Renderer.requestShadowUpdate()`（high 每帧 2048² / medium 隔帧 1024² / low 不更新且 `sun.shadow.intensity = 0`；若开局即 low 则 `sun.castShadow = false` + `shadowMap.enabled = false`，避免空采样）；`App.applyShadowQuality(preset)` 处理贴图尺寸切换（释放旧贴图）与回调；太阳方向光正交 ±26m（2048² 每纹素约 2.5cm）、near 1 / far 120、bias −0.0006 / normalBias 0.04；`App.render` 把光位设为「锚点 + (16, 30, −4)」、目标「锚点 + (0, 0, 14)」（锚点 = `centerline(cameraZ)`，z = `cameraZ − 4` / `+14`）。
 - 补光（画质 2.0；第十六批调暖调亮）：`SceneBuilder` 新增 `fill` 冷色方向光（`0xb8d2ff`、强度 0.52，从左前上方照、不投影），压低阴影面死黑，形成冷暖对比。
-- 接收 / 投射阴影：路面顶面 `receiveShadow`；路侧 17 类 + 前景 7 类 `castShadow + receiveShadow`；边柱 `castShadow`；3D 障碍真实几何 `castShadow + receiveShadow`（贴地洞面与 2D 代理除外）；角色（GLB / 程序化）`castShadow + receiveShadow`；金币 / 星星 `castShadow`。
+- 接收 / 投射阴影：路面顶面 `receiveShadow`；路侧 17 类 + 前景 7 类 `castShadow + receiveShadow`；边柱 `castShadow`；3D 障碍真实几何 `castShadow + receiveShadow`（贴地洞面、多配色装饰件 `style.paper` 与 2D 代理除外）；角色（GLB / 程序化）`receiveShadow`，**实时阴影改由 layer 1 低面数胶囊代理投射**（`SceneBuilder` 阴影相机 `layers.enable(1)`，主相机仍只看 layer 0；代理随滑铲压扁）；金币 / 星星 / 道具不投射阴影（P8）。
 - blob 接触阴影（`BlobShadow`）：64×64 径向渐变软边 `DataTexture`，角色脚下不透明度 0.06–0.30 随离地高度衰减，色调跟随外观。
 - dev-only `?fx=high|medium|low|nobloom|nomsaa`（发布构建恒为 auto）：前三者锁定档位，`nobloom` / `nomsaa` 在 high 基础上关泛光 / MSAA，用于冒烟与排查；无头 SwiftShader 自动落 low。
 - 像素预算：`applyCanvasScale` 取 `min(devicePixelRatio, pixelRatioCap)`，若内部像素超预算则按 `sqrt(budget / (w·h))` 收敛（下限 0.5），避免 4K / 超宽屏在高分屏上像素爆炸。
@@ -643,7 +646,7 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
   - **棱镜特效**：加色柔光 Sprite（64² 径向平方衰减，呼吸脉动 opacity 0.22–0.32）+ **5 枚**绕身浮游八面体晶片（`OctahedronGeometry(0.085)`，轨道半径 0.6m 上下 ±0.08、高度约 0.98m 上下 0.34m 浮动并自转，样式各异）；**地面光环**（`RingGeometry(0.46, 0.68)` 贴地加色，呼吸 + 随速度增强、滑铲略收）；**速度拖尾**（贴地前宽后窄飘带：自定义 4 顶点几何 + 64 行 `DataTexture` 渐隐，随移动 / 速度显现、腾空减弱）；**落地冲击环**（`RingGeometry(0.42, 0.56)` 固定落地点 0.34s 放大 0.7→2.4 倍并淡出）。`aura` 组只跟随脚底位置、不随身体压缩变形。
 - `ParticleFx`（`src/render/ParticleFx.ts`）：InstancedMesh 池 128 片纸屑，事件 `coin / star / land / hit`（金币 7 / 星星 12 / 落地 6 / 受击 10），重力 11 m/s²；由 App 的拾取回调、落地检测、`onStumble` 触发，`render` 中推进。
 - `AmbientPaper`（`src/render/AmbientPaper.ts`，画质 2.0）：InstancedMesh 48 片小纸瓣（0.16×0.10m，奶油 / 白 / 浅粉 / 浅黄 / 淡青 6 色实例色），围绕相机锚点包裹盒（相对 z −10..+38m、x ±14m、y 0.35–6.6m）缓慢下落（0.28–0.70 m/s）、横向摆动、三轴自转；锚点前进时纸瓣相对后移并循环，重开 / 瞬移（位移 > 4m）自动重铺。
-- 速度线：暖白 `0xfff6e2`、普通混合；3D 风线 64 条 opacity 0.08–0.30、长 1.8–4.2m；2D 侧视 24 条 opacity 0.10–0.34。
+- 速度线：暖白 `0xfff6e2`、普通混合；3D 风线 P8 起 88 条、长 2.2–5.4m、不透明度 0.09–0.32，整体与逐条正弦脉动；2D 侧视 24 条 opacity 0.10–0.34 并随距离脉动；「减少动态效果」开启时冻结脉动并收短 3D 风线 0.82×。
 - 界面主题（`base.css` / `hud.css` / `screens.css`）：米白纸面 `#f3ead8`、墨色字 `#2b2118`、朱红 `#c2452d`、藏青 `#2f5d8a`；HUD 改米白半透明纸片 + 墨色字并补全维度倒计时 / 速度行样式；主菜单（含当前外观摘要）/ 说明 / 设置 / 暂停 / 结算改纸面卡片风（主按钮朱红渐变；2026-12-18 单外观后已无外观选择界面）。
 
 ### 卡帧修复与逐帧热点（2026-12-18 第四批）
@@ -652,3 +655,28 @@ JSON 字段、校验规则与当前清单见 `docs/CHUNK_FORMAT.md`。
 - **HUD 去掉 `backdrop-filter`**：`hud.css` 5 个面板原带 `backdrop-filter: blur(4px)`（覆盖逐帧变化的 WebGL 画布，合成器每帧回读模糊很贵）→ 改更高不透明度纸面底色（86% / 90% 等）+ 边框 + 投影；`Hud.update` 只在值变化时写 DOM（`setText` / 缓存 `lastIs2d / lastFlashOpacity / lastLane / lastWarning`；闪光在 0 时不再每帧写样式）。
 - **逻辑步热点**：`PickupManager.sync(chunks, revision)` 传 `spawner.revision`，版本未变直接返回（原每个 1/60s 逻辑步都新建 `Set` + `flatMap` 列表）；`PickupView` 无拾取物时不重传实例矩阵（原每帧上传 512 × 16 float）；`ChunkView.setView2d` 只在值变化时遍历槽位（原每帧对所有障碍设可见性 / 触发 `update(0)` 复位）；`Renderer.setGradeState` 修复失效 uniform（见上）。
 - **验证**：`tests/unit/render/qualityGovernor.test.ts` 锁定三档预设 / GPU 初档 / 连续慢窗降档 / 高帧不降 / 预热期忽略 / 卡顿帧计慢窗 / 超大间隔丢窗 / `lock` 锁定 / medium→low；`docs/PHASES.md` 头部「当前进度与交接」记录第四批验收数据。
+
+---
+
+## 9. P8：受击反馈、性能优化与完整自测（2026-12-28）
+
+### 9.1 受击与速度表现（纯表现层，不参与判定）
+
+- `src/render/Effects.ts`：`trauma`（0..1，受击 0.45 / 护盾破碎 0.55 / 死亡 0.75 叠加，每秒衰减 3.4）→ `trauma² × (确定性三角噪声)` 得到相机局部右 / 上位移（最大 0.11 / 0.08m）与绕视线滚转（0.018 rad）；`chromatic`（0..1，每秒衰减 5.2）→ `Renderer` 合成着色器 `uChromatic`，在画面边缘按 `dir · 0.006 · uChromatic · (0.35 + edge)` 做红 / 蓝通道分离采样。`App.render` 在 `CameraRig.update` 写入理想机位后调用 `effects.update(frameDelta)` 与 `effects.applyTo(camera)`；下一帧 `CameraRig` 重新写入理想位姿，不累积漂移。
+- 设置开关（`Settings.screenShake / reduceMotion`）：`App.applyRuntimeSettings` 在构造首帧与每次 `changeSetting` 时调用——`effects.setOptions`（关屏幕震动或开减少动态效果立即清零震动；减少动态效果下色差脉冲恒 0）、`speedLines.setReduceMotion` / `sideSpeedLines.setReduceMotion`（冻结脉动，3D 风线收短 0.82×）；`App.render` 中减少动态效果时速度径向拉伸目标恒为 0。
+- `AudioManager`：解锁后创建 WebAudio 循环 2s 白噪声 → bandpass(760Hz, Q 0.65) → 增益（`speedLevel × masterVolume × 0.055`，`setTargetAtTime` 0.12s 平滑）；`setSpeedLevel` 由 `App.render` 每帧写入（`active && !dead ? speedRatio : 0`）；暂停 / 切后台静音；`playRecover()` 用 triangle 振荡器 392→784Hz 0.28s 上升双音（受击恢复时由 `App` 触发）。
+
+### 9.2 性能优化（首段三档与全程中位数均 < 150 draw call、< 100k 三角面）
+
+- `ChunkView`：`createPairedStripGeometry` 把近 / 远侧壁、双侧草地、双侧路缘、双侧边轨各合并成 1 个几何（2 条带共享一套三角索引，每槽位 10 → 6 次绘制）；`decoDashes / decoBands / decoPosts` 为跨槽位共享的 3 个 InstancedMesh（`appendAlong` 写入）；路侧 17 类 / 近景 7 类改为每类元素一个 `THREE.BatchedMesh`（3D 原色一套 + 2D 降饱和一套，同一材质每套 1 次 multi-draw）；`rebuildScenery` 按 `update(time, anchorZ?)` 的可见范围（3D：anchor+132m / anchor−12m；2D：anchor+30m / anchor−16m）重建实例并隐藏范围外障碍，相机前进 ≥4m 才重排；`setView2d` 只切换两套批次可见性；路面槽位整段裁剪（3D：anchor+150m / anchor−2m；2D：anchor+34m / anchor−20m，超出雾外 / 相机身后 / 正交视野的槽位不提交绘制）。
+- `ThemeManager`：`pairBackdropGeometry` 把每层远景几何复制成「左右两侧 × 前后两份」共 4 份合入 1 个几何，每层 1 个网格（远景 24 → 6 次绘制）。
+- `PlayerView` / `SceneBuilder`：角色 GLB 网格 `castShadow = false`，由 layer 1 低面数胶囊（`CapsuleGeometry(0.3, 1.08, 2, 6)`，滑铲时 `scale.y 0.5`、补偿下沉）投射实时阴影；阴影相机 `layers.enable(1)`；光环 5 枚浮游晶片合并为 1 个 `InstancedMesh`（每帧写实例矩阵，5 → 1 次绘制）。
+- `ObstacleView`：`style.paper` 装饰件不投射阴影；装饰件收集到 `root.userData.accentMeshes`，3D 下距相机锚点 > 78m 隐藏（远距 LOD；动态控制可见性的崩塌平台装饰 / 相位墙装饰除外）。`PickupView`：金币 `LatheGeometry` 段数 16 → 10、不投射阴影、按玩家前后（−16 / +104m）裁剪绘制、空类型 `InstancedMesh` 直接隐藏（`visible = count > 0`）。`paperKit.ballPart`：半径 ≤ 0.45m 的小球自动 `detail 0`（20 面）。
+- 实测（无头 Chrome SwiftShader，1280×720，`?skipMenu=1&god=1&fx=...`，含阴影 / 后期，首段三次采样中位数）：low 115 draw / 87.1k 三角面；medium 122 / 95.5k；high 124 / 96.8k。3000m 全程实跑（low，`--scenario p8` 两次各 63–67 次采样）：中位 121–128 draw / 74.5–77.5k 三角面，飞行物预警在场时瞬态峰值 164–172；2D 平均 121 / 峰值 148。
+
+### 9.3 无头模拟与自动驾驶（dev-only）
+
+- `tests/sim/simulateRun.ts`：固定 60Hz 步长，按 `App.fixedUpdate` 顺序驱动真实系统（`ChunkSpawner` / `ChunkWorld` / `DimensionManager` / `PlayerController` / `RunManager` / `ProjectileSpawner` / `PickupManager` / `ScoreManager`）与 `Autopilot`；换维登场期复现 `entrance` 的相对位移 + 缓拍速度覆盖（按 16:9 宽高比推算 `entranceRelative2d/3d`）。
+- `src/app/Autopilot.ts`：`ChunkSolver.solveChunk` 的 `live` 入口从真实玩家状态（x / y / vy / 跳跃次数 / 滑铲计时 / 变道插值 / 土狼时间）求解剩余路段；`withLookahead` 拼接下一段同维度 chunk 的障碍（z 偏移）；`desiredPlanConstraint` 把会合点在本段 / 前瞻段内的导弹作为 `missile` 约束（±0.62m 会合窗口，高度阈值留余量）；求解顺序：带约束严格解 → 无约束严格解 → 允许落坑救回解；导弹规避 `buildMissilePolicy` 用与 `PlayerController` 一致的固定步运动学（输入 / 滑铲计时 / 重力 / 落地）预演生成整段动作序列，进入会合前净空区（`clearance.before / speed`）后由 evasion 队列逐帧执行，执行完丢弃旧计划按真实状态重规划；3D 下按 `projectedLane` 判断导弹是否会落到玩家车道。
+- `ChunkSolver`：`forbidBelowGround`（禁止 y < −0.02 的落坑路径）、`missile`（`SolverMissileConstraint`）、每候选动作前 `prepareObstacles` 重新恢复崩塌平台状态；`CrumbleObstacle.restore` 修复 `-1` 哨兵与逐帧计时偏差（按整步数重放 `timer += dt`）。
+- `scripts/sim-run.ts` 用 vite `createServer({ server: { middlewareMode: true } })` + `ssrLoadModule('/tests/sim/simulateRun.ts')` 加载 TypeScript 模块（零新增依赖）。

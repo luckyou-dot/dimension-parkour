@@ -10,6 +10,7 @@ import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
 import { laneCenterAt } from '../../../src/gameplay/LaneSystem';
 import {
   generatePickups,
+  isSpecialPickupKind,
   PickupManager,
   type Pickup,
 } from '../../../src/gameplay/pickups/PickupManager';
@@ -194,6 +195,36 @@ describe('稀有道具生成与拾取', () => {
         (pickup) => pickup.kind === 'gem' || pickup.kind === 'shield' || pickup.kind === 'magnet',
       ),
     ).toBe(true);
+  });
+
+  it('相邻稀有道具不同种且至少间隔 specialMinGap（连续跑 3000m 全程检查，三种道具都出现）', () => {
+    const spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST, seed: 20261213 });
+    const manager = new PickupManager();
+    const seen = new Map<number, Pickup>();
+    for (let z = 0; z <= 3000; z += 5) {
+      spawner.update(z);
+      manager.sync(spawner.chunks, spawner.revision);
+      for (const pickup of manager.pickups) {
+        if (!isSpecialPickupKind(pickup.kind)) continue;
+        if (!seen.has(pickup.chunkIndex)) seen.set(pickup.chunkIndex, pickup);
+      }
+    }
+    const specials = [...seen.values()].sort((a, b) => a.z - b.z);
+    expect(specials.length).toBeGreaterThan(5);
+    for (let i = 1; i < specials.length; i += 1) {
+      const prev = specials[i - 1];
+      const curr = specials[i];
+      if (prev === undefined || curr === undefined) continue;
+      // 上一秒捡完一样的、下一秒又能捡到：相邻道具不会同种
+      expect(curr.kind, `z=${curr.z.toFixed(1)} 与上一个道具（${prev.kind}）同种`).not.toBe(
+        prev.kind,
+      );
+      // 至少间隔 specialMinGap（按 chunk 起点保守估算，实际 z 间距只会更大）
+      expect(curr.z - prev.z, `z=${curr.z.toFixed(1)} 与上一个道具过近`).toBeGreaterThanOrEqual(
+        CONFIG.pickups.specialMinGap - 1e-6,
+      );
+    }
+    expect(new Set(specials.map((special) => special.kind)).size).toBe(3);
   });
 
   it('2D 单中道：稀有道具与金币 / 星星保持独立间距，单独出现在空地位置', () => {

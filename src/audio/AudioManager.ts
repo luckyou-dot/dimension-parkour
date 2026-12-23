@@ -91,13 +91,22 @@ export class AudioManager {
   private unlocked = false;
   private musicTrack: MusicTrack = 'none';
   private musicPaused = false;
+  private hiddenPaused = false;
   private readonly music = new Map<Exclude<MusicTrack, 'none'>, HTMLAudioElement>();
   private readonly pools = new Map<SfxName, { elements: HTMLAudioElement[]; next: number }>();
+  /** P8 速度风声：首次解锁后创建 WebAudio 循环噪声（带通滤波 + 增益随速度 / 主音量 / 暂停变化） */
+  private audioContext: AudioContext | null = null;
+  private windGain: GainNode | null = null;
+  /** 当前速度感请求（0..1，由 App 每帧写入；暂停 / 切后台时静音） */
+  private speedLevel = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('pointerdown', this.unlock, { passive: true });
       window.addEventListener('keydown', this.unlock, { passive: true });
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
     }
   }
 
@@ -121,6 +130,43 @@ export class AudioManager {
     for (const [track, audio] of this.music) {
       audio.volume = clampVolume(this.masterVolume * MUSIC_DEFINITIONS[track].volume);
     }
+    this.applyWind();
+  }
+
+  /**
+   * 速度感 0..1（巡航 1，受击减速 / 非游戏状态 0）：驱动循环风声增益；
+   * 纯表现，不改变速度、判定或存档；暂停 / 切后台时静音。
+   */
+  setSpeedLevel(level: number): void {
+    this.speedLevel = clampVolume(level);
+    this.applyWind();
+  }
+
+  /** 速度恢复音（受击结束）：用 WebAudio 合成一段干净的上升双音，与木质受击声明确区分 */
+  playRecover(): void {
+    if (!this.unlocked || this.masterVolume <= 0) return;
+    const ctx = this.ensureAudioContext();
+    if (ctx === null) return;
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(392, now);
+    osc.frequency.exponentialRampToValueAtTime(784, now + 0.18);
+    const peak = Math.max(0.0001, this.masterVolume * 0.1);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(peak, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
+  /** 当前速度风声增益（0..1，供调试 / 冒烟读取） */
+  get windGainLevel(): number {
+    return this.currentWindGain();
   }
 
   /** 切到指定音乐轨：menu = 标题曲，game = 第一关，none = 停止 */
@@ -140,12 +186,11 @@ export class AudioManager {
   setPaused(paused: boolean): void {
     this.musicPaused = paused;
     const audio = this.currentAudio();
-    if (audio === null) return;
-    if (paused) {
-      audio.pause();
-      return;
+    if (audio !== null) {
+      if (paused || this.hiddenPaused) audio.pause();
+      else if (this.unlocked) this.applyMusic();
     }
-    if (this.unlocked) this.applyMusic();
+    this.applyWind();
   }
 
   /** 播放一次性音效：静默忽略自动播放限制 / 解码失败 */
@@ -186,8 +231,78 @@ export class AudioManager {
       window.removeEventListener('pointerdown', this.unlock);
       window.removeEventListener('keydown', this.unlock);
     }
+    this.ensureAudioContext();
     this.applyMusic();
+    this.applyWind();
   };
+
+  /** 切后台静音（visibility 隐藏时暂停音乐与风声，回到前台恢复；手动暂停仍保持暂停） */
+  private readonly onVisibilityChange = (): void => {
+    this.hiddenPaused = typeof document !== 'undefined' && document.hidden;
+    const audio = this.currentAudio();
+    if (this.hiddenPaused) {
+      audio?.pause();
+    } else if (this.unlocked && !this.musicPaused) {
+      this.applyMusic();
+    }
+    this.applyWind();
+  };
+
+  private ensureAudioContext(): AudioContext | null {
+    if (this.audioContext !== null) return this.audioContext;
+    if (typeof window === 'undefined') return null;
+    const Ctor =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (Ctor === undefined) return null;
+    try {
+      const ctx = new Ctor();
+      // 2 秒循环白噪声 + 带通滤波，得到柔和的「风掠过」底噪（不占素材、不会盖过 BGM / SFX）
+      const length = Math.floor(ctx.sampleRate * 2);
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let seed = 0x1f2e3d4c;
+      for (let i = 0; i < length; i += 1) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        data[i] = (seed / 0xffffffff) * 2 - 1;
+      }
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 760;
+      filter.Q.value = 0.65;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      source.start();
+      this.audioContext = ctx;
+      this.windGain = gain;
+      this.applyWind();
+      return ctx;
+    } catch {
+      return null;
+    }
+  }
+
+  private currentWindGain(): number {
+    if (!this.unlocked || this.musicPaused || this.hiddenPaused) return 0;
+    return clampVolume(this.speedLevel * this.masterVolume * 0.055);
+  }
+
+  private applyWind(): void {
+    const gain = this.windGain;
+    if (gain === null || this.audioContext === null) return;
+    const target = this.currentWindGain();
+    try {
+      gain.gain.setTargetAtTime(target, this.audioContext.currentTime, 0.12);
+    } catch {
+      gain.gain.value = target;
+    }
+  }
 
   private currentAudio(): HTMLAudioElement | null {
     if (this.musicTrack === 'none') return null;
@@ -211,7 +326,7 @@ export class AudioManager {
     const audio = this.ensureTrack(this.musicTrack);
     if (audio === null) return;
     audio.volume = clampVolume(this.masterVolume * MUSIC_DEFINITIONS[this.musicTrack].volume);
-    if (this.musicPaused || !this.unlocked) return;
+    if (this.musicPaused || this.hiddenPaused || !this.unlocked) return;
     if (!audio.paused) return;
     const result = audio.play();
     if (result !== undefined) void result.catch(() => {});

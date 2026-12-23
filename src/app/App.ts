@@ -22,12 +22,13 @@ import { buildProceduralCharacter } from '../assets/ProceduralCharacter';
 import { AmbientPaper } from '../render/AmbientPaper';
 import { CameraRig } from '../render/CameraRig';
 import { ChunkView } from '../render/ChunkView';
+import { Effects } from '../render/Effects';
 import { ParticleFx } from '../render/ParticleFx';
 import { PickupView } from '../render/PickupView';
 import { PlayerView } from '../render/PlayerView';
 import { ProjectileView } from '../render/ProjectileView';
 import type { QualityPreset } from '../render/QualityGovernor';
-import { Renderer } from '../render/Renderer';
+import { Renderer, type RenderStats } from '../render/Renderer';
 import { GameScene } from '../render/SceneBuilder';
 import { SideSpeedLines } from '../render/SideSpeedLines';
 import { SpeedLines } from '../render/SpeedLines';
@@ -35,11 +36,13 @@ import { ThemeManager } from '../render/ThemeManager';
 import { UIRoot } from '../ui/UIRoot';
 import type { UIActions } from '../ui/uiKit';
 import { CONFIG } from './config';
+import { Autopilot } from './Autopilot';
+import { DifficultyDirector } from '../gameplay/DifficultyDirector';
 import { EventBus, type GameEventBus } from './EventBus';
 import { GameLoop } from './GameLoop';
 import { Input, type InputAction, type InputPhase } from './Input';
 import { SAVE_KEY, SaveStore, type StorageLike } from './SaveStore';
-import { withSetting, type SettingsKey } from './Settings';
+import { withSetting, type Settings, type SettingsKey } from './Settings';
 import { StateMachine, type AppState } from './StateMachine';
 import { TEXTS } from '../ui/texts';
 
@@ -78,6 +81,25 @@ function parseSkipMenu(): boolean {
   return new URLSearchParams(window.location.search).get('skipMenu') === '1';
 }
 
+/** dev-only：?autopilot=1 自动驾驶（P8 完整自测 / 浏览器 3000m 验证；发布构建恒为 false） */
+function parseAutopilot(): boolean {
+  if (!import.meta.env.DEV) return false;
+  return new URLSearchParams(window.location.search).get('autopilot') === '1';
+}
+
+/**
+ * dev-only：?turbo=N 每帧多跑 N 次固定逻辑步（P8 浏览器 3000m 自测快进；仍逐固定步跑真实玩法，
+ * 不改变 fixedDt / 速度 / 判定；发布构建恒为 1）。
+ */
+function parseTurbo(): number {
+  if (!import.meta.env.DEV) return 1;
+  const raw = new URLSearchParams(window.location.search).get('turbo');
+  if (raw === null) return 1;
+  const value = Math.floor(Number(raw));
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(48, Math.max(1, value));
+}
+
 /** localStorage 安全访问：隐私模式或禁用存储时回退为纯内存（不崩溃） */
 function browserStorage(): StorageLike | null {
   try {
@@ -109,6 +131,100 @@ interface ResultsSummary {
   readonly score: number;
 }
 
+/** dev-only 只读快照（冒烟 / 降速 / 性能验证用；格式在 P8 取代已删除的 F1 调试面板文本） */
+export interface DevSnapshot {
+  readonly frame: { readonly logicSteps: number; readonly fps: number };
+  readonly app: {
+    readonly state: AppState;
+    readonly appearance: string;
+    readonly modelSource: string;
+    readonly theme: string;
+    readonly settings: Settings;
+  };
+  readonly player: {
+    readonly distance: number;
+    readonly x: number;
+    readonly y: number;
+    readonly height: number;
+    readonly speed: number;
+    readonly verticalSpeed: number;
+    readonly grounded: boolean;
+    readonly blocked: boolean;
+    readonly lead: number;
+    readonly lane: number;
+    readonly stumblePhase: string;
+  };
+  readonly world: {
+    readonly distance: number;
+    readonly speed: number;
+    readonly score: number;
+    readonly multiplier: number;
+    readonly coins: number;
+    readonly stars: number;
+    readonly gems: number;
+    readonly pickups: number;
+    readonly colliders: number;
+    readonly projectiles: {
+      readonly count: number;
+      readonly items: readonly string[];
+    };
+    readonly chunk: { readonly id: string | null; readonly index: number };
+  };
+  readonly dimension: {
+    readonly mode: '3D' | '2D';
+    readonly view2d: boolean;
+    /** 兼容旧脚本命名：none / rotate / entrance */
+    readonly phaseKey: 'none' | 'rotate' | 'entrance';
+    readonly entranceProgress: number;
+    readonly entranceTime: number;
+    readonly target2d: boolean;
+    readonly screenX: number | null;
+    readonly fov: number;
+    readonly orthoSize: number;
+    readonly projectionBlend: number;
+    readonly yawDeg: number;
+    readonly pitchDeg: number;
+    readonly protection: boolean;
+    readonly warning: boolean;
+    readonly warningMode: '2d' | '3d' | null;
+    readonly warningAdjustment: 'normal' | 'deferred';
+    readonly nextDistance: number | null;
+    readonly nextMode: '3D' | '2D' | null;
+    readonly secondsToSwitch: number | null;
+  };
+  readonly difficulty: {
+    readonly stage: number;
+    readonly densityCap: number;
+    readonly nextBreatherAt: number;
+  };
+  readonly quality: {
+    readonly tier: QualityPreset['tier'];
+    readonly pixelRatio: number;
+    readonly pixelRatioCap: number;
+    readonly post: boolean;
+    readonly shadows: QualityPreset['shadows'];
+    readonly stats: RenderStats;
+  };
+  readonly effects: {
+    readonly shake: number;
+    readonly chromatic: number;
+    readonly reduceMotion: boolean;
+    readonly screenShake: boolean;
+  };
+  readonly audio: {
+    readonly unlocked: boolean;
+    readonly track: string;
+    readonly paused: boolean;
+    readonly wind: number;
+  };
+  readonly autopilot: {
+    readonly enabled: boolean;
+    readonly plans: number;
+    readonly failures: number;
+    readonly active: boolean;
+  };
+}
+
 /**
  * 应用装配：渲染器、场景、相机、玩法系统、资产（外观 GLB / 程序化兜底）、状态机与界面。
  * P7 起完整流程：加载页 → 主菜单 → 操作说明 / 设置 → 开始跑 → 暂停 → 结算 → 重开 / 主菜单；
@@ -135,7 +251,14 @@ export class App {
   private readonly lanes = new LaneSystem();
   private readonly dimension = new DimensionManager();
   private readonly godMode = parseGodMode();
+  private readonly autopilotEnabled = parseAutopilot();
+  private readonly turboSteps = parseTurbo();
+  private readonly autopilot = new Autopilot();
   private readonly spawner = new ChunkSpawner({ manifest: CHUNK_MANIFEST });
+  /** 无状态难度导演：dev 快照读取阶段 / 上限 / 下次喘息段（生成器内部也有同一份） */
+  private readonly difficulty = new DifficultyDirector();
+  /** 受击表现：镜头震动 + 色差脉冲（受设置页「屏幕震动 / 减少动态效果」控制） */
+  private readonly effects = new Effects();
   private readonly startDistance = parseStartDistance();
   private readonly player = new PlayerController(this.run, {
     onJump: (kind) =>
@@ -143,6 +266,9 @@ export class App {
     onLand: () => this.audio.playSfx('land'),
     onStumble: () => {
       this.audio.playSfx('stumble');
+      this.effects.addShake(0.45);
+      this.effects.pulseChromatic(0.8);
+      this.stumbleRecoverPending = true;
       this.events.emit('player.stumble', { speed: this.run.speed });
       // 受击纸屑（仅表现）
       this.particles.burst(
@@ -154,6 +280,8 @@ export class App {
     },
     onShieldBreak: () => {
       this.audio.playSfx('shieldBreak');
+      this.effects.addShake(0.55);
+      this.effects.pulseChromatic(0.7);
       this.events.emit('player.shieldBreak', { distance: this.player.z });
       // 护盾破碎纸屑（仅表现）
       this.particles.burst(
@@ -165,6 +293,9 @@ export class App {
     },
     onDeath: (reason) => {
       this.audio.playSfx('hit');
+      this.stumbleRecoverPending = false;
+      this.effects.addShake(0.75);
+      this.effects.pulseChromatic(1);
       this.events.emit('player.death', { distance: this.player.z, reason });
     },
   });
@@ -213,6 +344,14 @@ export class App {
   private shadowFrame = 0;
   /** 上一逻辑步是否在地面（落地瞬间触发灰尘纸屑） */
   private wasGrounded = true;
+  /** P8：受击后等速度恢复再播放恢复音（区分受击声与恢复声） */
+  private stumbleRecoverPending = false;
+  /** P8：最近一帧执行的固定逻辑步数（供降速验证 / dev 快照读取） */
+  private lastLogicSteps = 0;
+  /** dev 快照用帧率平滑（每 0.25s 更新一次；不参与玩法） */
+  private fpsElapsed = 0;
+  private fpsFrames = 0;
+  private fpsValue = 0;
   private readonly loop: GameLoop;
   private firstFrameRendered = false;
   /** 首帧后的启动：WebGL 首帧 → 隐藏加载页并进入主菜单 */
@@ -289,6 +428,8 @@ export class App {
     this.sideSpeedLines = new SideSpeedLines(this.scene.scene);
     this.particles = new ParticleFx(this.scene.scene);
     this.ambient = new AmbientPaper(this.scene.scene);
+    // 设置页开关（主音量 / 屏幕震动 / 减少动态效果）在首帧即生效，并与运行中修改共用同一入口
+    this.applyRuntimeSettings(this.save.data.settings);
     this.input = new Input();
     this.input.onAction(this.handleAction);
 
@@ -315,7 +456,10 @@ export class App {
     };
 
     this.loop = new GameLoop({
-      fixedUpdate: (dt) => this.fixedUpdate(dt),
+      fixedUpdate: (dt) => {
+        // dev-only ?turbo=N：同帧连跑 N 个固定步（每步仍固定 1/60s），用于浏览器 3000m 自测
+        for (let i = 0; i < this.turboSteps; i += 1) this.fixedUpdate(dt);
+      },
       render: (alpha, frameDelta, logicSteps) => this.render(alpha, frameDelta, logicSteps),
     });
     this.stateMachine.on(this.onStateChange);
@@ -493,7 +637,19 @@ export class App {
     const current = this.save.data.settings;
     const next = withSetting(current, key, value as never);
     this.save.update({ settings: next });
-    if (key === 'masterVolume') this.audio.setMasterVolume(next.masterVolume);
+    this.applyRuntimeSettings(next);
+  }
+
+  /** 实时应用设置页开关：音量 / 屏幕震动 / 减少动态效果（运行中修改立即生效） */
+  private applyRuntimeSettings(settings: Settings): void {
+    this.audio.setMasterVolume(settings.masterVolume);
+    this.effects.setOptions({
+      screenShake: settings.screenShake,
+      reduceMotion: settings.reduceMotion,
+    });
+    this.speedLines.setReduceMotion(settings.reduceMotion);
+    this.sideSpeedLines.setReduceMotion(settings.reduceMotion);
+    if (settings.reduceMotion) this.speedFx = 0;
   }
 
   private resumeFromPause(): void {
@@ -545,6 +701,123 @@ export class App {
       },
       settings: this.save.data.settings,
       results: this.results,
+    };
+  }
+
+  /** dev-only：只读运行快照（冒烟 / 降速 / 性能验证；发布构建返回 null） */
+  devSnapshot(): DevSnapshot | null {
+    if (!import.meta.env.DEV) return null;
+    const plan = this.spawner.upcomingSwitch;
+    const chunk = this.spawner.chunkAt(this.player.z);
+    const worldBox = this.spawner.world;
+    const stage = this.difficulty.stageAt(this.player.z);
+    const preset = this.renderer.qualityPreset;
+    const settings = this.save.data.settings;
+    const phase = this.dimension.phase;
+    const secondsToSwitch =
+      plan === null ? null : Math.max(0, plan.distance - this.player.z) / this.run.speed;
+    return {
+      frame: { logicSteps: this.lastLogicSteps, fps: this.fpsValue },
+      app: {
+        state: this.stateMachine.current,
+        appearance: this.playerView.currentAppearance,
+        modelSource: this.playerView.currentSource,
+        theme: '纸雕白昼',
+        settings,
+      },
+      player: {
+        distance: this.player.z,
+        x: this.currentX,
+        y: this.player.y,
+        height: this.player.height,
+        speed: this.player.forwardSpeed,
+        verticalSpeed: this.player.verticalSpeed,
+        grounded: this.player.isGrounded,
+        blocked: this.player.blockedBySolid,
+        lead: this.player.lead,
+        lane: this.lanes.index,
+        stumblePhase: this.run.stumblePhase,
+      },
+      world: {
+        distance: this.run.z,
+        speed: this.run.speed,
+        score: this.score.score,
+        multiplier: this.score.multiplier,
+        coins: this.score.coins,
+        stars: this.score.stars,
+        gems: this.score.gems,
+        pickups: this.pickups.pickups.reduce(
+          (count, pickup) => count + (pickup.collected ? 0 : 1),
+          0,
+        ),
+        colliders: worldBox.solids.length + worldBox.hazards.length,
+        projectiles: {
+          count: this.projectiles.activeCount,
+          items: this.projectiles.slots
+            .filter((projectile) => projectile.active)
+            .map(
+              (projectile) =>
+                `${projectile.kind}@${projectile.lane} 距+${(projectile.z - this.player.z).toFixed(1)} 会合+${(projectile.meetZ - this.player.z).toFixed(1)}`,
+            ),
+        },
+        chunk: { id: chunk?.definition.id ?? null, index: chunk?.index ?? -1 },
+      },
+      dimension: {
+        mode: this.dimension.mode === '2d' ? '2D' : '3D',
+        view2d: this.view2d,
+        phaseKey: phase === 'rotate' ? 'rotate' : phase === 'entrance' ? 'entrance' : 'none',
+        entranceProgress: this.dimension.entranceProgress,
+        entranceTime: this.dimension.entranceTime,
+        target2d: this.dimension.mode === '2d',
+        screenX: this.cameraRig.screenXOf(
+          this.centerline(this.player.z) + this.currentX,
+          this.player.y + this.player.height / 2,
+          this.player.z,
+        ),
+        fov: this.cameraRig.fov,
+        orthoSize: this.cameraRig.orthoSize,
+        projectionBlend: this.cameraRig.projectionBlend,
+        yawDeg: this.cameraRig.yawDeg,
+        pitchDeg: this.cameraRig.pitchDeg,
+        protection: this.dimension.isProtected,
+        warning: this.dimensionWarning !== null,
+        warningMode: this.dimensionWarning,
+        warningAdjustment: this.dimensionWarningAdjustment,
+        nextDistance: plan?.distance ?? null,
+        nextMode: plan === null ? null : plan.mode === '2d' ? '2D' : '3D',
+        secondsToSwitch,
+      },
+      difficulty: {
+        stage: stage.index,
+        densityCap: stage.maxGroups,
+        nextBreatherAt: this.difficulty.nextBreatherAt(this.player.z),
+      },
+      quality: {
+        tier: preset.tier,
+        pixelRatio: this.renderer.canvasPixelRatio,
+        pixelRatioCap: preset.pixelRatioCap,
+        post: preset.post,
+        shadows: preset.shadows,
+        stats: this.renderer.renderStats,
+      },
+      effects: {
+        shake: this.effects.shakeLevel,
+        chromatic: this.effects.chromaticLevel,
+        reduceMotion: this.effects.motionReduced,
+        screenShake: this.effects.screenShakeEnabled,
+      },
+      audio: {
+        unlocked: this.audio.isUnlocked,
+        track: this.audio.currentTrack,
+        paused: this.audio.isMusicPaused,
+        wind: this.audio.windGainLevel,
+      },
+      autopilot: {
+        enabled: this.autopilotEnabled,
+        plans: this.autopilot.planCount,
+        failures: this.autopilot.failureCount,
+        active: this.autopilot.hasActivePlan,
+      },
     };
   }
 
@@ -610,6 +883,31 @@ export class App {
     // 2D：A/B/C 三车道的横向障碍全部投影到中央 2D 道，碰撞与视觉代理共用同一套投影
     this.spawner.world.setMode(this.dimension.mode);
 
+    // dev-only 自动驾驶（P8）：与固定逻辑步同一套顺序，动作在 lanes.update / player.update 之前派发
+    if (this.autopilotEnabled && !this.player.isDead) {
+      this.autopilot.step({
+        player: this.player,
+        lanes: this.lanes,
+        laneX: this.dimension.constrainLaneX(this.lanes.x),
+        worldTime: this.spawner.world.time,
+        mode: this.dimension.mode,
+        protection: this.dimension.isProtected,
+        dimensionPhase: this.dimension.phase,
+        projectiles: this.projectiles.slots,
+        chunkAt: (z) => this.spawner.chunkAt(z),
+        pressJump: () => this.player.requestJump(),
+        pressSlide: () => {
+          this.player.requestSlide();
+          this.player.releaseSlide();
+        },
+        moveLane: (direction) => {
+          if (!this.dimension.laneInputEnabled) return;
+          if (direction < 0) this.lanes.moveLeft();
+          else this.lanes.moveRight();
+        },
+      });
+    }
+
     // 速度钟始终按速度曲线前进；玩家 z 由 PlayerController 推进。
     // 撞上横梁 / 立柱后由失败慢镜头增长 cameraLead，把角色与障碍甩出画面。
     if (!this.player.isDead) {
@@ -657,6 +955,12 @@ export class App {
     this.currentY = this.player.y;
     this.currentZ = this.player.z;
     this.currentLead = this.player.lead;
+
+    // 受击减速结束（恢复巡航速度）时播放恢复音，与木质受击声区分；失败 / 重开不播放
+    if (this.stumbleRecoverPending && !this.player.isDead && !this.run.isStumbling) {
+      this.stumbleRecoverPending = false;
+      this.audio.playRecover();
+    }
 
     // 落地灰尘纸屑（仅表现）：离地后重新落地时触发
     if (!this.player.isDead) {
@@ -761,7 +1065,15 @@ export class App {
     );
   }
 
-  private render(alpha: number, frameDelta: number, _logicSteps: number): void {
+  private render(alpha: number, frameDelta: number, logicSteps: number): void {
+    this.lastLogicSteps = logicSteps;
+    this.fpsElapsed += Math.max(0, frameDelta);
+    this.fpsFrames += 1;
+    if (this.fpsElapsed >= 0.25) {
+      this.fpsValue = this.fpsFrames / this.fpsElapsed;
+      this.fpsElapsed = 0;
+      this.fpsFrames = 0;
+    }
     if (this.stateMachine.current === 'boot') {
       // 加载页：先渲染首帧证明 WebGL 可用，再进主菜单
       this.renderer.render(this.scene.scene, this.cameraRig.camera, frameDelta);
@@ -830,7 +1142,7 @@ export class App {
     // 相机 / chunk 场景 / 风线跟随「角色 z + lead」；角色本体仍画在玩家 z
     this.chunkView.sync(this.spawner.chunks, this.spawner.revision);
     this.chunkView.setView2d(this.view2d);
-    this.chunkView.update(this.spawner.world.time);
+    this.chunkView.update(this.spawner.world.time, cameraZ);
     this.viewTime += frameDelta;
     this.projectileView.update(this.projectiles.slots, {
       view2d: this.view2d,
@@ -839,7 +1151,7 @@ export class App {
       time: this.viewTime,
       playerZ: z,
     });
-    this.pickupView.update(this.pickups.pickups, this.centerline, this.viewTime);
+    this.pickupView.update(this.pickups.pickups, this.centerline, this.viewTime, z);
     this.theme.update(cameraZ, this.centerline, blend2d);
     // 实时阴影：方向光跟随镜头锚点（阴影贴图只覆盖玩家周围一块区域）；按画质档位控制更新节奏
     if (this.shadowCadence > 0) {
@@ -856,12 +1168,17 @@ export class App {
       { phase, rotateProgress, target2d, clipHalfWidth },
       this.centerline,
     );
+    const active = this.stateMachine.current === 'playing';
+    // 受击表现（镜头震动 / 色差脉冲）：CameraRig 写入理想机位后叠加本帧偏移
+    this.effects.update(frameDelta);
+    this.effects.applyTo(this.cameraRig.camera);
     this.speedLines.setOpacityFactor(windFactor);
     this.speedLines.update(cameraZ, cameraSpeed, speedRatio, frameDelta, this.centerline);
     this.sideSpeedLines.update(z, speedRatio, blend2d, this.centerline);
+    // 速度风声：巡航满速、受击减速随风声减弱、非游戏状态静音（暂停由 AudioManager.setPaused 静音）
+    this.audio.setSpeedLevel(active && !this.player.isDead ? speedRatio : 0);
 
     // 主菜单 / 暂停 / 结算时世界静止：HUD 只显示零值之外的真实状态，但在非 playing 状态隐藏
-    const active = this.stateMachine.current === 'playing';
     this.ui.hud.element.hidden = !active;
     if (active) {
       this.ui.hud.update(
@@ -893,12 +1210,18 @@ export class App {
     this.particles.update(frameDelta);
     // 环境纸瓣跟随镜头锚点（菜单 / 结算时同样缓慢飘落）
     this.ambient.update(frameDelta, cameraZ, this.centerline(cameraZ));
-    // 色调分级动态参数：高速时边缘径向拉伸（受击掉速回落）+ 受击红晕
-    const targetSpeed = active ? speedRatioAt(cameraSpeed) : 0;
+    // 色调分级动态参数：高速时边缘径向拉伸（受击掉速回落）+ 受击红晕 + 色差脉冲
+    // 「减少动态效果」开启时关闭动态模糊（速度径向拉伸）与风线脉动 / 色差脉冲，受击红晕与提示保留
+    const motionReduced = this.save.data.settings.reduceMotion;
+    const targetSpeed = active && !motionReduced ? speedRatioAt(cameraSpeed) : 0;
     const targetDamage = active && this.player.hurtFlash > 0 ? 1 : 0;
-    this.speedFx = damp(this.speedFx, targetSpeed, 6, frameDelta);
+    this.speedFx = motionReduced ? 0 : damp(this.speedFx, targetSpeed, 6, frameDelta);
     this.damageFx = damp(this.damageFx, targetDamage, 16, frameDelta);
-    this.renderer.setGradeState({ speed: this.speedFx, damage: this.damageFx });
+    this.renderer.setGradeState({
+      speed: this.speedFx,
+      damage: this.damageFx,
+      chromatic: this.effects.chromaticLevel,
+    });
     this.renderer.render(this.scene.scene, this.cameraRig.camera, frameDelta);
   }
 
@@ -1026,6 +1349,9 @@ export class App {
     this.dimensionWarning = null;
     this.dimensionWarningAdjustment = 'normal';
     this.switchCountdownZ = null;
+    this.stumbleRecoverPending = false;
+    this.effects.reset();
+    this.autopilot.reset();
 
     this.previousX = 0;
     this.previousY = 0;

@@ -221,6 +221,21 @@ export class PlayerController {
     return this.hurtFlashRemaining;
   }
 
+  /** 已使用跳跃次数（0 地面 / 1 首跳 / 2 二段跳；P8 自动驾驶 live 求解快照用） */
+  get jumpsUsedCount(): number {
+    return this.jumpsUsed;
+  }
+
+  /** 本次滑铲已进行时长（s；未滑铲为 0；P8 自动驾驶 live 求解快照用） */
+  get slideElapsedTime(): number {
+    return this.slideElapsed;
+  }
+
+  /** 土狼时间剩余（s；P8 自动驾驶 live 求解快照用） */
+  get coyoteRemainingTime(): number {
+    return this.coyoteRemaining;
+  }
+
   /** 护盾状态（HUD  / PlayerView 显示用）：有护盾时为 Infinity，无护盾为 0 */
   get shieldRemaining(): number {
     return this.shieldActive ? Number.POSITIVE_INFINITY : 0;

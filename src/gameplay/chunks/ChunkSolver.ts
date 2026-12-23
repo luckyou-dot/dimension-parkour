@@ -48,7 +48,36 @@ export type SolverAction = 'none' | 'jump' | 'slide' | 'left' | 'right';
 export type SolverEntry =
   | { readonly kind: 'grounded'; readonly lane: number }
   | { readonly kind: 'airborne'; readonly lane: number; readonly sinceJump: number }
-  | { readonly kind: 'sliding'; readonly lane: number; readonly elapsed: number };
+  | { readonly kind: 'sliding'; readonly lane: number; readonly elapsed: number }
+  /**
+   * P8：从真实运行状态（任意 chunk 内偏移 z）直接求解（自动驾驶 / 换维过渡结束后重规划）。
+   * z 是相对 chunk 起点的局部坐标；x / y / vy / 跳跃次数 / 滑铲计时 / 变道插值均取自真实控制器。
+   */
+  | {
+      readonly kind: 'live';
+      readonly lane: number;
+      readonly x: number;
+      readonly z: number;
+      readonly y: number;
+      readonly vy: number;
+      readonly grounded: boolean;
+      readonly jumpsUsed: number;
+      readonly sliding: boolean;
+      readonly slideElapsed: number;
+      readonly laneElapsed: number;
+      readonly laneFromX: number;
+      readonly laneToX: number;
+      readonly coyote?: number;
+    };
+
+/** P8 自动驾驶：把「未来某处会合的一枚导弹」作为约束纳入 chunk 求解（只读，不改变游戏逻辑） */
+export interface SolverMissileConstraint {
+  /** 会合点在本 chunk 内的局部 z（m） */
+  readonly z: number;
+  readonly kind: 'missile_slide' | 'missile_run' | 'missile_jump';
+  /** 3D 下导弹所在车道（0/1/2）；2D 可省略（全投影到中道） */
+  readonly lane?: number;
+}
 
 export interface SolveOptions {
   readonly entry: SolverEntry;
@@ -56,6 +85,13 @@ export interface SolveOptions {
   readonly entryTime?: number;
   /** 搜索预算（展开的状态数）；超出即判为未找到 */
   readonly maxExpansions?: number;
+  /**
+   * P8 自动驾驶用：禁止求解路径「落到地面（y < -0.02m）以下」再靠空中跳救回——
+   * 断崖 / 崩塌平台必须提前正常起跳通过，避免把二段跳浪费在坑里、随后躲不开需要跳跃的导弹。
+   */
+  readonly forbidBelowGround?: boolean;
+  /** P8 自动驾驶用：会合窗口（z ± 0.42m）内必须满足对应导弹的竖向 / 车道避让条件 */
+  readonly missile?: SolverMissileConstraint;
 }
 
 export interface SolveResult {
@@ -360,6 +396,21 @@ function entryState(entry: SolverEntry, mode: DimensionMode): SolverState {
   } else if (entry.kind === 'sliding') {
     state.sliding = true;
     state.slideElapsed = entry.elapsed;
+  } else if (entry.kind === 'live') {
+    const twoD = mode === '2d';
+    state.lane = lane;
+    state.x = twoD ? 0 : entry.x;
+    state.laneFromX = twoD ? 0 : entry.laneFromX;
+    state.laneToX = twoD ? 0 : entry.laneToX;
+    state.laneElapsed = entry.laneElapsed;
+    state.z = entry.z;
+    state.y = entry.y;
+    state.vy = entry.vy;
+    state.grounded = entry.grounded;
+    state.jumpsUsed = entry.jumpsUsed;
+    state.sliding = entry.sliding;
+    state.slideElapsed = entry.slideElapsed;
+    state.coyote = entry.coyote ?? 0;
   }
   return state;
 }
@@ -397,11 +448,36 @@ export function solveChunk(definition: ChunkDefinition, options: SolveOptions): 
   const world = new SolverWorld(mode, obstacles);
   const entryTime = options.entryTime ?? 0;
   const maxExpansions = options.maxExpansions ?? 50_000;
-  const totalSteps = Math.ceil(definition.length / (SPEED * DT));
+  // live 入口可能从 chunk 中段开始（换维过渡结束后），只需求解剩余路段
+  const initial = entryState(options.entry, mode);
+  const remaining = Math.max(0, definition.length - Math.max(0, initial.z));
+  const totalSteps = Math.ceil(remaining / (SPEED * DT) - EPSILON);
   const actions = mode === '2d' ? ACTIONS_2D : ACTIONS_3D;
 
-  const initial = entryState(options.entry, mode);
   initial.crumble = crumbles.map(() => -1);
+
+  const missile = options.missile;
+  const missileLaneX =
+    missile === undefined || missile.lane === undefined
+      ? 0
+      : (missile.lane - 1) * CONFIG.world.laneWidth;
+  /** 会合窗口（z ± 0.62m）：导弹长 1.6m + 弹体半径 0.22m + 玩家半径 0.35m，相对速度最慢 31 m/s
+   *  → 玩家 z 方向的实际碰撞区间约 ±0.49m，再留一步离散余量 */
+  const missileSafeAt = (state: SolverState): boolean => {
+    if (missile === undefined) return true;
+    if (state.z < missile.z - 0.62 || state.z > missile.z + 0.62) return true;
+    if (
+      mode === '3d' &&
+      missile.lane !== undefined &&
+      Math.abs(state.x - missileLaneX) > 0.6
+    ) {
+      return true;
+    }
+    const height = state.sliding ? CONFIG.player.slideHeight : CONFIG.player.standHeight;
+    if (missile.kind === 'missile_slide') return state.y > 0.95;
+    if (missile.kind === 'missile_run') return state.y > 1.78 || state.y + height < 1.17;
+    return state.y >= 3.05 || state.y + height <= 2.44;
+  };
 
   const visited = new Set<string>();
   const plan: SolverAction[] = new Array<SolverAction>(totalSteps).fill('none');
@@ -419,15 +495,22 @@ export function solveChunk(definition: ChunkDefinition, options: SolveOptions): 
     visited.add(key);
     expansions += 1;
 
-    // 动态障碍推进到本步的世界时间；崩塌平台先恢复到「上一步更新之后」的状态
+    // 动态障碍推进到本步的世界时间；崩塌平台先恢复到「上一步更新之后」的状态。
+    // P8 修复：每个候选动作尝试前都要重新恢复（子搜索会改写共享的崩塌平台实例；
+    // 不恢复会让回溯后的 action 看到未来分支的 fallen/shaking 状态，得出不真实的路线）。
     const time = entryTime + (state.step + 1) * DT;
-    crumbles.forEach((crumble, i) => crumble.restore(state.crumble[i] ?? -1, time - DT));
-    for (const obstacle of obstacles) obstacle.step(DT, time, probeOf(state));
-    world.collect();
+    const prepareObstacles = (): void => {
+      crumbles.forEach((crumble, i) => crumble.restore(state.crumble[i] ?? -1, time - DT));
+      for (const obstacle of obstacles) obstacle.step(DT, time, probeOf(state));
+      world.collect();
+    };
 
     for (const action of actions) {
+      prepareObstacles();
       const next = advance(state, action, world, mode);
       if (next === null) continue;
+      if (options.forbidBelowGround === true && next.y < -0.02) continue;
+      if (!missileSafeAt(next)) continue;
       crumbles.forEach((crumble, i) => {
         if ((next.crumble[i] ?? -1) < 0 && crumble.phase !== 'idle') next.crumble[i] = time;
       });
@@ -442,6 +525,42 @@ export function solveChunk(definition: ChunkDefinition, options: SolveOptions): 
 
   const solvable = search(initial);
   return { solvable, plan: solvable ? plan : [], expansions, exhausted };
+}
+
+/** 调试：按求解器自己的运动学重放动作序列（检查计划自身是否自洽） */
+export function replaySolverPlan(
+  definition: ChunkDefinition,
+  entry: SolverEntry,
+  entryTime: number,
+  plan: readonly SolverAction[],
+): string[] {
+  const mode: DimensionMode = definition.dimension === '2d' ? '2d' : '3d';
+  const runtime = createChunkRuntime(definition, 0, 0, 0);
+  const obstacles = runtime.obstacles;
+  const crumbles = obstacles.filter(isCrumble);
+  const world = new SolverWorld(mode, obstacles);
+  let state = entryState(entry, mode);
+  state.crumble = crumbles.map(() => -1);
+  const log: string[] = [];
+  for (let i = 0; i < plan.length; i += 1) {
+    const time = entryTime + (state.step + 1) * DT;
+    crumbles.forEach((crumble, j) =>
+      crumble.restore(state.crumble[j] ?? -1, time - DT),
+    );
+    for (const obstacle of obstacles) obstacle.step(DT, time, probeOf(state));
+    world.collect();
+    const action = plan[i] ?? 'none';
+    const next = advance(state, action, world, mode);
+    log.push(
+      `i=${i} z=${state.z.toFixed(2)} y=${state.y.toFixed(2)} g=${state.grounded} sl=${state.sliding} act=${action} -> ${next === null ? 'FAIL' : `${next.z.toFixed(2)},${next.y.toFixed(2)}`}`,
+    );
+    if (next === null) return log;
+    crumbles.forEach((crumble, j) => {
+      if ((next.crumble[j] ?? -1) < 0 && crumble.phase !== 'idle') next.crumble[j] = time;
+    });
+    state = next;
+  }
+  return log;
 }
 
 /** 进入状态：落地 / 跳到一半 / 滑到一半（上一个 chunk 的最后一个障碍会让人这样越过边界） */
@@ -501,7 +620,9 @@ export function verifyChunk(
           ? ''
           : entry.kind === 'airborne'
             ? `+${entry.sinceJump}s`
-            : `+${entry.elapsed}s`;
+            : entry.kind === 'sliding'
+              ? `+${entry.elapsed}s`
+              : `@${entry.z.toFixed(2)}m`;
       failures.push(
         `进入=${entry.kind}${detail} 车道=${entry.lane} t0=${entryTime.toFixed(2)}：` +
           (result.exhausted

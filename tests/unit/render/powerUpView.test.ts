@@ -23,7 +23,8 @@ describe('道具外观：护盾 / 磁铁', () => {
     const field = scene.children.find((child) => child instanceof THREE.Group && child.name === 'magnet-field');
     let ringCount = 0;
     let sparkCount = 0;
-    scene.traverse((node) => {
+    // 只在磁场组内统计（P8 起角色光环的五枚浮游晶片也合并成了 Octahedron 的 InstancedMesh，count = 5）
+    field?.traverse((node) => {
       if (node instanceof THREE.InstancedMesh && node.geometry instanceof THREE.OctahedronGeometry) {
         sparkCount += 1;
         expect(node.count).toBeGreaterThanOrEqual(20);

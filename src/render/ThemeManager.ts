@@ -57,8 +57,38 @@ export interface TrackMaterials {
 interface BackdropEntry {
   readonly layer: BackdropLayer;
   readonly material: THREE.MeshBasicMaterial;
-  /** 依次为：-X 侧两份副本、+X 侧两份副本 */
-  readonly meshes: readonly THREE.Mesh[];
+  /** P8 合并为每层 1 份（几何内含左右两侧 × 两份首尾相接副本）：每层 1 次绘制 */
+  readonly mesh: THREE.Mesh;
+}
+
+/**
+ * 把远景层几何复制成「左右两侧 × 前后两份」（x 平移 ±offset、z 平移 length）：
+ * 每层只需 1 次绘制（原 4 次 → 1 次：每侧各两份首尾相接，再合并两侧）。
+ */
+function pairBackdropGeometry(
+  source: THREE.BufferGeometry,
+  length: number,
+  offset: number,
+): THREE.BufferGeometry {
+  const position = source.getAttribute('position') as THREE.BufferAttribute;
+  const src = position.array as Float32Array;
+  const vertexCount = position.count;
+  const copies = 4;
+  const merged = new Float32Array(src.length * copies);
+  for (let copy = 0; copy < copies; copy += 1) {
+    const side = copy % 2 === 0 ? -1 : 1;
+    const zShift = copy < 2 ? 0 : length;
+    const base = copy * src.length;
+    merged.set(src, base);
+    for (let i = 0; i < vertexCount; i += 1) {
+      const offsetIndex = base + i * 3;
+      merged[offsetIndex] = (merged[offsetIndex] ?? 0) + side * offset;
+      merged[offsetIndex + 2] = (merged[offsetIndex + 2] ?? 0) + zShift;
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(merged, 3));
+  return geometry;
 }
 
 /** 纸云几何：多团压扁的折面球紧密叠成一朵团云，顶点色烘出亮面奶油白与底面淡蓝灰 */
@@ -171,14 +201,11 @@ export class ThemeManager {
         depthWrite: false,
         fog: false,
       });
-      const meshes: THREE.Mesh[] = [];
-      for (let i = 0; i < 4; i += 1) {
-        const mesh = new THREE.Mesh(layer.geometry, material);
-        mesh.frustumCulled = false;
-        game.scene.add(mesh);
-        meshes.push(mesh);
-      }
-      this.entries.push({ layer, material, meshes });
+      const mergedGeometry = pairBackdropGeometry(layer.geometry, BACKDROP_LENGTH, layer.offset);
+      const mesh = new THREE.Mesh(mergedGeometry, material);
+      mesh.frustumCulled = false;
+      game.scene.add(mesh);
+      this.entries.push({ layer, material, mesh });
     }
 
     // 地板外田野平面：360m 大平面，贴图 8×8 平铺（每块 45m）
@@ -275,16 +302,13 @@ export class ThemeManager {
     const length = BACKDROP_LENGTH;
     const scaleY = lerp(1, BACKDROP_SCALE_2D, view2d);
     for (const entry of this.entries) {
-      const { layer, meshes } = entry;
+      const { layer, mesh } = entry;
       const elevation = layer.elevation ?? 0;
-      // 剪影相对相机以 (1 - parallax) 的速度后退：偏移量按 length 循环，两份副本首尾相接
+      // 剪影相对相机以 (1 - parallax) 的速度后退：偏移量按 length 循环，几何内含两份首尾相接副本 + 左右两侧
       const wrap = (((layer.parallax * cameraZ) % length) + length) % length;
       const z0 = cameraZ - length / 2 - wrap;
-      meshes.forEach((mesh, i) => {
-        const side = i < 2 ? -1 : 1;
-        mesh.position.set(centerX + side * layer.offset, elevation * scaleY, z0 + (i % 2) * length);
-        mesh.scale.y = scaleY;
-      });
+      mesh.position.set(centerX, elevation * scaleY, z0);
+      mesh.scale.y = scaleY;
     }
   }
 

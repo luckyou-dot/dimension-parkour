@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../../../src/app/config';
-import { replayPlan, solveChunk, verifyChunk } from '../../../src/gameplay/chunks/ChunkSolver';
+import { replayPlan, replaySolverPlan, solveChunk, verifyChunk } from '../../../src/gameplay/chunks/ChunkSolver';
 import type { ChunkDefinition } from '../../../src/gameplay/chunks/ChunkTypes';
 import { validateChunk } from '../../../src/gameplay/chunks/ChunkValidator';
 import { CHUNK_MANIFEST } from '../../../src/gameplay/chunks/data';
@@ -43,6 +43,39 @@ describe('chunk 无头求解', () => {
       }
     },
   );
+
+  it('live 入口（空中 / chunk 中段）从不同绝对 worldTime 求解：计划一致且可无伤回放', () => {
+    // 2d-crumble 含崩塌平台（踩上 0.6s 后塌陷）：回归验证
+    // ① 求解器 -1 未触发哨兵不被当成 triggeredAt；② 崩塌计时不因绝对时间 / 浮点边界差一帧。
+    const source = manifestChunks().find((item) => item.id === '2d-crumble');
+    expect(source).toBeDefined();
+    if (source === undefined) return;
+    const chunk = applyThemeVariant(source);
+    const entry = {
+      kind: 'live' as const,
+      lane: 1,
+      x: 0,
+      z: 0.12,
+      y: 0.41,
+      vy: -13.7,
+      grounded: false,
+      jumpsUsed: 2,
+      sliding: false,
+      slideElapsed: 0,
+      laneElapsed: 0.16,
+      laneFromX: 0,
+      laneToX: 0,
+      coyote: 0,
+    };
+    const early = solveChunk(chunk, { entry, entryTime: 0, maxExpansions: 120_000 });
+    const late = solveChunk(chunk, { entry, entryTime: 227.4, maxExpansions: 120_000 });
+    expect(early.solvable).toBe(true);
+    expect(late.solvable).toBe(true);
+    expect(late.plan).toEqual(early.plan);
+    const trace = replaySolverPlan(chunk, entry, 227.4, late.plan);
+    expect(trace.some((line) => line.includes('FAIL')), trace.at(-1)).toBe(false);
+    expect(trace.length).toBe(late.plan.length);
+  });
 
   it('求解出的动作序列交给真实 PlayerController 回放：无受击、无失败', () => {
     for (const chunk of manifestChunks()) {

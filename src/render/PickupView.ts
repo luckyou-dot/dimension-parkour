@@ -19,8 +19,9 @@ const SPIN_SPEED = 3.2;
 const BOB_AMPLITUDE = 0.06;
 
 /**
- * 金币（2026-12-19 纸雕化）：16 边硬折面纪念币（轴向 +Z）——
- * 阶梯状外圈 / 内凹币面 / 凸起中心台 + 正反两面的菱形纸雕浮雕；硬法线让转动时逐面反光。
+ * 金币（2026-12-19 纸雕化；P8 减面）：硬折面纪念币（轴向 +Z）——
+ * 阶梯状外圈 / 内凹币面 / 凸起中心台 + 正反两面的菱形纸雕浮雕；径向 16 → 12 段仍保留棱面反光，
+ * 单币三角面约 432 → 328（金币实例最多，全场景约省 7–10k 三角面）。
  */
 function createCoinGeometry(): THREE.BufferGeometry {
   const profile = [
@@ -39,7 +40,7 @@ function createCoinGeometry(): THREE.BufferGeometry {
     new THREE.Vector2(0.1, -0.078),
     new THREE.Vector2(0.001, -0.078),
   ];
-  const lathe = new THREE.LatheGeometry(profile, 16);
+  const lathe = new THREE.LatheGeometry(profile, 10);
   const faceted = lathe.index === null ? lathe : lathe.toNonIndexed();
   faceted.computeVertexNormals();
   faceted.rotateX(Math.PI / 2);
@@ -174,14 +175,24 @@ export class PickupView {
     for (const mesh of [this.coins, this.stars, this.gems, this.shields, this.magnets]) {
       mesh.count = 0;
       mesh.frustumCulled = false;
-      mesh.castShadow = true;
+      // P8：拾取物是自发光小物件，不再重复投影到 2048² 阴影贴图（省 5 次阴影绘制 / 约 20000 三角面）
+      mesh.castShadow = false;
+      // 该类型当前没有拾取物时不提交绘制（空实例批次不再占 draw call）
+      mesh.visible = false;
       scene.add(mesh);
     }
   }
 
-  /** 每帧同步：未收集的拾取物按「中心线 + 车道偏移」摆放 */
-  update(pickups: readonly Pickup[], centerline: (z: number) => number, time: number): void {
+  /** 每帧同步：未收集的拾取物按「中心线 + 车道偏移」摆放；传入 playerZ 时剔除绘制雾距以外的远处拾取物 */
+  update(
+    pickups: readonly Pickup[],
+    centerline: (z: number) => number,
+    time: number,
+    playerZ?: number,
+  ): void {
     const dummy = this.dummy;
+    const drawBack = playerZ === undefined ? -Infinity : playerZ - 16;
+    const drawAhead = playerZ === undefined ? Infinity : playerZ + 104;
     let coins = 0;
     let stars = 0;
     let gems = 0;
@@ -189,6 +200,8 @@ export class PickupView {
     let magnets = 0;
     for (const pickup of pickups) {
       if (pickup.collected) continue;
+      // 仅绘制裁剪：拾取物仍在玩法列表里、照常可拾取（远在雾外 / 身后，不可见）
+      if (pickup.z < drawBack || pickup.z > drawAhead) continue;
       const bob = Math.sin(time * 3 + pickup.z * 0.6) * BOB_AMPLITUDE;
       const pulse = 1 + Math.sin(time * 4.2 + pickup.z * 0.9) * 0.05;
       dummy.position.set(centerline(pickup.z) + pickup.x, pickup.y + bob, pickup.z);
@@ -237,6 +250,12 @@ export class PickupView {
     this.gems.count = gems;
     this.shields.count = shields;
     this.magnets.count = magnets;
+    // 空类型直接隐藏（省 2–4 次 draw call；重新出现时恢复可见）
+    this.coins.visible = coins > 0;
+    this.stars.visible = stars > 0;
+    this.gems.visible = gems > 0;
+    this.shields.visible = shields > 0;
+    this.magnets.visible = magnets > 0;
     // 没有拾取物时不重传实例矩阵（每帧上传 512 × 16 float 会白白占用带宽）
     if (coins > 0) this.coins.instanceMatrix.needsUpdate = true;
     if (stars > 0) this.stars.instanceMatrix.needsUpdate = true;

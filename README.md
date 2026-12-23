@@ -2,8 +2,8 @@
 
 无尽跑酷原型：角色始终自动向前奔跑，在「3D 追尾」与「2D 正交侧视」之间**自动切换**，用跳跃、二段跳、滑铲和变道穿过障碍，收集金币、星星与高分宝石，并可拾取护盾 / 磁铁道具。撞上三车道低梁或立柱都会直接失败，失败后镜头会减速前移、把角色甩出画面；撞上轻障碍会减速、恢复期再次撞上轻障碍会连续受击失败；被导弹碰到直接失败；被甩出画面、撞上障碍、被导弹击中、连续受击或掉出赛道都会结束本轮。
 
-> **当前完成度：P1–P7 已完成并推送（最新提交 `d2d34ee`，2026-12-20）。** P7 交付了主菜单、设置、暂停、完整结算、存档与角色 GLB；2026-12-18 起收敛为**唯一主题「纸雕白昼」**与**唯一外观「棱镜 · Prism」**（主菜单不再有外观选择入口），完成**画质 2.0**（自适应三档画质 + 手写轻量后期链、2048² 实时阴影 + 冷色补光、512² 纸雕天空、6 层远景、17 类路侧 + 7 类前景、拼布田野与 3D 纸云、V 形箭头速度带、棱镜光环、环境纸瓣）；角色模型经多轮重做为 **12 关节节点人类跑者**（7 材质 28 张内嵌贴图 / 14292 三角面 / 高 1.88m）。2026-12-20 的第二十三～二十五批（高台、3D / 2D 高台随机投放、换维间隔变慢、宝石 / 护盾 / 磁铁道具、单跳上高台与加长、道具独立出现 / 磁铁特效优化、背景音乐与音效）、2026-12-22 第二十六批（金币 / 星星清脆拾取音、宝石 / 护盾 / 磁铁独立声乐、重选跳跃与滑铲音效、轻障碍 / 致命撞击专属音效）以及 2026-12-28 第二十七～三十一批（跳跃音效改 Plumber Jump、3D 高台可见性修复、3D 道具专属车道与保底、护盾常驻、F1 禁用、死代码清理与高台跑道 / 随机种子修正）已落码并验证通过，**尚未提交**，等用户审查。P8（屏幕震动 / 减少动态效果、性能、完整自测与文档定稿）尚未开始。
-> 阶段划分、进度、已确认的设计决策与交接说明见 [docs/PHASES.md](docs/PHASES.md)（新对话先读该文件的「当前进度与交接」一节），目录规范见 [docs/FILE_STRUCTURE.md](docs/FILE_STRUCTURE.md)，数值依据见 [docs/BALANCE.md](docs/BALANCE.md)，chunk 字段与各类障碍的 2D / 3D 解法见 [docs/CHUNK_FORMAT.md](docs/CHUNK_FORMAT.md)，架构与相机过渡实现见 [docs/TECH_DESIGN.md](docs/TECH_DESIGN.md)。
+> **当前完成度：P1–P8 已完成，用户已审核通过，改动待提交。** P1–P7 已提交并推送（最新提交 `6c23e24`，2026-12-28，含第三十二批「换局随机种子后 ChunkView 槽位重建修复」）；**P8（屏幕震动 / 减少动态效果、性能优化、完整自测、文档定稿）与第三十三批（稀有道具防重复、2D 断崖去掉顶部横条）已于 2026-12-28 落码并验证通过，工作区已完成收尾整理（临时文件 / 旧截图 / 死代码清理、文档校正），尚未提交**（改动清单见 [docs/PHASES.md](docs/PHASES.md) 头部「2026-12-28 P8」「第三十三批」「2026-12-23 工作区整理」条目，验收数据见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)，设计总览见 [docs/GDD.md](docs/GDD.md)）。P7 交付了主菜单、设置、暂停、完整结算、存档与角色 GLB；2026-12-18 起收敛为**唯一主题「纸雕白昼」**与**唯一外观「棱镜 · Prism」**（主菜单不再有外观选择入口），完成**画质 2.0**（自适应三档画质 + 手写轻量后期链、2048² 实时阴影 + 冷色补光、512² 纸雕天空、6 层远景、17 类路侧 + 7 类前景、拼布田野与 3D 纸云、V 形箭头速度带、棱镜光环、环境纸瓣）；角色模型经多轮重做为 **12 关节节点人类跑者**（7 材质 28 张内嵌贴图 / 14292 三角面 / 高 1.88m）。2026-12-20 第二十三～二十五批（高台、3D / 2D 高台随机投放、换维间隔变慢、宝石 / 护盾 / 磁铁道具、单跳上高台与加长、道具独立出现 / 磁铁特效优化、背景音乐与音效）、2026-12-22 第二十六批（金币 / 星星清脆拾取音、宝石 / 护盾 / 磁铁独立声乐、重选跳跃与滑铲音效、轻障碍 / 致命撞击专属音效）、2026-12-28 第二十七～三十二批（Plumber Jump 跳跃音、3D 高台可见性修复、3D 道具专属车道与保底、护盾常驻、F1 禁用、死代码清理、高台摆放 / 随机种子修正、换种子后槽位重建修复）均已提交。P8 新增受击镜头震动 / 色差脉冲、速度风声与恢复音、速度风线脉动与动态模糊联动、三档画质实测达标（首段中位 low 115 / medium 122 / high 124 draw call，87.1k–96.8k 三角面；3000m 全程中位 121–128 draw / 74.5–77.5k 三角面，飞行物预警瞬态峰值 164–172）、无头 3000m 模拟与浏览器实跑 3000m 自测。
+> 阶段划分、进度、已确认的设计决策与交接说明见 [docs/PHASES.md](docs/PHASES.md)（新对话先读该文件的「当前进度与交接」一节），目录规范见 [docs/FILE_STRUCTURE.md](docs/FILE_STRUCTURE.md)，数值依据见 [docs/BALANCE.md](docs/BALANCE.md)，chunk 字段与各类障碍的 2D / 3D 解法见 [docs/CHUNK_FORMAT.md](docs/CHUNK_FORMAT.md)，架构与相机过渡实现见 [docs/TECH_DESIGN.md](docs/TECH_DESIGN.md)，设计总览见 [docs/GDD.md](docs/GDD.md)，验收清单见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md)。
 
 ## 操作
 
@@ -93,6 +93,14 @@
 
 **第四批（2026-12-18）角色建模升级 + 自适应画质 / 卡帧修复**：`prism.glb` 重建为 6 个带关节枢轴的可动部件（头 / 躯干 / 双臂 / 双腿，3144 三角面，倒角折面晶甲 + 背后棱晶翼 + 悬浮棱片），`PlayerView` 按部件名驱动程序化骨骼动画（跑动摆臂摆腿 / 腾空 / 滑铲 / 待机）、菲涅尔轮廓光、核心 / 棱翼自发光呼吸、5 枚浮游晶片、地面光环、速度拖尾与落地冲击环。渲染改为**三档自适应画质**（`high / medium / low`，仅降不升；集显 / 移动 GPU 从 medium 起步，软件渲染 low）+ 手写轻量后期链（亮部提取 → 低分辨率高斯模糊 → 单次合成，取代 5 级 mip 的 UnrealBloomPass）+ 阴影按档位刷新（2048² 每帧 / 1024² 隔帧 / 不更新）+ HUD 去掉 `backdrop-filter`、逻辑步与 DOM 逐帧热点收敛；同时修复 `setGradeState` uniform 失效。集显实测默认档 24.9 → 80.9 FPS，玩法数值不变。详见 [docs/PHASES.md](docs/PHASES.md) 头部与 [docs/BALANCE.md](docs/BALANCE.md) §14.4。
 
+## P8 润色、性能与自测（2026-12-28）
+
+- **受击与速度反馈**：新增 `src/render/Effects.ts`——受击 / 护盾破碎 / 死亡叠加镜头震动（trauma² 曲线 + 确定性三角噪声位移与滚转）并触发后期色差脉冲（画面边缘红蓝分离）；合成着色器新增 `uChromatic`。速度感完整化：近景风线加密到 88 条（长 2.2–5.4m）并做整体 / 逐条脉动；高速边缘径向拉伸（动态模糊）随速度比例变化；`AudioManager` 新增 WebAudio 循环带通噪声速度风声（随速度 / 主音量 / 暂停 / 切后台变化）与受击恢复时的上升双音恢复音。跳跃拉伸 / 落地压缩 / 跑动摆动 / 前倾低姿滑铲沿用既有程序化动画。
+- **设置开关实时生效**：设置页「屏幕震动」「减少动态效果」在首帧与运行中实时应用（`applyRuntimeSettings`）。关闭屏幕震动 = 不再叠加镜头震动；开启减少动态效果 = 关闭镜头震动、色差脉冲、动态模糊（速度径向拉伸归零）、风线整体与逐条脉动及 2D 速度线脉动（冻结并收短 0.82×），受击红晕与提示保留（换维 FOV / 投影过渡属于核心玩法表现，未收敛）。
+- **性能优化（三档实测达标）**：`ChunkView` 路面成对条带合并（每槽位 10 → 6 次绘制）、车道虚线 / 速度带 / 边柱跨槽位共享 3 个 InstancedMesh、路侧 17 类 / 近景 7 类改为每类一个 `THREE.BatchedMesh`（3D 原色 / 2D 降饱和各一套，同材质每套 1 次绘制）、按可见 z 范围裁剪实例（3D 前方 132m / 2D 前方 30m）并隐藏视野外障碍、路面槽位按可见范围整段裁剪（3D 前方 150m / 相机身后 2m，2D 正交视野附近）；障碍装饰件 3D 78m 外隐藏（远距 LOD）；`ThemeManager` 远景每层几何合并为「左右两侧 × 前后两份」1 个网格（24 → 6 次绘制）；角色光环 5 枚浮游晶片改为 1 个 InstancedMesh；GLB 不再直接投射实时阴影，改由 layer 1 低面数胶囊代理投射（滑铲时压扁）；障碍装饰件与拾取物不投影、空拾取物类型不提交绘制；金币 Lathe 段数 16 → 10、拾取物按前后范围裁剪绘制；`paperKit` 小球自动降为 detail 0。**实测（无头 Chrome 软件渲染、1280×720，3D 游玩首段三次采样中位数，含阴影 / 后期总计）**：low 115 draw call / 87.1k 三角面、medium 122 / 95.5k、high 124 / 96.8k（优化前 high 约 151 / 103k）。**3000m 全程浏览器实跑（low 档，两次实跑）**：中位数 121–128 draw call / 74.5–77.5k 三角面，飞行物预警在场时瞬态峰值 164–172（稳态 ≤ 150）。「1080p 中端集显 ≥ 55 FPS」需实机确认（无头软件渲染 FPS 不具参考性）。
+- **完整自测**：`src/app/Autopilot.ts`（dev-only `?autopilot=1`）用 `ChunkSolver` live 入口从真实玩家状态求解，前瞻拼接下一段同维度 chunk，并把会合点在本段 / 下一段的导弹作为求解约束；导弹规避用固定步运动学策略预演生成整段安全动作序列。`tests/sim/simulateRun.ts` + `tests/sim/run3000m.test.ts`（无头 3000m 模拟，种子 20261228 / 20261229 无死亡、无受击、无规划失败）与 `scripts/sim-run.ts`（命令行入口）；`scripts/smoke-browser.ts --scenario p8` 在浏览器实跑 ≥3000m（`?autopilot=1&turbo=24`，10 项 checks 全过：3015–3077m / 换维 22 次 / 132–139 次规划 0 失败 / 0 异常 / 无外链资源）。修复 `ChunkSolver` live 入口回溯时崩塌平台状态泄漏与 `CrumbleObstacle.restore` 的 `-1` 哨兵 / 逐帧计时偏差。
+- **dev 快照**：F1 调试面板保持移除；新增 dev-only 只读 `window.__app.devSnapshot()`（state / player / world / dimension / difficulty / quality.renderStats / effects / audio / autopilot），冒烟与降速脚本改为轮询该快照拼装调试文本。
+
 ## 运行
 
 环境：Node.js `v26.14.0` LTS（`^22.12 || ^24 || >=26` 均可）、pnpm `11.x`。
@@ -122,14 +130,18 @@ pnpm format     # prettier --write .
 ```bash
 pnpm dev                                   # 另开一个终端
 node scripts/smoke-browser.ts              # 页面状态 + 控制台 + 截图
-node scripts/smoke-browser.ts --scenario p4 --wait 500 --out .screenshots/p4   # 240m 起跑后自动切 2D / 预警 / 两段式换维 / 锁中道 / 之后切回 3D
+node scripts/smoke-browser.ts --scenario p4 --wait 500 --out .screenshots/p4   # 240m 起跑后自动切 2D / 预警 / 两段式换维 / 锁中道 / 之后切回 3D（17 项 checks）
 node scripts/smoke-browser.ts --scenario p5 --wait 500 --out .screenshots/p5   # chunk 标识 / 碰撞体 / 弯道 yaw / 3D→2D 切换
 node scripts/smoke-browser.ts --scenario p6 --wait 500 --out .screenshots/p6   # 每进入一个新 chunk 截图，核对 12 类障碍的外观
 node scripts/smoke-browser.ts --scenario p6b --wait 500 --out .screenshots/p6b   # 计分 / 金币 / HUD 文本 + 飞行物在场时定格截图
 node scripts/smoke-browser.ts --scenario p6c --wait 500 --out .screenshots/p6c   # 难度阶段在 500m 切换 / 喘息段 chunk
-node scripts/smoke-browser.ts --scenario p7 --wait 1500 --out .screenshots/p7  # 完整界面流程：主菜单 / 设置 / 说明 / 暂停 / 结算 / 重试 / 存档恢复（16 项 checks）
+node scripts/smoke-browser.ts --scenario p7 --wait 1500 --out .screenshots/p7  # 完整界面流程：主菜单 / 设置 / 说明 / 暂停 / 结算 / 重试 / 存档恢复（17 项 checks）
+node scripts/smoke-browser.ts --url http://127.0.0.1:5176/ --scenario p8 --wait 1500 --out .screenshots/p8-3000m   # 浏览器实跑 ≥3000m：dev-only 自动驾驶 + 逻辑快进（10 项 checks）
 node scripts/smoke-throttle.ts --rate 6    # CPU 降速 6×，验证单帧逻辑步 ≤ 6
+node scripts/sim-run.ts --seed 20261228 --distance 3000   # 无头整局模拟（零渲染，真实玩法系统 + Autopilot，输出 JSON + 堆内存增量）
 ```
+
+P8 起调试文本由 dev-only 只读快照 `window.__app.devSnapshot()` 拼装（不再读取已移除的 F1 调试面板）；`--scenario p8` 会自动加 `?autopilot=1&skipMenu=1&fx=low&turbo=24`（不开启 `?god=1`，不跳过障碍判定）。
 
 浏览器路径可用环境变量 `CHROME_PATH` 指定。注意无头环境是软件渲染，FPS 不具参考性。已有 dev 进程时 `pnpm dev` 会被命令锁拦下，可另起 `pnpm exec vite --port 5174 --strictPort --bypass-lock` 并用 `--url http://127.0.0.1:5174/` 跑冒烟。
 
@@ -143,4 +155,6 @@ node scripts/smoke-throttle.ts --rate 6    # CPU 降速 6×，验证单帧逻辑
 
 ## 第三方素材与许可
 
-当前**没有任何外部素材**：几何体、材质、贴图全部由代码程序化生成。唯一入包模型是 `public/assets/models/prism.glb`（棱镜 · Prism，由 `art-source/blender/build_characters.py` 在 Blender 5.3 中程序化建模，`art-source/blender/prism_textures.py` 生成 28 张内嵌 PBR 贴图；2026-12-19 v8 美术升级为人类跑者：象牙白折纸机能夹克 / 深靛蓝拼袖束脚裤 / 动漫风杏眼人脸 / 层次长发 + UV + 7 材质 28 张程序化贴图：12 个关节节点（v13 已移除 4 段披帛）/ 14292 三角面 / 高 1.88m / 约 1.74MB；项目自有、可复现；来源与校验规范见 [docs/ASSET_PIPELINE.md](docs/ASSET_PIPELINE.md)）。
+- **几何体、材质、贴图**：全部由代码程序化生成（无外部模型 / 贴图素材）。
+- **角色模型**：唯一入包模型 `public/assets/models/prism.glb`（棱镜 · Prism，由 `art-source/blender/build_characters.py` 在 Blender 5.3 中程序化建模，`art-source/blender/prism_textures.py` 生成 28 张内嵌 PBR 贴图；2026-12-19 v8 美术升级为人类跑者：象牙白折纸机能夹克 / 深靛蓝拼袖束脚裤 / 动漫风杏眼人脸 / 层次长发 + UV + 7 材质 28 张程序化贴图：12 个关节节点（v13 已移除 4 段披帛）/ 14292 三角面 / 高 1.88m / 约 1.74MB；项目自有、可复现；来源与校验规范见 [docs/ASSET_PIPELINE.md](docs/ASSET_PIPELINE.md)）。
+- **音频**：BGM 与全部 SFX 为 **CC0 1.0** 素材（BGM Juhani Junkala《5 Chiptunes (Action)》；SFX 来自 SaturaLabs / Joth / Kenney / Aeva），来源、作者、协议与文件映射见 [public/audio/CREDITS.txt](public/audio/CREDITS.txt)；无 CC-BY / NC / ND 素材。

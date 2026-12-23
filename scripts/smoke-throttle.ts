@@ -5,7 +5,8 @@
  * 用法：
  *   node scripts/smoke-throttle.ts [--url http://127.0.0.1:5173/] [--rate 6] [--wait 4000]
  *
- * 判定：降速期间从 F1 调试面板读取「逻辑步 N」，最大值应 <= 0.1s / (1/60s) = 6。
+ * 判定：降速期间从 dev-only 快照 `window.__app.devSnapshot().frame.logicSteps` 采样每帧逻辑步数，
+ * 最大值应 <= 0.1s / (1/60s) = 6（P8 起 F1 调试面板已删除，改用只读快照）。
  * 环境变量：CHROME_PATH 可指定浏览器路径；SMOKE_PORT 可指定调试端口（默认 9334）。
  */
 import { spawn } from 'node:child_process';
@@ -158,19 +159,22 @@ async function main(): Promise<void> {
 
   await send('Page.navigate', { url });
   await sleep(2000);
-  await evaluate(
-    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1', bubbles: true }))`,
-  );
+  for (let i = 0; i < 60; i += 1) {
+    const ready = await evaluate(
+      `(() => { const el = document.querySelector('.loading-screen'); return !!el && el.hidden && !!window.__app?.devSnapshot; })()`,
+    );
+    if (ready === true) break;
+    await sleep(200);
+  }
 
   // 采样降速期间每一帧的逻辑步数
   await evaluate(`
     window.__maxSteps = 0;
     window.__samples = 0;
     (function sample() {
-      const text = document.querySelector('.debug-panel')?.textContent ?? '';
-      const match = /逻辑步 (\\d+)/.exec(text);
-      if (match) {
-        window.__maxSteps = Math.max(window.__maxSteps, Number(match[1]));
+      const steps = window.__app?.devSnapshot?.()?.frame?.logicSteps;
+      if (typeof steps === 'number') {
+        window.__maxSteps = Math.max(window.__maxSteps, steps);
         window.__samples += 1;
       }
       requestAnimationFrame(sample);
@@ -180,14 +184,12 @@ async function main(): Promise<void> {
   await send('Emulation.setCPUThrottlingRate', { rate });
   await sleep(waitMs);
   const throttled = (await evaluate(
-    `({ maxSteps: window.__maxSteps, samples: window.__samples, panel: document.querySelector('.debug-panel')?.textContent ?? null })`,
-  )) as { maxSteps: number; samples: number; panel: string | null };
+    `({ maxSteps: window.__maxSteps, samples: window.__samples, snapshot: window.__app?.devSnapshot?.() ?? null })`,
+  )) as { maxSteps: number; samples: number; snapshot: unknown };
 
   await send('Emulation.setCPUThrottlingRate', { rate: 1 });
   await sleep(1500);
-  const recovered = (await evaluate(
-    `document.querySelector('.debug-panel')?.textContent ?? null`,
-  )) as string | null;
+  const recovered = await evaluate(`window.__app?.devSnapshot?.() ?? null`);
 
   console.log(JSON.stringify({ url, rate, throttled, recovered, exceptions }, null, 2));
 

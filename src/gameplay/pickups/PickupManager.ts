@@ -19,6 +19,12 @@ import {
 import { CENTER_LANE, laneCenterAt } from '../LaneSystem';
 
 export type PickupKind = 'coin' | 'star' | 'gem' | 'shield' | 'magnet';
+/** 稀有道具（宝石 / 护盾 / 磁铁）：独立出现，且相邻两个不会同种 / 过近 */
+export type SpecialPickupKind = 'gem' | 'shield' | 'magnet';
+
+export function isSpecialPickupKind(kind: PickupKind): kind is SpecialPickupKind {
+  return kind === 'gem' || kind === 'shield' || kind === 'magnet';
+}
 
 export interface Pickup {
   readonly id: number;
@@ -156,7 +162,14 @@ function lanesReachedBy(x: number): number[] {
  */
 export function generatePickups(
   chunk: ChunkRuntime,
-  options: { readonly forceSpecial?: boolean; readonly seed?: number } = {},
+  options: {
+    readonly forceSpecial?: boolean;
+    readonly seed?: number;
+    /** 禁止出现的稀有道具种类（避免与上一个稀有道具相同） */
+    readonly avoidSpecialKind?: SpecialPickupKind | null;
+    /** 本 chunk 是否允许出现稀有道具（false = 与上一个道具距离不足，直接不放） */
+    readonly allowSpecial?: boolean;
+  } = {},
 ): Pickup[] {
   const { lineHeight, slideLineHeight, lineSpacing, lineCount, minSpacing, lineMargin } =
     CONFIG.pickups;
@@ -339,7 +352,11 @@ export function generatePickups(
   // 稀有道具（第二十五批）：独立出现，不与金币 / 星星混在一起。
   // 第二十九批修复：3D 若三条车道都有金币也常常找不到「空车道」导致 3D 几乎见不到道具；
   // 改为选一条车道作为专属道具车道——清空该车道本 chunk 的其它拾取物，再把道具单独放在这条车道上。
-  const specialKind = rollSpecialPickup(rng, options.forceSpecial === true);
+  // 第三十三批：allowSpecial=false（与上一个道具太近）时完全不放；避免连续两个稀有道具同种。
+  const specialKind =
+    options.allowSpecial === false
+      ? null
+      : rollSpecialPickup(rng, options.forceSpecial === true, options.avoidSpecialKind ?? null);
   if (specialKind !== null) {
     const placed = placeSpecialPickup({
       chunk,
@@ -517,6 +534,9 @@ export class PickupManager {
   private first3dSpecialDone = false;
   /** 连续多少个 3D chunk 没有出稀有道具（达到阈值强制投放，避免长时间看不到 3D 道具） */
   private chunks3dWithoutSpecial = 0;
+  /** 上一个稀有道具的种类与位置（第三十三批：相邻道具不同种、且至少间隔 specialMinGap） */
+  private lastSpecialKind: SpecialPickupKind | null = null;
+  private lastSpecialZ = -Infinity;
   /** 本局随机种子：混入拾取物生成，避免每局道具 / 稀有道具种类与位置都一模一样 */
   private runSeed = 0;
 
@@ -555,15 +575,25 @@ export class PickupManager {
       alive.add(chunk.index);
       if (this.byChunk.has(chunk.index)) continue;
       const is3d = chunk.definition.dimension === '3d';
+      // 第三十三批：相邻两个稀有道具至少间隔 specialMinGap（按 chunk 起点保守估算），且不会同种
+      const gapBlocked = chunk.startZ - this.lastSpecialZ < CONFIG.pickups.specialMinGap;
       // 第二十九批：3D 道具保底——第一个 3D chunk 必出；之后连续 3 个 3D chunk 没出则下一个强制出
-      const forceSpecial = is3d && (!this.first3dSpecialDone || this.chunks3dWithoutSpecial >= 3);
-      const generated = generatePickups(chunk, { forceSpecial, seed: this.runSeed });
+      const forceSpecial =
+        is3d && !gapBlocked && (!this.first3dSpecialDone || this.chunks3dWithoutSpecial >= 3);
+      const generated = generatePickups(chunk, {
+        forceSpecial,
+        seed: this.runSeed,
+        allowSpecial: !gapBlocked,
+        avoidSpecialKind: this.lastSpecialKind,
+      });
       this.byChunk.set(chunk.index, generated);
+      const special = generated.find((pickup) => isSpecialPickupKind(pickup.kind));
+      if (special !== undefined) {
+        this.lastSpecialKind = special.kind as SpecialPickupKind;
+        this.lastSpecialZ = special.z;
+      }
       if (is3d) {
-        const hasSpecial = generated.some(
-          (pickup) => pickup.kind === 'gem' || pickup.kind === 'shield' || pickup.kind === 'magnet',
-        );
-        if (hasSpecial) {
+        if (special !== undefined) {
           this.first3dSpecialDone = true;
           this.chunks3dWithoutSpecial = 0;
         } else if (this.first3dSpecialDone) {
@@ -629,17 +659,30 @@ export class PickupManager {
     this.magnetRemainingTime = 0;
     this.first3dSpecialDone = false;
     this.chunks3dWithoutSpecial = 0;
+    this.lastSpecialKind = null;
+    this.lastSpecialZ = -Infinity;
   }
 }
 
-/** 稀有道具抽取：force 为 true 时跳过概率判定（保底）；否则先按 specialChance 掷一次 */
-function rollSpecialPickup(rng: Rng, force = false): PickupKind | null {
+/**
+ * 稀有道具抽取：force 为 true 时跳过概率判定（保底）；否则先按 specialChance 掷一次。
+ * avoid 指定一个本次不出的种类（与上一个稀有道具相同），在其余种类里按权重重新归一化抽取。
+ */
+function rollSpecialPickup(
+  rng: Rng,
+  force = false,
+  avoid: SpecialPickupKind | null = null,
+): PickupKind | null {
   const { specialChance, specialWeights } = CONFIG.pickups;
   if (!force && rng() >= specialChance) return null;
-  const { gem, shield, magnet } = specialWeights;
-  const total = gem + shield + magnet;
-  const roll = rng() * total;
-  if (roll < gem) return 'gem';
-  if (roll < gem + shield) return 'shield';
-  return 'magnet';
+  const kinds: readonly SpecialPickupKind[] = ['gem', 'shield', 'magnet'];
+  const available = kinds.filter((kind) => kind !== avoid);
+  const total = available.reduce((sum, kind) => sum + specialWeights[kind], 0);
+  if (total <= 0) return null;
+  let roll = rng() * total;
+  for (const kind of available) {
+    roll -= specialWeights[kind];
+    if (roll < 0) return kind;
+  }
+  return available[available.length - 1] ?? null;
 }

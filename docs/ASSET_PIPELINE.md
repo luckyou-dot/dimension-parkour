@@ -137,10 +137,7 @@ node scripts/check-assets.ts
    全流程也可用 Blender MCP（端口 9876）在打开的 Blender 5.3 里执行
    `runpy.run_path(r'art-source/blender/build_characters.py', run_name='__main__')`（`look` 多视角预览 / 核对；脚本会 reload `prism_textures` 以吃到最后修改）。
 3. 跑 `node scripts/check-assets.ts` 确认棱镜 GLB 满足入包规范（含 UV / 贴图检查）。
-4. 跑 `node scripts/smoke-browser.ts --scenario p7` 看游戏内效果（角色朝向 / 尺寸 / 贴图）；开发期可用 `char-preview.html`（仓库根，未跟踪的本地预览页）配合无头浏览器截图核对模型与动作。
-
-> 可选：`scripts/preview-assets.ts` 用 Blender 无头模式渲染三视角 PNG 到 `.screenshots/models/`（仅人工核对，
-> 不入库；渲染参数对未打灯的纯色材质不友好，仅供参考）。
+4. 跑 `node scripts/smoke-browser.ts --scenario p7` 看游戏内效果（角色朝向 / 尺寸 / 贴图）；模型与动作可用 Blender MCP 的 `look` 多视角核对（原临时预览页 `char-preview.html` 与可选的 `scripts/preview-assets.ts` 已删除，不入库）。
 
 ### 2.1 后续接入更高精度模型（如绑定 / 动画）
 
@@ -166,10 +163,11 @@ node scripts/check-assets.ts
 | ------------------- | -------------------------------------------- | -------------------- | -------- | ------------------------------------------ |
 | `prism.glb`（含 28 张内嵌贴图） | 本项目自建（`build_characters.py` 程序化几何 + `prism_textures.py` numpy 程序化贴图） | 折界跑酷项目         | 项目自有 | 2026-12-17 由脚本生成；2026-12-18 重导；2026-12-19 v5 → v6（折面战甲）→ v7（人类跑者）→ v8 美术升级 → v12 纸感统一 → **v13 移除 4 段披帛、v14 修正背部观感（当前：12 节点 / 14292 三角面 / 高 1.88m / 约 1.74MB / 7 材质 28 贴图）** |
 | 主题 / 障碍 / 赛道   | 全部代码生成（three.js 基础几何 + 程序化贴图） | 折界跑酷项目         | 项目自有 | 无外部素材                                 |
+| 音频（BGM + 20 个 SFX） | `public/audio/`（BGM Juhani Junkala《5 Chiptunes (Action)》；SFX SaturaLabs / Joth / Kenney Interface·Impact·Digital·UI / Aeva《Plumber Jump》） | 各原作者（见 `public/audio/CREDITS.txt`） | **CC0 1.0** | 裁短 / 高通 / 升调 / 转 OGG 等，映射与修改说明见 `public/audio/CREDITS.txt` |
+| 速度风声 / 恢复音    | 运行时 WebAudio 合成（P8）                    | 折界跑酷项目         | 项目自有 | 白噪声带通滤波 + triangle 振荡器，无外部素材 |
 | 字体                | 系统字体栈（不打包字体文件）                  | —                    | —        | —                                          |
 
-当前**没有**任何 CC-BY / 外部第三方素材；若后续引入，必须在此表登记作者、来源、协议与修改说明，
-并在 `README.md` 的「第三方素材与许可」同步。
+当前**没有**任何 CC-BY / NC / ND 外部素材；全部第三方素材为 CC0 1.0（来源与映射登记在 `public/audio/CREDITS.txt`）。若后续引入 CC-BY 素材，必须在此表登记作者、来源、协议与修改说明，并在 `README.md` 的「第三方素材与许可」同步。
 
 ---
 

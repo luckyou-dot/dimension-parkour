@@ -176,13 +176,20 @@ export class ObstacleViewFactory {
     const root = new THREE.Group();
     const built = this.build(root, style, obstacle, centered);
     // 实时阴影（P7 画质升级）：3D 真实几何投射 / 接收阴影；贴地洞面与 2D 代理不投影
+    // P8 性能：多配色装饰件（style.paper：箭头 / 条带 / 警示边等）不重复进入阴影通道，只保留主体几何投影
+    // P8 性能：收集可做远距 LOD 的装饰件（远处隐藏，ChunkView.update 按距离切换）
+    const accentMeshes: THREE.Object3D[] = [];
     root.traverse((node) => {
       if (!(node instanceof THREE.Mesh)) return;
+      if (node.material === style.paper && node.userData.accentLod !== false) {
+        accentMeshes.push(node);
+      }
       const part = node.userData.part as string | undefined;
       if (part !== 'real' || node.material === style.hole) return;
-      node.castShadow = true;
+      node.castShadow = node.material !== style.paper;
       node.receiveShadow = true;
     });
+    root.userData.accentMeshes = accentMeshes;
     const applyVisibility =
       built.setView2d ??
       ((value: boolean): void => {
@@ -686,7 +693,8 @@ export class ObstacleViewFactory {
     const primary = this.realMesh(model.primary ?? EMPTY_GEOMETRY, style.real.gapEdge, style);
     const accent = this.accentMesh(model.accent ?? EMPTY_GEOMETRY, style);
 
-    // 2D 正交侧视专用：贴在近侧地板侧壁、朝 −X 的黑色断面 + 警示上沿 / 竖边。
+    // 2D 正交侧视专用：贴在近侧地板侧壁、朝 −X 的黑色断面 + 两侧竖边（第三十三批：去掉顶部警示横条，
+    // 断崖直接露出开口，不再像被一个方块盖住）。
     const section = new THREE.Mesh(this.plane, style.section);
     section.scale.set(depth, CONFIG.world.floorThickness, 1);
     section.rotation.y = -Math.PI / 2;
@@ -701,16 +709,6 @@ export class ObstacleViewFactory {
       SIDE_X,
     );
 
-    const sectionEdge = this.boxMesh(
-      style,
-      style.proxy.gapEdge,
-      0.06,
-      0.16,
-      depth,
-      SIDE_X - 0.02,
-      0.08,
-      0,
-    );
     const sectionSides = [-halfDepth, halfDepth].map((z) =>
       this.boxMesh(
         style,
@@ -723,10 +721,10 @@ export class ObstacleViewFactory {
         z,
       ),
     );
-    root.add(hole, primary, accent, sectionHalo, section, sectionEdge, ...sectionSides);
+    root.add(hole, primary, accent, sectionHalo, section, ...sectionSides);
     return {
       real: [hole, primary, accent],
-      proxies: [sectionHalo, section, sectionEdge, ...sectionSides],
+      proxies: [sectionHalo, section, ...sectionSides],
     };
   }
 
@@ -964,6 +962,8 @@ export class ObstacleViewFactory {
       ),
       style,
     );
+    // 崩塌平台坠落后装饰件会随平台隐藏，不参与远距 LOD（由 update 自己控制可见性）
+    decor.userData.accentLod = false;
     // 2D 断面：近侧地板侧壁上的黑洞 + 平台板侧影 + 警示上沿
     const section = new THREE.Mesh(this.plane, style.section);
     section.scale.set(depth, CONFIG.world.floorThickness, 1);
@@ -1058,6 +1058,8 @@ export class ObstacleViewFactory {
       ),
       style,
     );
+    // 相位墙在另一维度整体隐藏，不参与远距 LOD（由 setView2d 控制可见性）
+    accent.userData.accentLod = false;
     accent.position.set(laneX, centerY, 0);
     // 2D 代理：明黄实体面板 + 墨黑上下压边 / 中央警示条（高可见警示带样式）
     const proxy = this.proxyRect(style.proxy.wall, obstacle.depth, height, centerY);

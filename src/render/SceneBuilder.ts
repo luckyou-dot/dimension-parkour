@@ -35,6 +35,8 @@ export class GameScene {
     this.sun.shadow.camera.far = 120;
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.04;
+    // P8：阴影相机开启 layer 1，只让角色阴影代理（低面数胶囊）进入阴影贴图，主相机仍只看 layer 0
+    this.sun.shadow.camera.layers.enable(1);
     // 冷色补光：方向互补（太阳从右后上方，补光从左前上方），不投影
     this.fill = new THREE.DirectionalLight(0xb8d2ff, 0.52);
     this.fill.position.set(-14, 12, 16);

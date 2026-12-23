@@ -85,5 +85,9 @@ desktop.ini
 # Blender 备份
 *.blend1
 *.blend2
+# Blender 脚本的 Python 缓存（art-source/blender/ 下运行脚本会生成）
+__pycache__/
+*.pyc
+*.pyo
 
 # 注意：public/assets/models/*.glb 是运行时资产，art-source/ 是美术源文件，二者需要入库，不要忽略。

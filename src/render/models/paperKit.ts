@@ -214,7 +214,10 @@ export function cylinderPart(
   ]);
 }
 
-/** 低面数多面球（icosahedron；detail 0 = 20 面，1 = 80 面），中心在 x,y,z；scale 按半径倍数逐轴缩放 */
+/**
+ * 低面数多面球（icosahedron；detail 0 = 20 面，1 = 80 面），中心在 x,y,z；scale 按半径倍数逐轴缩放。
+ * P8 性能：半径 ≤ 0.45m 的小球（花果 / 灯芯 / 小灌木球）自动降到 detail 0（20 面），亮面折纸感不变。
+ */
 export function ballPart(
   radius: number,
   detail: number,
@@ -225,7 +228,8 @@ export function ballPart(
   scale?: Vec3,
   rotation?: Vec3,
 ): GeometryPart {
-  const geometry = cached(`ico:${detail}`, () => new THREE.IcosahedronGeometry(0.5, detail));
+  const effectiveDetail = detail > 0 && radius <= 0.45 ? 0 : detail;
+  const geometry = cached(`ico:${effectiveDetail}`, () => new THREE.IcosahedronGeometry(0.5, effectiveDetail));
   const sx = radius * 2 * (scale?.[0] ?? 1);
   const sy = radius * 2 * (scale?.[1] ?? 1);
   const sz = radius * 2 * (scale?.[2] ?? 1);

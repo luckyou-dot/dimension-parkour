@@ -79,28 +79,43 @@ export class CrumbleObstacle implements ObstacleRuntime {
     if (this.phase === 'shaking' && this.timer >= CONFIG.obstacle.crumble.collapseDelay) {
       this.phase = 'fallen';
       this.timer = 0;
-    } else if (this.phase === 'fallen' && this.timer >= CONFIG.obstacle.crumble.restoreDelay) {
+    } else if (
+      this.phase === 'fallen' &&
+      this.timer >= CONFIG.obstacle.crumble.restoreDelay
+    ) {
       this.phase = 'idle';
       this.timer = 0;
     }
   }
 
   /**
-   * 把状态直接设成「在 triggeredAt 时刻首次被踩」（null = 从未被踩）。
+   * 把状态直接设成「在 triggeredAt 时刻首次被踩」（null / 负数 = 从未被踩）。
    * 只给无头求解器在回溯时保存 / 恢复用；正常游玩由 step 驱动。
+   * P8 修复：不能直接用 `time - triggeredAt` 算 elapsed——
+   * ① 求解器用 -1 表示未触发，负数必须按未触发处理（否则 elapsed = time + 1 随绝对时间误判为已塌）；
+   * ② 绝对时间差与逐帧 `timer += dt` 累加有 1e-16 级浮点差，会让崩塌早 / 晚一帧（求解计划与真实回放错拍），
+   *    因此这里按整步数重放与 step() 完全相同的累加过程。
    */
   restore(triggeredAt: number | null, time: number): void {
     const { collapseDelay, restoreDelay } = CONFIG.obstacle.crumble;
-    const elapsed = triggeredAt === null ? -1 : time - triggeredAt;
-    if (elapsed < 0 || elapsed >= collapseDelay + restoreDelay) {
+    const dt = CONFIG.loop.fixedDt;
+    if (triggeredAt === null || triggeredAt < 0) {
       this.phase = 'idle';
       this.timer = 0;
-    } else if (elapsed >= collapseDelay) {
-      this.phase = 'fallen';
-      this.timer = elapsed - collapseDelay;
-    } else {
-      this.phase = 'shaking';
-      this.timer = elapsed;
+      return;
+    }
+    const steps = Math.max(0, Math.round((time - triggeredAt) / dt));
+    this.phase = 'shaking';
+    this.timer = 0;
+    for (let i = 0; i < steps; i += 1) {
+      this.timer += dt;
+      if (this.phase === 'shaking' && this.timer >= collapseDelay) {
+        this.phase = 'fallen';
+        this.timer = 0;
+      } else if (this.phase === 'fallen' && this.timer >= restoreDelay) {
+        this.phase = 'idle';
+        this.timer = 0;
+      }
     }
   }
 

@@ -416,6 +416,8 @@ interface SlideDustParticle {
 export class PlayerView {
   public readonly group: THREE.Group;
   public readonly shadow: BlobShadow;
+  /** P8 实时阴影代理：低面数胶囊（layer 1，仅阴影相机可见），代替 38 次角色网格阴影绘制 */
+  private readonly shadowCaster: THREE.Mesh;
   private readonly standHeight: number;
   private readonly hurtColor = new THREE.Color(0xff3b30);
   /** 角色光环（不随身体压缩变形）：光晕精灵 + 浮游晶片 */
@@ -423,7 +425,9 @@ export class PlayerView {
   private readonly halo: THREE.Sprite;
   private readonly haloMaterial: THREE.SpriteMaterial;
   private readonly shardMaterial: THREE.MeshStandardMaterial;
-  private readonly shards: THREE.Mesh[] = [];
+  /** 五枚浮游晶片合并为一个 InstancedMesh（P8 性能：5 次绘制 → 1 次） */
+  private readonly shardMesh: THREE.InstancedMesh;
+  private readonly shardDummy = new THREE.Object3D();
   /** 地面光环（贴在脚下地面） */
   private readonly groundRing: THREE.Mesh;
   private readonly groundRingMaterial: THREE.MeshBasicMaterial;
@@ -493,6 +497,17 @@ export class PlayerView {
     scene.add(this.group);
     this.shadow = new BlobShadow(CONFIG.player.radius * 1.5);
     scene.add(this.shadow.mesh);
+    // 实时阴影代理（P8 性能）：一个低面数胶囊放在 layer 1，只有阴影相机（SceneBuilder 开启 layer 1）渲染它，
+    // 主画面看不到；角色 GLB 的 38 个材质网格则关闭投影，避免每帧阴影通道重复 38 次绘制。
+    this.shadowCaster = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.3, 1.08, 2, 6),
+      new THREE.MeshBasicMaterial({ color: 0x000000 }),
+    );
+    this.shadowCaster.position.y = 0.84;
+    this.shadowCaster.castShadow = true;
+    this.shadowCaster.receiveShadow = false;
+    this.shadowCaster.layers.set(1);
+    this.group.add(this.shadowCaster);
 
     // 棱镜光环：柔光精灵（加色混合、随身体被遮挡形成轮廓光）+ 五枚绕身浮游晶片
     this.haloMaterial = new THREE.SpriteMaterial({
@@ -517,13 +532,25 @@ export class PlayerView {
       metalness: 0.35,
     });
     const shardGeometry = new THREE.OctahedronGeometry(SHARD_RADIUS, 0);
+    this.shardMesh = new THREE.InstancedMesh(shardGeometry, this.shardMaterial, SHARD_COUNT);
+    this.shardMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // 晶片绕身分布的范围比几何本身大，关闭视锥裁剪避免整体包围球误判
+    this.shardMesh.frustumCulled = false;
     for (let i = 0; i < SHARD_COUNT; i += 1) {
-      const shard = new THREE.Mesh(shardGeometry, this.shardMaterial);
+      const angle = (i * Math.PI * 2) / SHARD_COUNT;
       const scale = 0.62 + ((i * 37) % 5) * 0.1;
-      shard.scale.setScalar(scale);
-      this.shards.push(shard);
-      this.aura.add(shard);
+      this.shardDummy.position.set(
+        Math.cos(angle) * SHARD_ORBIT_RADIUS,
+        SHARD_HEIGHT,
+        Math.sin(angle) * SHARD_ORBIT_RADIUS,
+      );
+      this.shardDummy.rotation.set(0, 0, 0);
+      this.shardDummy.scale.setScalar(scale);
+      this.shardDummy.updateMatrix();
+      this.shardMesh.setMatrixAt(i, this.shardDummy.matrix);
     }
+    this.shardMesh.instanceMatrix.needsUpdate = true;
+    this.aura.add(this.shardMesh);
     this.aura.position.set(0, 0, 0);
     scene.add(this.aura);
 
@@ -758,8 +785,8 @@ export class PlayerView {
     const rimAccent = new THREE.Color(appearance.palette.accent);
     root.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return;
-      // 实时阴影（P7 画质升级）：角色投射并接收阴影
-      object.castShadow = true;
+      // P8：角色网格不再直接投射实时阴影（改由 layer 1 的低面数阴影代理投射）；仍接收环境阴影
+      object.castShadow = false;
       object.receiveShadow = true;
       const rawMaterial: unknown = object.material;
       const material = Array.isArray(rawMaterial)
@@ -886,6 +913,9 @@ export class PlayerView {
     // 滑铲：整身下沉配合折腿低姿（不再把整身纵向压扁）；落地缓冲另有少量下压
     const slideDrop = SLIDE_DROP * this.slideBlend;
     const landDrop = landFactor * LAND_DROP * (1 - this.slideBlend);
+    // 阴影代理跟随滑铲压低（高度减半），同时补偿整身下沉把代理底部贴回地面
+    this.shadowCaster.scale.set(1 + 0.15 * this.slideBlend, 1 - 0.5 * this.slideBlend, 1);
+    this.shadowCaster.position.y = 0.84 * (1 - 0.5 * this.slideBlend) + slideDrop;
     this.group.scale.set(
       this.squashXZ * (2 - this.stretchY),
       this.stretchY * (2 - this.squashXZ),
@@ -1250,9 +1280,8 @@ export class PlayerView {
     this.halo.position.y = SHARD_HEIGHT * auraLift;
     this.halo.scale.setScalar((1.95 + 0.18 * Math.sin(this.elapsed * 2.6)) * (1 + 0.14 * this.slideBlend));
     const orbit = this.elapsed * (2.1 + 1.1 * this.slideBlend);
-    for (let i = 0; i < this.shards.length; i += 1) {
-      const shard = this.shards[i];
-      if (shard === undefined) continue;
+    const shardDummy = this.shardDummy;
+    for (let i = 0; i < SHARD_COUNT; i += 1) {
       const angle = orbit + (i * Math.PI * 2) / SHARD_COUNT;
       const radius =
         SHARD_ORBIT_RADIUS +
@@ -1261,9 +1290,17 @@ export class PlayerView {
         0.16 * this.slideBlend;
       const height =
         SHARD_HEIGHT * auraLift + 0.34 * Math.sin(this.elapsed * 2.2 + i * 1.9);
-      shard.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
-      shard.rotation.set(this.elapsed * 1.9 + i * 0.7, this.elapsed * 2.8 + i, this.elapsed * 1.3);
+      shardDummy.position.set(Math.cos(angle) * radius, height, Math.sin(angle) * radius);
+      shardDummy.rotation.set(
+        this.elapsed * 1.9 + i * 0.7,
+        this.elapsed * 2.8 + i,
+        this.elapsed * 1.3,
+      );
+      shardDummy.scale.setScalar(0.62 + ((i * 37) % 5) * 0.1);
+      shardDummy.updateMatrix();
+      this.shardMesh.setMatrixAt(i, shardDummy.matrix);
     }
+    this.shardMesh.instanceMatrix.needsUpdate = true;
 
     // 地面光环：贴地呼吸 + 速度 / 滑铲时稍亮、扩开
     const groundY = state.groundY;

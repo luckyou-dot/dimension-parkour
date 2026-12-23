@@ -87,6 +87,7 @@ export class SideSpeedLines {
   private readonly color = new THREE.Color();
   private anchorZ = 0;
   private anchored = false;
+  private reduceMotion = false;
 
   constructor(scene: THREE.Scene) {
     const geometry = new THREE.BoxGeometry(SIDE_STREAKS.thickness, SIDE_STREAKS.thickness, 1);
@@ -106,6 +107,11 @@ export class SideSpeedLines {
     this.update(0, 0, 0, STRAIGHT_CENTERLINE);
   }
 
+  /** 「减少动态效果」：冻结 2D 风线脉动（流动仍随前进推进，不做逐帧抖动） */
+  setReduceMotion(value: boolean): void {
+    this.reduceMotion = value;
+  }
+
   /**
    * @param playerZ 锚点（玩家 z）：光条相对它在世界坐标中固定，锚点推进多少就向后流动多少
    * @param speedRatio 速度感比例（巡航 1，受击减速趋近 0）：决定长度与不透明度
@@ -119,7 +125,8 @@ export class SideSpeedLines {
     centerline: (z: number) => number = STRAIGHT_CENTERLINE,
   ): void {
     const ratio = clamp01(speedRatio);
-    const opacity = sideStreakOpacity(ratio, view2d);
+    const pulse = this.reduceMotion ? 1 : 0.88 + 0.12 * Math.sin(playerZ * 0.7);
+    const opacity = sideStreakOpacity(ratio, view2d) * pulse;
     this.material.opacity = opacity;
     this.mesh.visible = opacity > 0.001;
 

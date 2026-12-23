@@ -41,6 +41,21 @@ export class LaneSystem {
     return this.elapsed < CONFIG.lane.changeDuration;
   }
 
+  /** 变道插值起点 x（P8 自动驾驶 live 求解快照用） */
+  get changeFromX(): number {
+    return this.fromX;
+  }
+
+  /** 变道插值目标 x（P8 自动驾驶 live 求解快照用） */
+  get changeToX(): number {
+    return this.targetX;
+  }
+
+  /** 已进行的变道时长（无进行中的变道时 = changeDuration） */
+  get changeElapsed(): number {
+    return this.elapsed;
+  }
+
   moveLeft(): boolean {
     return this.changeLane(this.lane - 1);
   }

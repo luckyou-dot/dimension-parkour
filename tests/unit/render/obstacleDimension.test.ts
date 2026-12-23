@@ -12,7 +12,7 @@ import { THEMES } from '../../../src/render/themes';
 import { OBSTACLE_THEME_STYLES, obstaclePaletteFor } from '../../../src/render/themes/obstaclePalette';
 import type { ThemeId } from '../../../src/render/themes/types';
 
-/** 三个主题（霓虹折纸 / 纸雕白昼 / 水墨宣纸） */
+/** 主题 id 列表（2026-12-17 起只有「纸雕白昼」） */
 const THEME_IDS: readonly ThemeId[] = THEMES.map((theme) => theme.id);
 
 /** 每类障碍取一个代表定义（z 固定，lane 取中道或全宽） */
@@ -261,6 +261,18 @@ describe('障碍维度双风格', () => {
         in3d.every((mesh) => mesh.userData.part === 'real'),
         `${kind} 的 3D 视图混入了 2D 配件`,
       ).toBe(true);
+    }
+  });
+
+  it('2D 断崖直接露出开口：没有覆盖顶部的横条方块（第三十三批）', () => {
+    const view = factory.create(runtimeOf('gap'), '2d', 'paper');
+    view.setView2d(true);
+    const proxies = visibleMeshes(view.root);
+    expect(proxies.length).toBeGreaterThan(0);
+    for (const mesh of proxies) {
+      const box = new THREE.Box3().setFromObject(mesh);
+      // 只保留地面以下的黑色断面、奶油白描边与两侧竖边；不再有压在开口上的横条
+      expect(box.max.y, `${String(mesh.userData.part)} 顶部高出地面`).toBeLessThanOrEqual(0.08);
     }
   });
 

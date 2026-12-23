@@ -63,5 +63,12 @@ describe('音频管理（第二十五批）', () => {
     expect(manager.currentTrack).toBe('game');
     manager.setMusic('none');
     expect(manager.currentTrack).toBe('none');
+    // P8：速度风声 / 速度恢复音在无 window（无 AudioContext）环境下也必须静默安全
+    manager.setSpeedLevel(1);
+    expect(manager.windGainLevel).toBe(0);
+    manager.setSpeedLevel(0.5);
+    manager.setMasterVolume(0.8);
+    manager.playRecover();
+    expect(manager.windGainLevel).toBe(0);
   });
 });

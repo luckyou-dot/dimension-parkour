@@ -4,9 +4,9 @@
  *
  * 用法：
  *   node scripts/smoke-browser.ts [--url http://127.0.0.1:5173/] [--out <目录>] [--wait 3000]
- *                                 [--scenario basic|p4|p5|p6|p6b|p6c|p7]
+ *                                 [--scenario basic|p4|p5|p6|p6b|p6c|p7|p8]
  *
- * - basic（默认）：打开页面 → 收集控制台消息与异常 → 读取页面状态 → F1 调试面板 → 截图。
+ * - basic（默认）：打开页面 → 收集控制台消息与异常 → 读取页面状态（dev 快照）→ 截图。
  * - p4：从 240m 起跑（dev-only ?startDistance，?god=1 不判定障碍），在正式 chunk 轨道上等下一次
  *   3D→2D→3D 自动切换，验证 1.5s 预警、两段式换维（转镜 + 登场）与过渡保护、3D→2D 登场起点 /
  *   稳定屏位、2D→3D 切点（屏位 --）/ 稳定屏位、2D 锁中道 / A/D 无效、之后切回 3D 后 A/D 恢复与速度连续。
@@ -18,13 +18,18 @@
  *   出现喘息段 chunk、无控制台异常。
  * - p7（P7 完整界面流程）：不跳过主菜单，走加载 → 主菜单 → 设置 / 说明 → 开始 → 暂停冻结 →
  *   结算字段 → R 重试 → 返回主菜单 → 刷新后存档恢复。
+ * - p8（浏览器实跑 ≥3000m）：自动加 `?autopilot=1&skipMenu=1&fx=low&turbo=24`（不开 god），
+ *   用游戏内自动驾驶跑满 3000m，校验存活 / 规划 0 失败 / 双维度换维 / HUD / 渲染统计中位数预算 / 无外链 / 无异常。
+ *
+ * 读取通道：P8 起 F1 调试面板已删除，冒烟脚本改为轮询 `window.__app.devSnapshot()`（dev-only 只读快照），
+ * 并把关键字段拼成与旧面板同格式的调试文本，供各场景断言复用。
  *
  *     pnpm dev
  *     node scripts/smoke-browser.ts --scenario p4 --wait 500 --out .screenshots/p4
  *     node scripts/smoke-browser.ts --scenario p5 --wait 500 --out .screenshots/p5
  *     node scripts/smoke-browser.ts --scenario p7 --wait 1500 --out .screenshots/p7
  *
- * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p4 / p5 / p6 / p6b / p6c / p7）。
+ * 输出：JSON（state / debugText / consoleMessages / exceptions / screenshots / p4 / p5 / p6 / p6b / p6c / p7 / p8）。
  * 说明：无头环境是软件渲染，FPS 不具参考性；本脚本只验证行为与状态。
  * 环境变量：CHROME_PATH 可指定浏览器路径；SMOKE_PORT 可指定调试端口（默认 9333）。
  */
@@ -66,7 +71,7 @@ interface PageState {
   debugHidden: boolean | null;
 }
 
-type Scenario = 'basic' | 'p4' | 'p5' | 'p6' | 'p6b' | 'p6c' | 'p7';
+type Scenario = 'basic' | 'p4' | 'p5' | 'p6' | 'p6b' | 'p6c' | 'p7' | 'p8';
 
 interface P7Result {
   /** 冒烟过程中依次经过的界面状态 */
@@ -171,6 +176,44 @@ interface P6cResult {
   screenshots: string[];
 }
 
+interface P8Snapshot {
+  app?: { state?: string };
+  player?: { distance?: number; speed?: number };
+  dimension?: { mode?: string };
+  quality?: {
+    tier?: string;
+    stats?: { calls?: number; triangles?: number; sceneCalls?: number };
+  };
+  autopilot?: { enabled?: boolean; plans?: number; failures?: number };
+}
+
+interface P8Result {
+  /** 到达的玩家距离（m） */
+  distance: number;
+  /** 采样期间到的模式（去重） */
+  modes: string[];
+  /** 采样到的换维次数（模式翻转） */
+  switches: number;
+  /** 自动驾驶统计 */
+  autopilot: { enabled: boolean; plans: number; failures: number } | null;
+  /** 渲染统计（运行期间多次采样的中位数与峰值） */
+  render: {
+    calls: number;
+    triangles: number;
+    maxCalls: number;
+    maxTriangles: number;
+    peakMode: string;
+    peakDistance: number;
+    samples: number;
+    tier: string;
+  } | null;
+  /** 非本地资源请求数（DevTools Network 等价：performance resource entries） */
+  externalResources: string[];
+  hudVisible: boolean;
+  checks: Record<string, boolean>;
+  screenshots: string[];
+}
+
 const DEFAULT_URL = 'http://127.0.0.1:5173/';
 const PORT = Number(process.env.SMOKE_PORT ?? '9333');
 
@@ -230,7 +273,8 @@ function readArgs(argv: string[]): {
         value === 'p6' ||
         value === 'p6b' ||
         value === 'p6c' ||
-        value === 'p7'
+        value === 'p7' ||
+        value === 'p8'
           ? value
           : 'basic';
     }
@@ -338,8 +382,19 @@ async function main(): Promise<void> {
   if (scenario === 'p6c' && !url.includes('startDistance')) {
     url = `${url}${url.includes('?') ? '&' : '?'}startDistance=440`;
   }
-  // 除 basic / p7 外都不操作角色：dev-only ?god=1 关闭障碍判定
-  if (scenario !== 'basic' && scenario !== 'p7' && !url.includes('god=')) {
+  // P8 浏览器实跑 3000m：开启 dev-only 自动驾驶 + 逻辑快进 + 低画质（无 god，不判障碍）
+  if (scenario === 'p8') {
+    const add = (param: string): void => {
+      if (url.includes(`${param.split('=')[0]}=`)) return;
+      url = `${url}${url.includes('?') ? '&' : '?'}${param}`;
+    };
+    add('autopilot=1');
+    add('skipMenu=1');
+    add('fx=low');
+    add('turbo=24');
+  }
+  // 除 basic / p7 / p8 外都不操作角色：dev-only ?god=1 关闭障碍判定
+  if (scenario !== 'basic' && scenario !== 'p7' && scenario !== 'p8' && !url.includes('god=')) {
     url = `${url}${url.includes('?') ? '&' : '?'}god=1`;
   }
   // P7 之外的所有旧场景仍按 P4/P6 的路径直接从开局起跑（跳过主菜单）；
@@ -449,10 +504,71 @@ async function main(): Promise<void> {
   }
 
   async function readDebug(): Promise<string> {
-    const text = (await evaluate(
-      `document.querySelector('.debug-panel')?.textContent ?? ''`,
-    )) as string;
-    return text;
+    // P8：由 dev-only 快照拼装调试文本（与旧 F1 面板字段格式一致，供各场景断言复用）
+    const snapshot = (await evaluate(`window.__app?.devSnapshot?.() ?? null`)) as {
+      frame?: { logicSteps?: number };
+      player?: {
+        distance?: number;
+        speed?: number;
+        lane?: number;
+        x?: number;
+        stumblePhase?: string;
+      };
+      world?: {
+        score?: number;
+        multiplier?: number;
+        coins?: number;
+        stars?: number;
+        pickups?: number;
+        colliders?: number;
+        projectiles?: { count?: number; items?: string[] };
+        chunk?: { id?: string | null };
+      };
+      dimension?: {
+        mode?: string;
+        view2d?: boolean;
+        phaseKey?: string;
+        screenX?: number | null;
+        yawDeg?: number;
+        pitchDeg?: number;
+        protection?: boolean;
+        warning?: boolean;
+        warningMode?: string | null;
+        nextDistance?: number | null;
+        nextMode?: string | null;
+      };
+      difficulty?: { stage?: number; densityCap?: number; nextBreatherAt?: number };
+      app?: { state?: string; appearance?: string };
+      quality?: { tier?: string; stats?: { calls?: number; triangles?: number } };
+    } | null;
+    if (snapshot === null || snapshot.player === undefined || snapshot.world === undefined) return '';
+    const player = snapshot.player;
+    const world = snapshot.world;
+    const dimension = snapshot.dimension ?? {};
+    const difficulty = snapshot.difficulty ?? {};
+    const phaseText =
+      dimension.phaseKey === 'rotate'
+        ? '转镜'
+        : dimension.phaseKey === 'entrance'
+          ? '登场'
+          : '无';
+    const screenX = dimension.screenX ?? null;
+    const screenText = screenX === null ? '--' : `${Math.round(screenX * 100)}%`;
+    const projectiles = world.projectiles?.items ?? [];
+    return [
+      `逻辑步 ${snapshot.frame?.logicSteps ?? 0}`,
+      `距离 ${(player.distance ?? 0).toFixed(1)}m | 速度 ${(player.speed ?? 0).toFixed(2)} m/s | 车道 ${player.lane ?? 0}`,
+      `受击 ${player.stumblePhase ?? 'none'}`,
+      `得分 ${world.score ?? 0} | 金币 ${world.coins ?? 0} | 星星 ${world.stars ?? 0} | 拾取物 ${world.pickups ?? 0}`,
+      `维度 ${dimension.mode ?? '3D'} | 混合 ${dimension.view2d ? 1 : 0} | x ${(player.x ?? 0).toFixed(2)} | 倍率 ${(world.multiplier ?? 1).toFixed(1)}`,
+      `换维 ${phaseText} | 屏位 ${screenText}`,
+      `切换 ${dimension.nextDistance ?? 0}m 后 → ${dimension.nextMode ?? '--'} | 预警 ${dimension.warning ? '是' : '否'} | 保护 ${dimension.protection ? '是' : '否'}`,
+      `chunk ${world.chunk?.id ?? '--'} | 飞行物 ${world.projectiles?.count ?? 0} | 碰撞体 ${world.colliders ?? 0}${projectiles.length > 0 ? ` | ${projectiles.join('，')}` : ''}`,
+      `难度 阶段 ${difficulty.stage ?? 0} | 上限 ${difficulty.densityCap ?? 0} 组/100m | 喘息 ${difficulty.nextBreatherAt ?? 0}m`,
+      `界面 ${snapshot.app?.state ?? '--'} | 外观 ${snapshot.app?.appearance ?? '--'}`,
+      `画质 ${snapshot.quality?.tier ?? '--'} | 绘制 ${snapshot.quality?.stats?.calls ?? 0} | 三角面 ${snapshot.quality?.stats?.triangles ?? 0}`,
+      `yaw ${(dimension.yawDeg ?? 0).toFixed(1)}° / pitch ${(dimension.pitchDeg ?? 0).toFixed(1)}°`,
+    ].join('\n');
   }
 
   async function resultsVisible(): Promise<boolean> {
@@ -507,7 +623,8 @@ async function main(): Promise<void> {
     shots.mode3d = await screenshot('p4-01-3d.png');
 
     // 1) 提前 1.5s 预警：只读文本，不截图（截图在软件渲染下会阻塞 ~1s）
-    const warning = await waitForDebug((text) => /预警 是/.test(text), 40000);
+    // 软件渲染下游戏时间推进可能只有 2–4 m/s，下一次切点最远约 200m → 放宽到 90s 真实时间
+    const warning = await waitForDebug((text) => /预警 是/.test(text), 90000);
 
     // 2) 3D→2D 两段式换维：35ms 轮询 F1（面板 10Hz），累积转镜 / 登场 / 保护 / 屏位观测。
     //    不在轮询窗口内截图，避免软件渲染阻塞 ~1s 漏掉 0.40s 的登场段。
@@ -516,7 +633,7 @@ async function main(): Promise<void> {
     let protectionSeen = false;
     let entranceStartScreenX: number | null = null;
     let mode2d: string | null = null;
-    const to2dDeadline = Date.now() + 40000;
+    const to2dDeadline = Date.now() + 90000;
     while (Date.now() < to2dDeadline) {
       const text = await readDebug();
       const phase = transitionPhaseOf(text);
@@ -1027,6 +1144,9 @@ async function main(): Promise<void> {
     const hudVisible = (await evaluate(
       `(() => { const el = document.querySelector('.hud'); return el ? !el.hidden : false; })()`,
     )) === true;
+    const effectsApplied = (await evaluate(
+      `window.__app?.devSnapshot?.()?.effects ?? null`,
+    )) as { screenShake?: boolean; reduceMotion?: boolean } | null;
     const hudText = (await evaluate(`document.querySelector('.hud')?.textContent ?? ''`)) as string;
 
     // 6. Esc 暂停：再等 0.5s，验证距离冻结
@@ -1123,6 +1243,10 @@ async function main(): Promise<void> {
           states.includes(s),
         ),
         hudVisible,
+        effectsAppliedFromSettings:
+          effectsApplied !== null &&
+          effectsApplied.screenShake === false &&
+          effectsApplied.reduceMotion === true,
         hudHasNewFields:
           hudText.includes('下次切换') &&
           hudText.includes('总分') &&
@@ -1167,6 +1291,127 @@ async function main(): Promise<void> {
     };
   }
 
+  /**
+   * P8（浏览器实跑 ≥3000m）：dev-only `?autopilot=1&skipMenu=1&fx=low&turbo=24`，不开启 god、
+   * 不改玩法数值（每帧连跑 24 个 1/60s 真实固定步），用游戏内自动驾驶跑满 3000m：
+   * 验证无失败、无规划失败、跨 3D / 2D 多次换维、HUD 可见、渲染统计在可控范围、无外链资源、无异常。
+   */
+  async function runP8Scenario(): Promise<P8Result> {
+    const modes: string[] = [];
+    let switches = 0;
+    let lastMode = '';
+    let snapshot: P8Snapshot | null = null;
+    // 渲染统计逐次采样：单次快照可能落在密集 chunk / 换维瞬间，取运行期间的中位数作为预算口径
+    const callSamples: number[] = [];
+    const triangleSamples: number[] = [];
+    let peakCalls = 0;
+    let peakTriangles = 0;
+    let peakMode = '';
+    let peakDistance = 0;
+    const deadline = Date.now() + 180000;
+    while (Date.now() < deadline) {
+      const snap = (await evaluate(
+        `window.__app?.devSnapshot?.() ?? null`,
+      )) as P8Snapshot | null;
+      if (snap !== null && snap.player !== undefined && snap.app !== undefined) {
+        snapshot = snap;
+        const mode = snap.dimension?.mode ?? '';
+        if (mode !== '' && mode !== lastMode) {
+          if (lastMode !== '') switches += 1;
+          lastMode = mode;
+          if (!modes.includes(mode)) modes.push(mode);
+        }
+        const sample = snap.quality?.stats;
+        if (sample !== undefined && (sample.calls ?? 0) > 0) {
+          const sampleCalls = sample.calls ?? 0;
+          const sampleTriangles = sample.triangles ?? 0;
+          callSamples.push(sampleCalls);
+          triangleSamples.push(sampleTriangles);
+          if (sampleCalls > peakCalls) {
+            peakCalls = sampleCalls;
+            peakMode = mode;
+            peakDistance = snap.player?.distance ?? 0;
+          }
+          if (sampleTriangles > peakTriangles) peakTriangles = sampleTriangles;
+        }
+        if ((snap.app?.state ?? '') === 'results' || (snap.player?.distance ?? 0) >= 3000) break;
+      }
+      await sleep(250);
+    }
+    const medianOf = (values: number[]): number => {
+      if (values.length === 0) return 0;
+      const sorted = [...values].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 === 0 ? Math.round((sorted[mid - 1] + sorted[mid]) / 2) : sorted[mid];
+    };
+    const distance = snapshot?.player?.distance ?? 0;
+    const state = snapshot?.app?.state ?? '';
+    const speed = snapshot?.player?.speed ?? 0;
+    const stats = snapshot?.quality?.stats;
+    const autopilot = snapshot?.autopilot ?? null;
+    const calls = medianOf(callSamples);
+    const triangles = medianOf(triangleSamples);
+    const planCount = autopilot?.plans ?? 0;
+    const failures = autopilot?.failures ?? -1;
+    const shot = await screenshot('p8-3000m.png');
+    const resources = (await evaluate(
+      `(() => { try { return performance.getEntriesByType('resource').map((e) => e.name); } catch { return []; } })()`,
+    )) as string[];
+    const externalResources = resources.filter((resource) => {
+      try {
+        const parsed = new URL(resource);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        return parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost';
+      } catch {
+        return false;
+      }
+    });
+    const hudVisible = (await evaluate(
+      `(() => { const h = document.querySelector('.hud'); return h ? !h.hidden : false; })()`,
+    )) === true;
+    return {
+      distance,
+      modes,
+      switches,
+      autopilot:
+        autopilot === null
+          ? null
+          : {
+              enabled: autopilot.enabled === true,
+              plans: planCount,
+              failures: Math.max(0, failures),
+            },
+      render:
+        stats === undefined
+          ? null
+          : {
+              calls,
+              triangles,
+              maxCalls: peakCalls,
+              maxTriangles: peakTriangles,
+              peakMode,
+              peakDistance: Math.round(peakDistance),
+              samples: callSamples.length,
+              tier: snapshot?.quality?.tier ?? '',
+            },
+      externalResources,
+      hudVisible,
+      checks: {
+        reached3000m: distance >= 3000,
+        aliveOnArrival: state === 'playing' && speed > 0,
+        autopilotRanClean: autopilot !== null && planCount > 0 && failures === 0,
+        bothDimensionsSeen: modes.includes('3D') && modes.includes('2D'),
+        dimensionSwitchesMultiple: switches >= 15,
+        hudVisible,
+        renderStatsRecorded: callSamples.length > 0 && calls > 0 && triangles > 0,
+        renderWithinMeasuredBudget: calls > 0 && calls < 150 && triangles < 100000,
+        noExternalResources: externalResources.length === 0,
+        noExceptions: exceptions.length === 0,
+      },
+      screenshots: [shot],
+    };
+  }
+
   /** 等 Results 界面出现（最多 25s，软件渲染低帧率下游戏时间推进很慢）：dev-only 直接触发一次坠落失败，走完整结算流程 */
   async function waitForResults(): Promise<void> {
     await evaluate(`window.__app?.forceFailForSmoke?.()`);
@@ -1201,17 +1446,15 @@ async function main(): Promise<void> {
   }
 
   const state = (await evaluate(INSPECT_EXPRESSION)) as PageState;
-  await evaluate(
-    `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1', bubbles: true }))`,
-  );
 
-  // 场景脚本先执行：各场景自己轮询 F1 面板，软件渲染下截图会阻塞约 1s
+  // 场景脚本先执行：各场景自己轮询 dev 快照，软件渲染下截图会阻塞约 1s
   const p4 = scenario === 'p4' ? await runP4Scenario() : null;
   const p5 = scenario === 'p5' ? await runP5Scenario() : null;
   const p6 = scenario === 'p6' ? await runP6Scenario() : null;
   const p6b = scenario === 'p6b' ? await runP6bScenario() : null;
   const p6c = scenario === 'p6c' ? await runP6cScenario() : null;
   const p7 = scenario === 'p7' ? await runP7Scenario() : null;
+  const p8 = scenario === 'p8' ? await runP8Scenario() : null;
   const scenarioShots =
     p4?.screenshots ??
     p5?.screenshots ??
@@ -1219,13 +1462,13 @@ async function main(): Promise<void> {
     p6b?.screenshots ??
     p6c?.screenshots ??
     p7?.screenshots ??
+    p8?.screenshots ??
     [];
 
   if (scenario === 'basic') await sleep(500);
-  const debugText = (await evaluate(
-    `document.querySelector('.debug-panel')?.textContent ?? null`,
-  )) as string | null;
+  const debugText = await readDebug();
   const sceneShot = await screenshot('smoke-scene.png');
+  const devSnapshot = await evaluate(`window.__app?.devSnapshot?.() ?? null`);
 
   console.log(
     JSON.stringify(
@@ -1234,6 +1477,7 @@ async function main(): Promise<void> {
         scenario,
         state,
         debugText,
+        devSnapshot,
         consoleMessages,
         exceptions,
         screenshots: [sceneShot, ...scenarioShots],
@@ -1243,6 +1487,7 @@ async function main(): Promise<void> {
         p6b,
         p6c,
         p7,
+        p8,
       },
       null,
       2,

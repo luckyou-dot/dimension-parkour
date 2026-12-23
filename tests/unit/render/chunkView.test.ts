@@ -7,19 +7,27 @@ import { ChunkView } from '../../../src/render/ChunkView';
 import { GameScene } from '../../../src/render/SceneBuilder';
 import { ThemeManager } from '../../../src/render/ThemeManager';
 
-/** 测试里需要读到的 ChunkView 私有槽位 */
+/** 测试里需要读到的 ChunkView 私有槽位 / 全局场景批次 */
 interface SlotProbe {
   group: THREE.Group;
   chunkIndex: number;
   chunk: ChunkRuntime | null;
   top: THREE.BufferGeometry;
   obstacleRoot: THREE.Group;
-  roadside: THREE.InstancedMesh[];
-  foreground: THREE.InstancedMesh[];
+}
+
+interface SceneryBatchedProbe {
+  mesh: THREE.BatchedMesh;
+  counts: number[];
+  visibleCounts: number[];
 }
 
 interface ViewProbe {
   slots: SlotProbe[];
+  roadsideNormal: SceneryBatchedProbe;
+  roadsideMuted: SceneryBatchedProbe;
+  foregroundNormal: SceneryBatchedProbe;
+  foregroundMuted: SceneryBatchedProbe;
 }
 
 const SEED = 20261213;
@@ -28,6 +36,7 @@ function setup(): {
   spawner: ChunkSpawner;
   view: ChunkView;
   slots: SlotProbe[];
+  probe: ViewProbe;
   scene: GameScene;
   theme: ThemeManager;
 } {
@@ -35,8 +44,9 @@ function setup(): {
   const scene = new GameScene();
   const theme = new ThemeManager(scene, []);
   const view = new ChunkView(scene.scene, [], theme.track);
-  const slots = (view as unknown as ViewProbe).slots;
-  return { spawner, view, slots, scene, theme };
+  const probe = view as unknown as ViewProbe;
+  const slots = probe.slots;
+  return { spawner, view, slots, probe, scene, theme };
 }
 
 /** 顶点色平均饱和度（max−min）：用来验证 2D 街景退后变体确实降了饱和度 */
@@ -106,34 +116,38 @@ describe('ChunkView 槽位复用', () => {
   });
 
   it('2D 视角：街景换降饱和变体并把雾压近一档（退后一层），切回 3D 恢复原样', () => {
-    const { spawner, view, slots, scene, theme } = setup();
+    const { spawner, view, probe, scene, theme } = setup();
     const fog = scene.scene.fog as THREE.Fog;
     const fogNear3d = fog.near;
     const fogFar3d = fog.far;
 
     spawner.update(0);
     view.sync(spawner.chunks, spawner.revision);
-    const slot = slots.find((item) => item.chunkIndex !== -1);
-    expect(slot).toBeDefined();
-    const mesh =
-      slot?.roadside.find((item) => item.count > 0) ??
-      slot?.foreground.find((item) => item.count > 0);
-    expect(mesh).toBeDefined();
-    const original = mesh?.geometry;
-    if (mesh === undefined || original === undefined) throw new Error('没有可检查的街景实例');
+    const normal = probe.roadsideNormal.mesh.visible
+      ? probe.roadsideNormal
+      : probe.foregroundNormal;
+    const muted = normal === probe.roadsideNormal ? probe.roadsideMuted : probe.foregroundMuted;
+    expect(normal.mesh.visible).toBe(true);
+    expect(muted.mesh.visible).toBe(false);
+    // 3D 已提交场景实例（BatchedMesh 每类元素一份几何，实例通过可见性提交）
+    expect(normal.visibleCounts.reduce((sum, count) => sum + count, 0)).toBeGreaterThan(0);
 
     view.setView2d(true);
-    const muted = mesh.geometry;
-    expect(muted).not.toBe(original);
-    // 降饱和 + 向暖白混合：平均饱和度明显下降
-    expect(averageSaturation(muted)).toBeLessThan(averageSaturation(original) * 0.85);
+    expect(muted.mesh.visible).toBe(true);
+    expect(normal.mesh.visible).toBe(false);
+    expect(muted.visibleCounts.reduce((sum, count) => sum + count, 0)).toBeGreaterThan(0);
+    // 降饱和 + 向暖白混合：2D 变体批次几何的平均饱和度明显下降
+    expect(averageSaturation(muted.mesh.geometry)).toBeLessThan(
+      averageSaturation(normal.mesh.geometry) * 0.85,
+    );
 
     theme.update(0, () => 0, 1);
     expect(fog.near).toBeLessThan(fogNear3d);
     expect(fog.far).toBeLessThan(fogFar3d);
 
     view.setView2d(false);
-    expect(mesh.geometry).toBe(original);
+    expect(normal.mesh.visible).toBe(true);
+    expect(muted.mesh.visible).toBe(false);
     theme.update(0, () => 0, 0);
     expect(fog.near).toBe(fogNear3d);
     expect(fog.far).toBe(fogFar3d);

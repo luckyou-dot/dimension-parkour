@@ -486,5 +486,11 @@ export const CONFIG = {
     specialIsolation: 4,
     /** 稀有道具与其它车道拾取物的最小 z 间距（m）：避免不同车道在视觉上混成一排 */
     specialOtherLaneGap: 1.5,
+    /**
+     * 相邻两个稀有道具之间的最小距离（m）：按 chunk 起点保守估算（实际道具 z 只会更远），
+     * 11 m/s 下约 5s，避免刚捡完一个紧接着又出现下一个；同时连续两个稀有道具不会同种。
+     * 上限受 3D 保底约束：最小 chunk 长 20m 时最多连续 3 个 chunk 被间隔挡住，仍满足「最多连续 3 个 3D chunk 无道具」。
+     */
+    specialMinGap: 55,
   },
 } as const;

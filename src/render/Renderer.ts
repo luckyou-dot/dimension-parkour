@@ -29,6 +29,20 @@ const BLOOM_STRENGTH = 0.46;
 /** 泛光亮度阈值与软膝：亮度高于阈值的部分才进入泛光缓冲 */
 const BLOOM_THRESHOLD = 0.72;
 
+/** 一帧渲染统计（场景主通道与含后期 / 阴影的总计；供 P8 性能验收 / dev 快照读取） */
+export interface RenderStats {
+  /** 本帧全部 draw call（含阴影 / 后期 pass） */
+  readonly calls: number;
+  /** 本帧全部三角面（含阴影 / 后期 pass） */
+  readonly triangles: number;
+  readonly lines: number;
+  readonly points: number;
+  /** 场景主通道（不含阴影 / 后期）的 draw call */
+  readonly sceneCalls: number;
+  /** 场景主通道（不含阴影 / 后期）的三角面 */
+  readonly sceneTriangles: number;
+}
+
 const QUAD_VERTEX = /* glsl */ `
   varying vec2 vUv;
   void main() {
@@ -85,6 +99,7 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform float uSpeed;
   uniform float uRadial;
   uniform float uDamage;
+  uniform float uChromatic;
   uniform float uExposure;
   varying vec2 vUv;
 
@@ -131,6 +146,14 @@ const COMPOSITE_FRAGMENT = /* glsl */ `
       col = texture2D(tDiffuse, vUv).rgb;
     }
     if (uBloom > 0.0) col += texture2D(tBloom, vUv).rgb * uBloom;
+    // 色差脉冲（受击 / 护盾破碎瞬间的边缘红蓝分离；「减少动态效果」下恒为 0）
+    if (uChromatic > 0.001) {
+      vec2 ca = dir * (0.006 * uChromatic * (0.35 + edge));
+      vec3 redSample = texture2D(tDiffuse, vUv + ca).rgb;
+      vec3 blueSample = texture2D(tDiffuse, vUv - ca).rgb;
+      col.r = mix(col.r, redSample.r, 0.85);
+      col.b = mix(col.b, blueSample.b, 0.85);
+    }
     float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = mix(vec3(luma), col, uSaturation);
     // 亮部偏暖、暗部略偏冷：纸雕白昼的日光感
@@ -189,7 +212,16 @@ export class Renderer {
   private readonly gradeUniforms = {
     uSpeed: { value: 0 },
     uDamage: { value: 0 },
+    uChromatic: { value: 0 },
   };
+  private readonly frameStats: {
+    calls: number;
+    triangles: number;
+    lines: number;
+    points: number;
+    sceneCalls: number;
+    sceneTriangles: number;
+  } = { calls: 0, triangles: 0, lines: 0, points: 0, sceneCalls: 0, sceneTriangles: 0 };
   private postFailed = false;
 
   constructor(private readonly container: HTMLElement) {
@@ -208,6 +240,8 @@ export class Renderer {
     this.webgl.outputColorSpace = THREE.SRGBColorSpace;
     // 2D 切片裁剪改用材质级 localClipping：只裁赛道装饰 / 障碍
     this.webgl.localClippingEnabled = true;
+    // 手动重置统计：一帧内可能有阴影 / 后期多次 render，render() 开头 reset 后读取总数
+    this.webgl.info.autoReset = false;
 
     this.gpuName = this.detectGpuRenderer();
     this.fxMode = parseFxMode();
@@ -236,6 +270,11 @@ export class Renderer {
   /** 当前生效的画质预设（含 dev-only 覆盖） */
   get qualityPreset(): QualityPreset {
     return this.currentPreset;
+  }
+
+  /** 当前画布像素比（实际生效值，已按档位上限与像素预算钳制） */
+  get canvasPixelRatio(): number {
+    return this.pixelRatio;
   }
 
   /** 请求下一次 render 刷新阴影贴图（App 按档位节奏调用） */
@@ -281,6 +320,7 @@ export class Renderer {
         uSpeed: this.gradeUniforms.uSpeed,
         uRadial: { value: 1 },
         uDamage: this.gradeUniforms.uDamage,
+        uChromatic: this.gradeUniforms.uChromatic,
         uExposure: { value: this.webgl.toneMappingExposure },
       },
       vertexShader: QUAD_VERTEX,
@@ -412,10 +452,13 @@ export class Renderer {
   render(scene: THREE.Scene, camera: THREE.Camera, frameDelta = 0): void {
     this.updateQuality(frameDelta);
     const preset = this.currentPreset;
+    const info = this.webgl.info;
+    info.reset();
 
     if (!preset.post) {
       this.webgl.setRenderTarget(null);
       this.webgl.render(scene, camera);
+      this.captureStats(info.render.calls, info.render.triangles, info.render.calls, info.render.triangles, info.render.lines, info.render.points);
       return;
     }
     const sceneTarget = this.ensureTargets(preset);
@@ -426,12 +469,15 @@ export class Renderer {
     if (sceneTarget === null || quad === null || bright === null || blur === null || composite === null) {
       this.webgl.setRenderTarget(null);
       this.webgl.render(scene, camera);
+      this.captureStats(info.render.calls, info.render.triangles, info.render.calls, info.render.triangles, info.render.lines, info.render.points);
       return;
     }
 
     // 1) 场景 → 离屏 HalfFloat 目标（可选 MSAA；此时 three 不做色调映射）
     this.webgl.setRenderTarget(sceneTarget);
     this.webgl.render(scene, camera);
+    const sceneCalls = info.render.calls;
+    const sceneTriangles = info.render.triangles;
 
     // 2) 泛光：亮部提取 → 横向模糊 → 纵向模糊（低分辨率）
     let bloomTexture: THREE.Texture = sceneTarget.texture;
@@ -468,12 +514,42 @@ export class Renderer {
     quad.material = composite;
     this.webgl.setRenderTarget(null);
     quad.render(this.webgl);
+    this.captureStats(
+      sceneCalls,
+      sceneTriangles,
+      info.render.calls,
+      info.render.triangles,
+      info.render.lines,
+      info.render.points,
+    );
   }
 
-  /** 每帧由 App 设置的分级动态参数：速度感 0..1 / 受击 0..1（会钳制，不影响玩法） */
-  setGradeState(state: { speed: number; damage: number }): void {
+  /** 上一帧渲染统计（场景主通道 + 总计；P8 性能验收 / dev 快照用） */
+  get renderStats(): RenderStats {
+    return { ...this.frameStats };
+  }
+
+  private captureStats(
+    sceneCalls: number,
+    sceneTriangles: number,
+    calls: number,
+    triangles: number,
+    lines: number,
+    points: number,
+  ): void {
+    this.frameStats.sceneCalls = sceneCalls;
+    this.frameStats.sceneTriangles = sceneTriangles;
+    this.frameStats.calls = calls;
+    this.frameStats.triangles = triangles;
+    this.frameStats.lines = lines;
+    this.frameStats.points = points;
+  }
+
+  /** 每帧由 App 设置的分级动态参数：速度感 0..1 / 受击 0..1 / 色差脉冲 0..1（会钳制，不影响玩法） */
+  setGradeState(state: { speed: number; damage: number; chromatic?: number }): void {
     this.gradeUniforms.uSpeed.value = Math.min(1, Math.max(0, state.speed));
     this.gradeUniforms.uDamage.value = Math.min(1, Math.max(0, state.damage));
+    this.gradeUniforms.uChromatic.value = Math.min(1, Math.max(0, state.chromatic ?? 0));
   }
 
   dispose(): void {
