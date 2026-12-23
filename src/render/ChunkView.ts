@@ -41,15 +41,20 @@ const SCENERY_BEHIND_2D = 16;
 const SCENERY_REBUILD_STEP = 4;
 /**
  * 路面槽位可见范围（相对相机锚点，m）：3D 只保留前方 150m（雾远端 185m 处已完全没入纸雾，
- * 更远的整段路面不可见）与相机身后 2m；2D 正交视野只有前后约 11m，留余量后同样裁剪（P8 性能优化）。
+ * 更远的整段路面不可见）与锚点身后 20m；2D 正交视野只有前后约 11m，留余量后同样裁剪（P8 性能优化）。
+ * 注意：锚点是「角色 z（失败慢镜头时再加 lead）」，而 3D 追尾相机在锚点身后 10m、画面下缘看到
+ * 锚点身后约 4m 的地面；3D→2D 转镜末尾相机前移至锚点前方约 10m、正交视野还会再覆盖身后约 1–6m。
+ * 身后阈值必须留足余量（20m），否则跨 chunk 边界时会把仍在画面里的路段隐藏掉，露出底层田野（绿色）。
  */
 const ROAD_AHEAD_3D = 150;
-const ROAD_BEHIND_3D = 2;
+const ROAD_BEHIND_3D = 20;
 const ROAD_AHEAD_2D = 34;
 const ROAD_BEHIND_2D = 20;
 /** 3D 障碍装饰件（警示条 / 徽记 / 包角等细节）的显示距离：更远处细节不足 1 像素，隐藏省 draw call */
 const OBSTACLE_DETAIL_3D = 78;
 const OBSTACLE_DETAIL_BEHIND_3D = 24;
+/** 起跑前直线路面补丁的长度（m）：赛道从起点 z 开始，相机在起点身后 10m，补上身后这段路面 */
+const APRON_LENGTH = 40;
 
 /**
  * 路侧元素：沿绝对 z 每 10m 一个槽位、两侧各一个；|offset| 始终 ≥ 10m。
@@ -85,7 +90,8 @@ const BACKDROP_2D_SATURATION = 0.72;
 const BACKDROP_2D_WARM_MIX = 0.16;
 const BACKDROP_2D_WARM: readonly [number, number, number] = [0.95, 0.86, 0.72];
 
-interface Slot {
+/** 一段路面条带网格集合（槽位与起跑前补丁共用） */
+interface RoadStrips {
   readonly group: THREE.Group;
   readonly top: THREE.BufferGeometry;
   /** 近侧 + 远侧地板侧壁（合并为一次绘制） */
@@ -98,12 +104,23 @@ interface Slot {
   readonly rail: THREE.BufferGeometry;
   readonly surface: THREE.BufferGeometry;
   readonly surfaceMesh: THREE.Mesh;
+}
+
+interface Slot extends RoadStrips {
   readonly obstacleRoot: THREE.Group;
   visuals: ObstacleView[];
   /** 当前占用该槽位的 chunk 序号；-1 表示空闲 */
   chunkIndex: number;
   /** 当前占用该槽位的 chunk 引用（2D↔3D 切换时重排路侧 / 近景布局用） */
   chunk: ChunkRuntime | null;
+}
+
+/** 条带采样所需的最小路径信息（ChunkRuntime 与起跑前直线补丁都满足） */
+interface StripPath {
+  readonly startZ: number;
+  readonly endZ: number;
+  centerX(z: number): number;
+  slopeAt(z: number): number;
 }
 
 /** BatchedMesh 批次中每类元素的实例区间（同类型所有实例复用同一份几何，仅矩阵不同） */
@@ -159,6 +176,10 @@ export class ChunkView {
   private sceneryFrontLimit: number | null = null;
   private sceneryBackLimit: number | null = null;
   private sceneryBuiltZ: number | null = null;
+  /** 起跑前直线路面补丁（隐藏时零绘制；起点 chunk 在可见后界内时显示） */
+  private readonly apron: RoadStrips;
+  /** 当前轨道的起点 chunk（index = 0）；用于生成 / 显示起跑前补丁 */
+  private apronChunk: ChunkRuntime | null = null;
 
   constructor(scene: THREE.Scene, clipPlanes: THREE.Plane[], track: TrackMaterials) {
     this.factory = new ObstacleViewFactory(clipPlanes);
@@ -168,48 +189,23 @@ export class ChunkView {
     for (let i = 0; i < SLOT_COUNT; i += 1) {
       const group = new THREE.Group();
       group.visible = false;
-
-      // 路面与草地都带 uv（u 横跨宽度 0..1、v = 绝对 z / SURFACE_TILE），承载纸砖 / 草坪贴图
-      const top = createStripGeometry(true, true);
-      // P8 合并成对条带（近 / 远侧壁、双侧草地、双侧路缘、双侧边轨各一次绘制）：每槽位路面绘制 10 → 6 次
-      const walls = createPairedStripGeometry(false, true);
-      const rail = createPairedStripGeometry(false, false);
-      const verge = meshOf(createPairedStripGeometry(true, true), track.verge);
-      const curb = meshOf(createPairedStripGeometry(false, false), track.curb);
-      verge.receiveShadow = true;
-      const surface = createStripGeometry(false, true);
-      const surfaceMesh = meshOf(surface, firstTheme.surface);
-      // 实时阴影（P7 画质升级）：路面积木接收阴影，路侧元素 / 边柱投射阴影
-      const topMesh = meshOf(top, track.floorTop);
-      topMesh.receiveShadow = true;
-      group.add(
-        topMesh,
-        meshOf(walls, track.floorSide),
-        verge,
-        curb,
-        meshOf(rail, track.rail),
-        surfaceMesh,
-      );
-
+      this.root.add(group);
       const obstacleRoot = new THREE.Group();
       group.add(obstacleRoot);
-
-      this.root.add(group);
       this.slots.push({
-        group,
-        top,
-        walls,
-        verge,
-        curb,
-        rail,
-        surface,
-        surfaceMesh,
+        ...this.createRoadStrips(group, track, firstTheme.surface),
         obstacleRoot,
         visuals: [],
         chunkIndex: -1,
         chunk: null,
       });
     }
+
+    // 起跑前路面补丁：赛道从起点 z 开始，而 3D 相机在起点身后 10m，补上身后这段直线路面
+    const apronGroup = new THREE.Group();
+    apronGroup.visible = false;
+    this.root.add(apronGroup);
+    this.apron = this.createRoadStrips(apronGroup, track, firstTheme.surface);
 
     // 全局装饰批次：虚线（单位盒）/ 速度带（V 形箭头）/ 提灯边柱（指定几何）
     const box = new THREE.BoxGeometry(1, 1, 1);
@@ -365,6 +361,8 @@ export class ChunkView {
       slot.verge.visible = !value;
       slot.curb.visible = !value;
     }
+    this.apron.verge.visible = !value;
+    this.apron.curb.visible = !value;
     // 路侧 / 近景实例在 3D 摆到赛道两侧，在 2D 换摆到赛道后方当纸雕街景（全局批次重排 + 降饱和变体）
     this.rebuildScenery();
   }
@@ -393,6 +391,12 @@ export class ChunkView {
         const chunk = slot.chunk;
         if (chunk === null) continue;
         slot.group.visible = chunk.endZ >= roadBack && chunk.startZ <= roadFront;
+      }
+      // 起跑前补丁：起点 chunk 仍在可见后界内时显示（覆盖起点身后的可见地面），跑离起点后隐藏
+      if (this.apronChunk !== null) {
+        this.apron.group.visible =
+          this.apronChunk.startZ >= roadBack &&
+          this.apronChunk.startZ - APRON_LENGTH <= roadFront;
       }
       // 远处（纸雾已基本吞没 / 2D 正交视野之外）的障碍不绘制：减少 draw call 与三角面
       const obstacleBack = anchorZ - behind - 14;
@@ -426,21 +430,46 @@ export class ChunkView {
     }
   }
 
-  private assign(slot: Slot, chunk: ChunkRuntime): void {
-    slot.chunkIndex = chunk.index;
-    slot.chunk = chunk;
-    slot.visuals = [];
-    slot.obstacleRoot.clear();
+  /** 创建一段路面条带网格集合（槽位与起跑前补丁共用，6 次绘制：顶面 / 侧壁 / 草地 / 路缘 / 边轨 / 细节） */
+  private createRoadStrips(
+    group: THREE.Group,
+    track: TrackMaterials,
+    surfaceMaterial: THREE.Material,
+  ): RoadStrips {
+    // 路面与草地都带 uv（u 横跨宽度 0..1、v = 绝对 z / SURFACE_TILE），承载纸砖 / 草坪贴图
+    const top = createStripGeometry(true, true);
+    // P8 合并成对条带（近 / 远侧壁、双侧草地、双侧路缘、双侧边轨各一次绘制）：每槽位路面绘制 10 → 6 次
+    const walls = createPairedStripGeometry(false, true);
+    const rail = createPairedStripGeometry(false, false);
+    const verge = meshOf(createPairedStripGeometry(true, true), track.verge);
+    const curb = meshOf(createPairedStripGeometry(false, false), track.curb);
+    verge.receiveShadow = true;
+    const surface = createStripGeometry(false, true);
+    const surfaceMesh = meshOf(surface, surfaceMaterial);
+    // 实时阴影（P7 画质升级）：路面积木接收阴影，路侧元素 / 边柱投射阴影
+    const topMesh = meshOf(top, track.floorTop);
+    topMesh.receiveShadow = true;
+    group.add(
+      topMesh,
+      meshOf(walls, track.floorSide),
+      verge,
+      curb,
+      meshOf(rail, track.rail),
+      surfaceMesh,
+    );
+    return { group, top, walls, verge, curb, rail, surface, surfaceMesh };
+  }
 
+  /** 按路径重写一段路面条带的全部几何（中心线 / 弯道 / 绝对 z 平铺） */
+  private writeRoadStrips(strips: RoadStrips, path: StripPath): void {
     const theme = themeAt(0);
-
     const half = CONFIG.world.floorWidth / 2;
     const groundY = CONFIG.world.groundY;
     const bottomY = groundY - CONFIG.world.floorThickness;
-    updateStrip(slot.top, chunk, half, groundY, -half, groundY);
+    updateStrip(strips.top, path, half, groundY, -half, groundY);
     updatePairedStrip(
-      slot.walls,
-      chunk,
+      strips.walls,
+      path,
       -half,
       groundY,
       -half,
@@ -456,8 +485,8 @@ export class ChunkView {
     const curbInner = halfTrack + 0.02;
     const curbOuter = halfTrack + 0.42;
     updatePairedStrip(
-      slot.verge.geometry,
-      chunk,
+      strips.verge.geometry,
+      path,
       vergeInner,
       groundY + 0.012,
       half,
@@ -468,8 +497,8 @@ export class ChunkView {
       groundY + 0.012,
     );
     updatePairedStrip(
-      slot.curb.geometry,
-      chunk,
+      strips.curb.geometry,
+      path,
       curbInner,
       groundY + 0.018,
       curbOuter,
@@ -481,8 +510,8 @@ export class ChunkView {
     );
     const railOffset = halfTrack - 0.05;
     updatePairedStrip(
-      slot.rail,
-      chunk,
+      strips.rail,
+      path,
       railOffset + 0.05,
       0.028,
       railOffset - 0.05,
@@ -493,8 +522,32 @@ export class ChunkView {
       0.028,
     );
     // 路面细节：只铺在 8m 赛道顶面之上（不再盖到草地 / 路肩），虚线 / 速度带之下
-    updateStrip(slot.surface, chunk, halfTrack, groundY + 0.006, -halfTrack, groundY + 0.006);
-    slot.surfaceMesh.material = theme.surface;
+    updateStrip(strips.surface, path, halfTrack, groundY + 0.006, -halfTrack, groundY + 0.006);
+    strips.surfaceMesh.material = theme.surface;
+  }
+
+  /** 按起点 chunk 生成其身后的直线路面补丁（起点 chunk 必为无障碍直线） */
+  private buildApron(chunk: ChunkRuntime): void {
+    const straight: StripPath = {
+      startZ: chunk.startZ - APRON_LENGTH,
+      endZ: chunk.startZ,
+      centerX: () => chunk.startX,
+      slopeAt: () => 0,
+    };
+    this.writeRoadStrips(this.apron, straight);
+    this.apronChunk = chunk;
+  }
+
+  private assign(slot: Slot, chunk: ChunkRuntime): void {
+    slot.chunkIndex = chunk.index;
+    slot.chunk = chunk;
+    slot.visuals = [];
+    slot.obstacleRoot.clear();
+
+    const theme = themeAt(0);
+    this.writeRoadStrips(slot, chunk);
+    // 起点 chunk（序号 0）重新出现 = 新的一局 / 新起点：重建起跑前补丁
+    if (chunk.index === 0) this.buildApron(chunk);
 
     // 路侧 / 近景 / 装饰实例由全局批次统一重排（见 rebuildScenery）；这里只标脏
     this.sceneryDirty = true;
@@ -889,7 +942,7 @@ function createStripsGeometry(
  */
 function updateStrip(
   geometry: THREE.BufferGeometry,
-  chunk: ChunkRuntime,
+  chunk: StripPath,
   offsetA: number,
   yA: number,
   offsetB: number,
@@ -901,7 +954,7 @@ function updateStrip(
 /** 重写成对条带的两个子条带（stripIndex 0 / 1） */
 function updatePairedStrip(
   geometry: THREE.BufferGeometry,
-  chunk: ChunkRuntime,
+  chunk: StripPath,
   offsetA1: number,
   yA1: number,
   offsetB1: number,
@@ -918,7 +971,7 @@ function updatePairedStrip(
 function updateStripData(
   geometry: THREE.BufferGeometry,
   stripIndex: number,
-  chunk: ChunkRuntime,
+  chunk: StripPath,
   offsetA: number,
   yA: number,
   offsetB: number,

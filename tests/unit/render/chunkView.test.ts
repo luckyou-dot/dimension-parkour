@@ -28,6 +28,8 @@ interface ViewProbe {
   roadsideMuted: SceneryBatchedProbe;
   foregroundNormal: SceneryBatchedProbe;
   foregroundMuted: SceneryBatchedProbe;
+  apron: { group: THREE.Group; top: THREE.BufferGeometry };
+  apronChunk: ChunkRuntime | null;
 }
 
 const SEED = 20261213;
@@ -200,5 +202,38 @@ describe('ChunkView 槽位复用', () => {
       assertEveryChunkVisible(spawner.chunks, slots);
       previous = nowSet;
     }
+  });
+
+  it('3D 槽位裁剪不隐藏相机仍能看到的车后路段；起跑前补丁覆盖起点身后（不露出绿色田野）', () => {
+    const { spawner, view, slots, probe } = setup();
+    spawner.update(0);
+    view.sync(spawner.chunks, spawner.revision);
+    view.update(0, 0);
+    // 起点：3D 相机在起点身后 10m，补丁覆盖 [startZ - 40, startZ]
+    expect(probe.apron.group.visible).toBe(true);
+    const apronPositions = probe.apron.top.getAttribute('position');
+    expect(apronPositions.getZ(0)).toBeCloseTo(-40, 6);
+    expect(apronPositions.getZ(apronPositions.count - 1)).toBeCloseTo(0, 6);
+
+    const first = spawner.chunks[0];
+    const second = spawner.chunks[1];
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    if (first === undefined || second === undefined) return;
+    // 跨过第一个边界 3m：相机（锚点身后 10m）仍能看到旧 chunk 的一截，槽位不能被隐藏
+    const justCrossed = first.endZ + 3;
+    spawner.update(justCrossed);
+    view.sync(spawner.chunks, spawner.revision);
+    view.update(0, justCrossed);
+    const oldSlot = slots.find((slot) => slot.chunk === first);
+    expect(oldSlot).toBeDefined();
+    expect(oldSlot?.group.visible).toBe(true);
+    expect(probe.apron.group.visible).toBe(false);
+    // 跑离 25m（超出 ROAD_BEHIND_3D 20m）后才隐藏旧槽位
+    const far = first.endZ + 25;
+    spawner.update(far);
+    view.sync(spawner.chunks, spawner.revision);
+    view.update(0, far);
+    expect(oldSlot?.group.visible).toBe(false);
   });
 });

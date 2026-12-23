@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | `pnpm typecheck` | 通过 | `tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json` 无输出 |
 | `pnpm lint` | 通过 | `eslint .` 无输出 |
-| `pnpm test` | 通过 | **35 文件 / 354 用例全绿**（新增 `tests/unit/render/effects.test.ts`、`tests/sim/run3000m.test.ts`；扩充 `chunkSolver.test.ts` live 入口回归、`chunkView.test.ts` BatchedMesh 2D 批次、`audioAssets.test.ts` 风声 / 恢复音无 window 安全；第三十三批新增 `powerUps.test.ts` 稀有道具防重复、`obstacleDimension.test.ts` 2D 断崖开口回归） |
+| `pnpm test` | 通过 | **35 文件 / 355 用例全绿**（新增 `tests/unit/render/effects.test.ts`、`tests/sim/run3000m.test.ts`；扩充 `chunkSolver.test.ts` live 入口回归、`chunkView.test.ts` BatchedMesh 2D 批次、`audioAssets.test.ts` 风声 / 恢复音无 window 安全；第三十三批新增 `powerUps.test.ts` 稀有道具防重复、`obstacleDimension.test.ts` 2D 断崖开口回归；第三十四批新增 `chunkView.test.ts` 3D 槽位裁剪 / 起跑前路面补丁回归） |
 | `pnpm build` | 通过 | 128 模块，`dist/assets/index-*.js` 约 980 kB（gzip 267 kB，仅体积提示），`dist/index.html` 0.56 kB |
 | `pnpm preview` | 待用户实机确认 | 构建产物为纯静态站点（`base: './'`） |
 
